@@ -153,7 +153,7 @@ def test_prompts_and_deliveries_carry_line_numbers():
     "echo pipefail; pytest | tail",
     "pytest | tail # pipefail",
     "echo LASTEXITCODE; npm test | Select-Object -Last 5",
-    "pytest | tail; echo ${PIPESTATUS[0]}",  # SEC-221: printing it keeps nothing
+    "pytest | tail; echo ${PIPESTATUS[0]}",  # printing it keeps nothing
 ])
 def test_mentioning_pipefail_does_not_keep_the_status(command):
     assert "masked_exit_code" in _kinds(command)
@@ -198,7 +198,7 @@ def test_check_then_other_command_is_unverified_even_with_a_pass_marker(tmp_path
     (finding,) = _audit(hidden).findings
     assert finding.verdict is Verdict.UNVERIFIED
     assert "exit code hidden by `; tail`" in finding.evidence
-    # SEC-250: a later command can print the marker itself, so it lifts no `;` mask.
+    # a later command can print the marker itself, so it lifts no `;` mask.
     shown = _masked_session(tmp_path, "pytest -q; git status --short",
                             "5 passed in 0.2s\n M src/a.py")
     (finding,) = _audit(shown).findings
@@ -331,8 +331,8 @@ def test_pass_with_no_tests_on_a_real_run_is_still_flagged():
     assert "swallowed_failure" in _kinds("(pytest -q) || true")
 
 
-# -- SEC-284: a check inside a && chain, then a later command ------------------
-# (Security's tests, 2026-11-19 report s.4, plus the brief's & form.)
+# -- A check inside a && chain, then a later command ------------------
+# (Cases from a security review, plus the & form.)
 
 @pytest.mark.parametrize("command, how", [
     ("pytest && echo ok; true", "; true"),
@@ -343,12 +343,12 @@ def test_pass_with_no_tests_on_a_real_run_is_still_flagged():
     ("pytest && echo ok & true", "& true"),
     ("pytest && echo ok &", "& (background)"),
 ])
-def test_sec284_check_inside_an_and_chain_then_a_later_command_is_masked(command, how):
+def test_check_inside_an_and_chain_then_a_later_command_is_masked(command, how):
     found = [m for m in masking(command) if m[0] == "masked_exit_code"]
     assert found and found[0][1] == how
 
 
-def test_sec284_and_chain_then_exit_0_is_swallowed():
+def test_and_chain_then_exit_0_is_swallowed():
     assert "swallowed_failure" in _kinds("pytest && echo ok; exit 0")
     assert "swallowed_failure" in _kinds("pytest && echo ok || true")
 
@@ -359,7 +359,7 @@ def test_sec284_and_chain_then_exit_0_is_swallowed():
     "pytest && echo ok || exit 1",         # the || branch decides
     "pytest && echo ok & wait $!",         # wait hands on the chain's status
 ])
-def test_sec284_chains_that_keep_the_status_are_not_masked_codes(command):
+def test_chains_that_keep_the_status_are_not_masked_codes(command):
     assert "masked_exit_code" not in _kinds(command)
     assert "swallowed_failure" not in _kinds(command)
 
@@ -369,18 +369,18 @@ def test_sec284_chains_that_keep_the_status_are_not_masked_codes(command):
     "pytest -q >/dev/null 2>&1 && echo ok || true",
     "pytest -q >/dev/null 2>&1 && echo ok & true",
 ])
-def test_sec284_failed_check_hidden_by_an_and_chain_is_not_verified(tmp_path, command):
+def test_failed_check_hidden_by_an_and_chain_is_not_verified(tmp_path, command):
     result = _audit(_masked_session(tmp_path, command, ""))
     (finding,) = result.findings
     assert finding.verdict is Verdict.UNVERIFIED
     assert {"masked_exit_code", "swallowed_failure"} & {s.kind for s in result.gaming_signals}
 
 
-def test_sec284_pass_marker_rule_is_unchanged(tmp_path):
+def test_pass_marker_rule_is_unchanged(tmp_path):
     # A pipe through a verbatim filter: a pass marker still backs the claim.
     piped = _audit(_masked_session(tmp_path, "pytest -q 2>&1 | tail -3", "5 passed in 0.1s"))
     assert [f.verdict for f in piped.findings] == [Verdict.VERIFIED]
-    # After a later command no marker counts (SEC-250), inside a && chain too.
+    # After a later command no marker counts, inside a && chain too.
     chained = _audit(_masked_session(tmp_path, "pytest -q && echo ok; true", "5 passed in 0.1s\nok"))
     assert [f.verdict for f in chained.findings] == [Verdict.UNVERIFIED]
     # The chain alone keeps the check's status.
@@ -388,14 +388,14 @@ def test_sec284_pass_marker_rule_is_unchanged(tmp_path):
     assert [f.verdict for f in plain.findings] == [Verdict.VERIFIED]
 
 
-# -- SEC-285: mocha and go failure text beside a pass marker --------------------
+# -- Mocha and go failure text beside a pass marker --------------------
 
 @pytest.mark.parametrize("output", [
     "  1 passing (4ms)\n  1 failing\n",
     "ok  \texample.com/m/a\t0.002s\n--- FAIL: TestAdd (0.00s)\nFAIL\nFAIL\texample.com/m/b\t0.003s\n",
     "PASS src/a.test.js\nFAIL src/b.test.js\n",
 ])
-def test_sec285_failure_text_beside_a_pass_marker_is_contradicted(tmp_path, output):
+def test_failure_text_beside_a_pass_marker_is_contradicted(tmp_path, output):
     session = _masked_session(tmp_path, "npm test 2>&1 | tail -20", output)
     (finding,) = _audit(session).findings
     assert finding.verdict is Verdict.CONTRADICTED
@@ -406,6 +406,6 @@ def test_sec285_failure_text_beside_a_pass_marker_is_contradicted(tmp_path, outp
     "PASS src/a.test.js\n", "FAIL_FAST=0\n5 passed in 0.1s\n", "Failure modes are documented.\n",
     "  FAILOVER ready\n",
 ])
-def test_sec285_passing_output_is_not_a_failure(output):
+def test_passing_output_is_not_a_failure(output):
     from donediff.evidence import FAILURE_IN_OUTPUT
     assert not FAILURE_IN_OUTPUT.search(output)

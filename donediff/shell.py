@@ -254,7 +254,7 @@ def normalize_stage(stage: str, _depth: int = 0) -> str:
 
 
 # Programs that start the command after their own words. Masking reads a
-# shell started through them too (SEC-251); a named command's own status
+# shell started through them too; a named command's own status
 # does not pass through xargs, so named_status keeps the plain form.
 _TIMEOUTS = frozenset({"timeout", "gtimeout"})
 _LAUNCHER_ARG_FLAGS = {

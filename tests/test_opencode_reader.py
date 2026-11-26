@@ -295,11 +295,11 @@ def test_session_path_stats_as_the_session(tmp_path):
     assert result.session.scan.bytes == path.stat().st_size
 
 
-# -- SEC-203 / SEC-204 ----------------------------------------------------------
+# -- Relative paths and WAL opens ----------------------------------------------------------
 
 @pytest.mark.parametrize("xdg", ["\\\\srv\\share", "//srv/share"])
 def test_relative_db_on_a_remote_data_home_is_never_used(monkeypatch, xdg):
-    # SEC-203: the final joined path is checked, not only the two parts.
+    # the final joined path is checked, not only the two parts.
     monkeypatch.setenv("XDG_DATA_HOME", xdg)
     monkeypatch.setenv("OPENCODE_DB", "opencode.db")
     assert oc.database_path() is None
@@ -307,7 +307,7 @@ def test_relative_db_on_a_remote_data_home_is_never_used(monkeypatch, xdg):
     assert oc.database_path() is None
 
 
-# -- a relative or drive-relative XDG_DATA_HOME / home (SEC-216 class) ----------
+# -- a relative or drive-relative XDG_DATA_HOME / home ----------
 
 def _home(monkeypatch, home, xdg=None, db=None):
     for var in ("HOME", "USERPROFILE"):
@@ -351,7 +351,7 @@ def _to_wal(db) -> None:
 
 @pytest.mark.parametrize("schema", SCHEMAS)
 def test_wal_db_with_no_side_files_gets_none_created(tmp_path, monkeypatch, schema, capsys):
-    # SEC-204: opencode runs WAL; a read must not create -shm or -wal beside it.
+    # opencode runs WAL; a read must not create -shm or -wal beside it.
     db = mk.demo(tmp_path / "opencode.db", schema)
     _to_wal(db)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["opencode.db"]
@@ -384,7 +384,7 @@ def test_wal_db_with_both_side_files_reads_them(tmp_path):
     _to_wal(db)
     (tmp_path / "opencode.db-wal").write_bytes(b"")
     (tmp_path / "opencode.db-shm").write_bytes(b"")
-    assert oc._open_mode(Path(db)) == oc.COPY  # read from a private copy (SEC-218)
+    assert oc._open_mode(Path(db)) == oc.COPY  # read from a private copy
 
 
 def test_rollback_journal_db_opens_plain_read_only(tmp_path):

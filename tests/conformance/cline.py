@@ -12,7 +12,7 @@ from _common import (CANCELLED, CLAIM_TEXT, CONTENT, FAILED, FAKE_EXIT, FILE, NO
 mc = load_fixture("cline", "make_cline.py")
 
 AGENT = "cline"
-_OPEN = ("open (D087): cline.py reads one messages.json snapshot and has no rewind "
+_OPEN = ("open: cline.py reads one messages.json snapshot and has no rewind "
          "(checkpoint restore) record to read, so no rewound call can be built")
 CANNOT = {
     (REWOUND, FILE): _OPEN,

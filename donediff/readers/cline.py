@@ -58,7 +58,7 @@ commit 146894b6a42a; the format is internal and moves):
 The file is read in binary, capped at MAX_FILE bytes; a file that is larger
 or not JSON is an unreadable session (reported, not a crash). Memory is about
 three times the file (bytes, text, parsed strings) plus the parsed values,
-which parser.loads caps at MAX_VALUES (SEC-241). A message or
+which parser.loads caps at MAX_VALUES. A message or
 block this reader does not know is skipped and counted in
 Session.unrecognised. The reader starts no process and makes no network call;
 paths it reads from the log are checked later through donediff.shell.confined
@@ -101,9 +101,9 @@ _WORKDIR = re.compile(r"^\d+\. Working Directory: (.+)$", re.M)
 # list): the user denied the approval (apps/vscode/src/sdk/tool-approval-denial.ts
 # at 146894b6a42a: EDIT_TOOL_APPROVAL_DENIAL_REASON, and the default
 # USER_REJECTED_TOOL_REASON from @cline/shared, "The user denied this operation."
-# as in the SEC-212 fixtures; any feedback follows), or the call was cancelled
+# as in the test fixtures; any feedback follows), or the call was cancelled
 # before it ran (USER_MESSAGE_TOOL_APPROVAL_DENIAL_REASON, "Tool execution was
-# cancelled because ..."). Status words are in verify.NO_EVIDENCE_STATUS (D087).
+# cancelled because ..."). Status words are in verify.NO_EVIDENCE_STATUS.
 _NOT_RUN = (("The user denied this operation", "declined"),
             ("The user denied this edit", "declined"),
             ("Tool execution was cancelled", "cancelled"))
@@ -160,7 +160,7 @@ def _read_json(path: Path, limit: int):
         data = fh.read(limit + 1)
     if len(data) > limit:
         raise ValueError("too large")
-    return loads(data.decode("utf-8-sig", errors="replace"))  # too deep: ValueError (SEC-207)
+    return loads(data.decode("utf-8-sig", errors="replace"))  # too deep: ValueError
 
 
 def read_document(path: Path) -> dict | None:
@@ -324,7 +324,7 @@ class _Build:
             self.index += 1
 
     def _event(self, name: str, action: str, call_id: str, tool_input: dict) -> Event:
-        if over_edit_budget(self.session, tool_input):  # a multiedit or patch hunk list (NEW2-I-2)
+        if over_edit_budget(self.session, tool_input):  # a multiedit or patch hunk list
             self.session.unrecognised += 1
         event = Event(kind=EventKind.TOOL_CALL, index=self.index, timestamp=self.timestamp,
                       tool_name=name, action=action, tool_id=call_id, tool_input=tool_input,
@@ -344,7 +344,7 @@ class _Build:
         if name in _SHELL_TOOLS:
             events = [self._event(name, SHELL, call_id, {"command": c})
                       for c in commands_of(raw)] \
-                or [self._event(name, OTHER, call_id, kept_input(args, edits=False))]  # NEW2-I-4
+                or [self._event(name, OTHER, call_id, kept_input(args, edits=False))]
             for result in found:  # a failure in any copy of the result wins
                 self.shell_results(events, result)
             return
@@ -380,7 +380,7 @@ class _Build:
                     events.append(self._event(name, OTHER, call_id, {"file_path": path}))
             events = events or [self._event(name, OTHER, call_id, {})]
         else:
-            events = [self._event(name, OTHER, call_id, kept_input(args, edits=False))]  # NEW2-I-4
+            events = [self._event(name, OTHER, call_id, kept_input(args, edits=False))]
         for result in found:
             self.plain_result(events, result, name in _EDITOR_TOOLS or name in _PATCH_TOOLS)
 
@@ -396,7 +396,7 @@ class _Build:
             event.result_seen = True
             event.output = output
             # No ToolOperationResult and no is_error: the log does not show the
-            # write landed, so its outcome is unknown, never a success (SEC-212).
+            # write landed, so its outcome is unknown, never a success.
             event.status = "error" if failed else "success" if ops else "unknown"
             event.is_error = failed
 

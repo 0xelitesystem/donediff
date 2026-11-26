@@ -1,4 +1,4 @@
-"""Shared names for the reader conformance builders (D087).
+"""Shared names for the reader conformance builders.
 
 Every registered reader has a builder here, tests/conformance/<reader>.py
 (the reader's name with "-" as "_"), with:

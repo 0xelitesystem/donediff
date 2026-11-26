@@ -1,4 +1,4 @@
-"""SEC-215..219: Goose (and opencode) reader Lows from the D087 security read.
+"""Goose (and opencode) reader limits: rewrites, paths, size caps, side files, tool names.
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -35,7 +35,7 @@ def pass_finding(target):
     return found[0]
 
 
-# -- SEC-215: a whole-conversation rewrite hides a later edit and failure ---------
+# -- A whole-conversation rewrite hides a later edit and failure ---------
 
 def _rewrite(b, keep: int) -> None:
     """What Goose's replace_conversation_inner does: delete every row of the
@@ -93,7 +93,7 @@ def test_sessions_one_after_another_are_not_a_rewrite(tmp_path):
     assert pass_finding(b.close() + "#20260610_7").verdict is Verdict.VERIFIED
 
 
-# -- SEC-216: a relative or drive-relative APPDATA / home is never used as-is ------
+# -- A relative or drive-relative APPDATA / home is never used as-is ------
 
 def _env(monkeypatch, home, appdata=None, xdg=None):
     monkeypatch.delenv("GOOSE_PATH_ROOT", raising=False)
@@ -124,7 +124,7 @@ def test_relative_home_is_refused_not_resolved(tmp_path, monkeypatch):
         assert gs.GOOSE.discover() == []
 
 
-# -- SEC-217: metadata_json capped, the whole read bounded ---------------------------
+# -- metadata_json capped, the whole read bounded ---------------------------
 
 def test_oversize_metadata_is_counted_and_hides_nothing(tmp_path):
     b = mk.Builder(tmp_path / "sessions.db").session("20260610_7")
@@ -182,7 +182,7 @@ def test_big_metadata_rows_stay_out_of_memory(tmp_path):
     assert peak < 4 * 1024 * 1024, peak
 
 
-# -- SEC-218: a leftover -wal + -shm pair is read from a private copy ------------------
+# -- A leftover -wal + -shm pair is read from a private copy ------------------
 
 _spec_oc = importlib.util.spec_from_file_location(
     "make_opencode_218", ROOT / "tests" / "fixtures" / "opencode" / "make_opencode.py")
@@ -191,7 +191,7 @@ _spec_oc.loader.exec_module(mk_oc)
 
 
 def _leftover_pair(db, folder, update_sql) -> Path:
-    """A WAL db copied with its live -wal and -shm (the SEC-218 repro); the
+    """A WAL db copied with its live -wal and -shm (the side-file case); the
     update sits only in the -wal, so reading it proves the -wal was read."""
     folder.mkdir()
     writer = sqlite3.connect(db)
@@ -265,7 +265,7 @@ def test_a_changed_source_gets_a_fresh_copy_and_the_old_one_is_deleted(tmp_path)
     assert not second.parent.exists()
 
 
-# -- SEC-219: a bare tool name is not the developer extension --------------------------
+# -- A bare tool name is not the developer extension --------------------------
 
 @pytest.mark.parametrize("name, args", [
     ("shell", {"command": "pytest -q"}),

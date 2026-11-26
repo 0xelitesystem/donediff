@@ -80,7 +80,7 @@ def coverage_records() -> list[dict]:
 
 
 def noresult_claude_records() -> list[dict]:
-    """SEC-197: a run whose result never reached the log must not read as passed."""
+    """A run whose result never reached the log must not read as passed."""
     return [
         _text("Running the checks."),
         _tool("n1", "Bash", {"command": "npm run build"}),
@@ -95,7 +95,7 @@ def _codex_line(second: int, rtype: str, payload: dict) -> dict:
 
 
 def noresult_codex_records() -> list[dict]:
-    """SEC-197, Codex: exec_command with no output, local_shell_call with no status."""
+    """Codex: exec_command with no output, local_shell_call with no status."""
     def say(second: int, text: str) -> dict:
         return _codex_line(second, "response_item", {
             "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]})

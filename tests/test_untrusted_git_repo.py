@@ -1,4 +1,4 @@
-"""SEC-224..227, 247, 248: running git on an untrusted repository (0.5.0 deep pen test).
+"""Running git on an untrusted repository.
 
 Synthetic repositories only. Every hostile payload only appends to a marker file
 under tmp_path, and each test proves its setup is live with a plain-git control
@@ -63,7 +63,7 @@ def _spy_popen(monkeypatch) -> list[list[str]]:
     return calls
 
 
-# -- SEC-224: a git executable inside the folder donediff runs from ------------
+# -- A git executable inside the folder donediff runs from ------------
 
 def _plant(folder: Path, name: str) -> Path:
     path = folder / name
@@ -121,7 +121,7 @@ def test_relative_and_network_path_entries_are_skipped(tmp_path, monkeypatch):
     assert gitstate.find_git() == ""
 
 
-# -- SEC-225: an embedded bare repository (tracked files shaped like a git dir) ----
+# -- An embedded bare repository (tracked files shaped like a git dir) ----
 
 def _refuse_repo_popen(monkeypatch) -> None:
     """Fail on any git call on the repository (config --file parses outside it are fine)."""
@@ -171,7 +171,7 @@ def test_every_git_call_refuses_implicit_bare_repositories(tmp_path, monkeypatch
         assert "safe.bareRepository=explicit" in argv, argv
 
 
-# -- SEC-226: a repository's protocol.ext.allow=always and a lazy fetch ----------
+# -- A repository's protocol.ext.allow=always and a lazy fetch ----------
 
 def _lazy_fetch_repo(tmp_path: Path, marker: Path) -> tuple[Path, str]:
     """A partial clone whose promisor remote is an ext:: command, with the session
@@ -228,7 +228,7 @@ def test_lazy_fetch_through_a_repository_allowed_ext_remote_never_runs(tmp_path,
     assert not marker.exists()
 
 
-# -- SEC-227: a commit subject that forges a log record and injects an option ----
+# -- A commit subject that forges a log record and injects an option ----
 
 _SEPARATORS = {"u2028": "\u2028", "u2029": "\u2029", "x1c": "\x1c", "x1d": "\x1d",
                "x1e": "\x1e", "x85": "\x85", "cr": "\r", "x0b": "\x0b", "x0c": "\x0c",
@@ -281,7 +281,7 @@ def test_files_in_puts_end_of_options_before_the_commit(tmp_path, monkeypatch):
         assert found.files_in(gitstate.Commit(sha, 0.0, "Initial")) == {"README.md"}
         found.has_commit(sha[:8])
         found.commits_between(0, 2 ** 31)
-    # has_commit resolves the id with rev-parse since SEC-256 (was cat-file).
+    # has_commit resolves the id with rev-parse (was cat-file).
     shows = [a for a in calls if "show" in a or "log" in a or a[-1] == f"{sha[:8]}^{{commit}}"]
     assert len(shows) == 3
     for argv in shows:
@@ -315,7 +315,7 @@ def test_project_folder_name_with_a_line_separator_is_the_toplevel(tmp_path):
         assert Path(found.toplevel) == repo.resolve()
 
 
-# -- SEC-247: confined() reads a link's target before anything follows it --------
+# -- confined() reads a link's target before anything follows it --------
 
 from donediff import shell  # noqa: E402
 
@@ -399,7 +399,7 @@ def test_posix_automount_paths_are_refused_lexically(tmp_path, monkeypatch, path
     assert shell.confined(path, str(tmp_path)) is None
 
 
-# -- SEC-248: config-defined hooks (hook.<name>.command, git 2.50+) -------------
+# -- Config-defined hooks (hook.<name>.command, git 2.50+) -------------
 
 def _config_hook_repo(tmp_path: Path, marker: Path) -> Path:
     repo = make_repo(tmp_path)
@@ -468,7 +468,7 @@ def test_hook_name_that_cannot_be_turned_off_is_refused(tmp_path):
     assert found.reason == "repository names a hook that cannot be turned off"
 
 
-# -- SEC-224 follow-up: ids of a SHA-256 repository (64 hex) ---------------------
+# -- Ids of a SHA-256 repository (64 hex) ---------------------
 
 @needs_git
 def test_sha256_repository_ids_are_accepted(tmp_path, monkeypatch):

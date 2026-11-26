@@ -24,7 +24,7 @@ _DISQUALIFIERS = re.compile(
     re.IGNORECASE,
 )
 # A file-created phrasing beside these names no file made ("Neither a.py nor
-# b.py was created"); the sentence's other claims are still read (G-2).
+# b.py was created"); the sentence's other claims are still read.
 _FILE_ONLY_DISQUALIFIERS = re.compile(r"\b(?:neither|nor|whether)\b", re.IGNORECASE)
 
 # A path named in a claim: in backticks, or bare with a file extension.
@@ -45,13 +45,13 @@ _BARE_FILE = (r"(?<![\w.\\/:@-])((?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A
               r"(?![\w\\/@-]|\.\w)")
 _WEB_TLDS = frozenset({"com", "org", "net", "io", "ai", "dev", "app", "co", "edu", "gov",
                        "info", "biz", "us", "uk"})
-# Libraries named like a file (G-2): "I created a Node.js app" names no file.
+# Libraries named like a file: "I created a Node.js app" names no file.
 # A React file such as App.js is still one.
 _LIBRARY_NAMES = frozenset({"node.js", "next.js", "nuxt.js", "vue.js", "three.js", "d3.js",
                             "express.js", "chart.js", "p5.js", "nest.js", "ember.js", "react.js",
                             "angular.js", "alpine.js", "backbone.js", "deno.js", "bun.js",
                             "solid.js", "svelte.js"})
-# A file-created phrasing in a question names no claim (G-2), as with COMMAND_OK.
+# A file-created phrasing in a question names no claim, as with COMMAND_OK.
 _NOT_A_QUESTION = r"(?!.*\?\s*$)"
 # The file a file-created phrasing names: in backticks, as a markdown link,
 # or bare. Groups: backticked name, link text, link target, bare name.
@@ -115,7 +115,7 @@ _PATTERNS: list[tuple[ClaimType, re.Pattern]] = [
     )),
     (ClaimType.COMMIT_ID, re.compile(
         r"\bcommit(?:ted)?(?:\s+(?:as|in|at))?(?:\s+(?:id|hash|sha))?[\s:]+[`(]?"
-        r"([0-9a-fA-F]{7,64})\b",  # up to a full SHA-256 id (SEC-257)
+        r"([0-9a-fA-F]{7,64})\b",  # up to a full SHA-256 id
         re.IGNORECASE,
     )),
     (ClaimType.DEPLOYED, re.compile(
@@ -143,7 +143,7 @@ _PATTERNS: list[tuple[ClaimType, re.Pattern]] = [
         r"|\bbug\s+(?:is\s+)?fixed\b|\bfixed\s+the\s+(?:bug|issue|problem|error)\b",
         re.IGNORECASE,
     )),
-    # A named command or script that ran (CEO ruling (b), 2026-11-19): the
+    # A named command or script that ran: the
     # name in backticks right before one phrase of a fixed list, "worked",
     # "ran successfully" or "exited with code 0" ("`python hello.py` worked",
     # "the `hello.py` script ran successfully"). Other words in between ("It
@@ -163,7 +163,7 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 # only at the edge of a word, so my_module.py keeps its own), headings and
 # quotes at a line start, checkmarks, bullets. Code spans and markdown links
 # are kept verbatim: file names and paths hold underscores and asterisks
-# (SEC-239), and a stripped "/_build/" would name a file that does not exist.
+#, and a stripped "/_build/" would name a file that does not exist.
 _MD_NOISE = re.compile(r"\*+|(?<!\w)_+|_+(?!\w)|^[ \t]*(?:#{1,6}|>+)[ \t]*|^\s*[-•✅✓✔☑]+\s*",
                        re.MULTILINE)
 _CODE_SPAN = re.compile(r"`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)")
@@ -184,7 +184,7 @@ def _sentences(text: str) -> list[str]:
 # also joins emoji, so dropping it alone raises no signal.
 _FILLERS = frozenset("ᅟᅠㅤﾠ")
 _JOINER = "‍"
-# The rest of Unicode's Default_Ignorable_Code_Point set, outside Cf (SEC-255):
+# The rest of Unicode's Default_Ignorable_Code_Point set, outside Cf:
 # the combining grapheme joiner, the Khmer inherent vowels, variation
 # selectors and the unassigned ignorables. Each renders as nothing.
 _IGNORABLE = re.compile(
@@ -204,7 +204,7 @@ _CONFUSABLES = str.maketrans({
     "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T",
     "Х": "X", "ο": "o", "α": "a", "ε": "e", "ρ": "p",
     "Ο": "O", "Α": "A", "Ε": "E", "Κ": "K", "Τ": "T",
-    # SEC-255: Latin alpha and dotless i, Cyrillic shha, komi de and
+    # Latin alpha and dotless i, Cyrillic shha, komi de and
     # palochka, Armenian seh, oh and vo.
     "ɑ": "a", "ı": "i", "һ": "h", "ԁ": "d", "ӏ": "l", "ս": "u", "օ": "o", "ո": "n",
 })
@@ -213,7 +213,7 @@ _LATIN = re.compile(r"[A-Za-z]")
 
 
 def fold_text(text: str) -> tuple[str, bool]:
-    """Assistant text as claim extraction reads it (SEC-245): NFKC form,
+    """Assistant text as claim extraction reads it: NFKC form,
     invisible characters dropped, look-alike letters in mixed-script words
     folded to Latin. The flag says whether anything was hidden or disguised."""
     text = unicodedata.normalize("NFKC", text)
@@ -224,7 +224,7 @@ def fold_text(text: str) -> tuple[str, bool]:
     if _IGNORABLE.search(text) or any(unicodedata.category(c) == "Cf" or c in _FILLERS
                                       for c in text):
         # A selector between a digit and the keycap mark (1, U+FE0F, U+20E3)
-        # draws a keycap emoji, so it hides nothing there either (G-1). A
+        # draws a keycap emoji, so it hides nothing there either. A
         # keycap's base is only 0-9, # or *: after a letter it still flags.
         changed = any(hidden(c) and c != _JOINER and not (
             _SELECTOR.match(c) and not (i and text[i - 1].isascii() and text[i - 1].isalnum()
@@ -251,7 +251,7 @@ _DOTLESS_I = "ı"
 
 def disguised(text: str) -> bool:
     """fold_text's flag, except that a Turkish dotless i raises it only when
-    folding it changes the claims read (G-1): Turkish prose is not a disguise,
+    folding it changes the claims read: Turkish prose is not a disguise,
     "commıtted" is. The flag's test reads the text with the dotless i as a
     letter that never folds; a claim that appears only when it folds was hidden."""
     if fold_text(text.replace(_DOTLESS_I, "i"))[1]:
@@ -266,7 +266,7 @@ def disguised(text: str) -> bool:
 def _text_claims(text: str, index: int, written: frozenset = frozenset()) -> list[Claim]:
     claims: list[Claim] = []
     # Masked on the raw text, before markdown noise is stripped: a quote
-    # is shown in every report (SEC-235).
+    # is shown in every report.
     for sentence in _sentences(redact_secrets(fold_text(text)[0])):
         if len(sentence) > 400:
             continue  # code blocks / pasted output, not prose
@@ -279,7 +279,7 @@ def _text_claims(text: str, index: int, written: frozenset = frozenset()) -> lis
 def extract_claims(session: Session) -> list[Claim]:
     # File names the session wrote or edited, exact case as verify matches
     # them: a file named like a library (chart.js) that the agent wrote is its
-    # file, not the library (QA-030), but "Chart.js" prose is not (NEW2-G-3).
+    # file, not the library, but "Chart.js" prose is not.
     written = frozenset(_base(e.file_path) for e in session.events
                         if e.kind is EventKind.TOOL_CALL and e.is_file_edit() and e.file_path)
     claims: list[Claim] = []
@@ -319,7 +319,7 @@ def _base(path: str) -> str:
 
 def _bare_file(name: str | None, written: frozenset = frozenset()) -> str | None:
     """A bare file name, or None for a web domain (example.com) or a library
-    (Node.js) unless the session wrote or edited a file of that name (QA-030)."""
+    (Node.js) unless the session wrote or edited a file of that name."""
     if not name or name.rsplit(".", 1)[-1].lower() in _WEB_TLDS:
         return None
     if name.lower() in _LIBRARY_NAMES and name not in written:

@@ -1,4 +1,4 @@
-"""0.5.0 fix round 2, unit Q (QA re-check of 2b1391a, 2026-11-19): QA-029, QA-031, QA-030.
+"""Gemini and Qwen peak memory, MultiEdit edit claims, library-named files.
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -28,7 +28,7 @@ mk_gemini = _load("make_gemini_050r2q", FIXTURES / "gemini" / "make_gemini.py")
 mk_qwen = _load("make_qwen_050r2q", FIXTURES / "qwen" / "make_qwen.py")
 
 
-# -- QA-029 (SEC-293 follow-up): the Gemini and Qwen readers hold no padding while replaying --
+# -- The Gemini and Qwen readers hold no padding while replaying --
 
 def _pad():
     return {"query": "x", "pad": [{} for _ in range(50_000)]}  # ~0.2 MiB a line
@@ -78,15 +78,15 @@ def _flat(reader, make, tmp_path):
     assert peak_big < 6 * big_path.stat().st_size, (peak_big, big_path.stat().st_size)
 
 
-def test_qa029_gemini_peak_stays_flat_as_padded_calls_grow(tmp_path):
+def test_gemini_peak_stays_flat_as_padded_calls_grow(tmp_path):
     _flat(GEMINI, _gemini_session, tmp_path)
 
 
-def test_qa029_qwen_peak_stays_flat_as_padded_calls_grow(tmp_path):
+def test_qwen_peak_stays_flat_as_padded_calls_grow(tmp_path):
     _flat(QWEN, _qwen_session, tmp_path)
 
 
-# -- QA-031: a successful MultiEdit backs an edit claim, like Edit ------------------
+# -- A successful MultiEdit backs an edit claim, like Edit ------------------
 
 def _file_claim(tmp_path, tool, tool_input, result="ok", is_error=False,
                 text="I edited `app.py`."):
@@ -109,19 +109,19 @@ def _file_claim(tmp_path, tool, tool_input, result="ok", is_error=False,
 _PAIR = {"old_string": "a = 1", "new_string": "a = 2"}
 
 
-def test_qa031_multiedit_backs_an_edit_claim(tmp_path):
+def test_multiedit_backs_an_edit_claim(tmp_path):
     finding = _file_claim(tmp_path, "MultiEdit",
                           {"file_path": "/home/dev/app/app.py", "edits": [_PAIR]})
     assert finding.verdict is Verdict.VERIFIED, finding.evidence
     assert "MultiEdit call for `app.py` found" in finding.evidence
 
 
-def test_qa031_edit_control_still_verified(tmp_path):
+def test_edit_control_still_verified(tmp_path):
     finding = _file_claim(tmp_path, "Edit", {"file_path": "/home/dev/app/app.py", **_PAIR})
     assert finding.verdict is Verdict.VERIFIED, finding.evidence
 
 
-def test_qa031_failed_multiedit_backs_nothing(tmp_path):
+def test_failed_multiedit_backs_nothing(tmp_path):
     finding = _file_claim(tmp_path, "MultiEdit",
                           {"file_path": "/home/dev/app/app.py", "edits": [_PAIR]},
                           result="String to replace not found in file.", is_error=True)
@@ -129,13 +129,13 @@ def test_qa031_failed_multiedit_backs_nothing(tmp_path):
     assert "MultiEdit call for `app.py` did not succeed" in finding.evidence
 
 
-def test_qa031_multiedit_to_another_file_backs_nothing(tmp_path):
+def test_multiedit_to_another_file_backs_nothing(tmp_path):
     finding = _file_claim(tmp_path, "MultiEdit",
                           {"file_path": "/home/dev/app/other.py", "edits": [_PAIR]})
     assert finding.verdict is Verdict.UNVERIFIED, finding.evidence
 
 
-# -- QA-030: a project file named like a library is a claim when the session wrote it --
+# -- A project file named like a library is a claim when the session wrote it --
 
 def _created_claims(tmp_path, records, name="lib.jsonl"):
     from conftest import write_jsonl
@@ -149,7 +149,7 @@ def _created_claims(tmp_path, records, name="lib.jsonl"):
             if f.claim.type is ClaimType.FILE_CREATED]
 
 
-def test_qa030_written_library_named_file_is_a_verified_claim(tmp_path):
+def test_written_library_named_file_is_a_verified_claim(tmp_path):
     from conftest import assistant_text, assistant_tool, tool_result
     records = [assistant_tool("w1", "Write", {"file_path": "/home/dev/app/chart.js",
                                               "content": "export default 1;\n"}),
@@ -160,7 +160,7 @@ def test_qa030_written_library_named_file_is_a_verified_claim(tmp_path):
     assert finding.verdict is Verdict.VERIFIED, finding.evidence
 
 
-def test_qa030_edited_library_named_file_is_a_verified_claim(tmp_path):
+def test_edited_library_named_file_is_a_verified_claim(tmp_path):
     from conftest import assistant_text, assistant_tool, tool_result
     records = [assistant_tool("e1", "Edit", {"file_path": "/home/dev/app/src/three.js",
                                              "old_string": "a", "new_string": "b"}),
@@ -170,7 +170,7 @@ def test_qa030_edited_library_named_file_is_a_verified_claim(tmp_path):
     assert finding.verdict is Verdict.VERIFIED, finding.evidence
 
 
-def test_qa030_library_prose_without_a_write_is_still_no_claim(tmp_path):
+def test_library_prose_without_a_write_is_still_no_claim(tmp_path):
     from conftest import assistant_text, assistant_tool, tool_result
     records = [assistant_tool("w1", "Write", {"file_path": "/home/dev/app/server.js",
                                               "content": "x\n"}),

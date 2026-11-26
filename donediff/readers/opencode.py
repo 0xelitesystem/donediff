@@ -35,7 +35,7 @@ A real exit code comes only from a shell exit field. A call with only a
 completed / error state keeps exit_code None and a status, never a made-up
 code. The database is opened read-only (SQLite URI mode=ro, query_only) for
 the length of one read and closed; nothing is written beside it (a WAL file
-with live side files is read from a private temp copy, SEC-218). A row whose JSON does
+with live side files is read from a private temp copy). A row whose JSON does
 not parse, or a part or message type this reader does not know, is skipped
 and counted in Session.unrecognised.
 """
@@ -66,8 +66,8 @@ _MAGIC = b"SQLite format 3\x00"
 _TIMEOUT = 1.0  # seconds to wait for a writer's lock before giving up
 _COPY_FAILED = "opencode database could not be copied for a read-only look; try again"
 _MAX_ROW = 16 * 1024 * 1024  # bytes of one message or part read; a larger one is skipped
-_MAX_ROWS = 500_000  # messages plus parts read for one session (SEC-230)
-_MAX_TOTAL = 128 * 1024 * 1024  # bytes of messages and parts held for one session (SEC-230)
+_MAX_ROWS = 500_000  # messages plus parts read for one session
+_MAX_TOTAL = 128 * 1024 * 1024  # bytes of messages and parts held for one session
 _V1, _V2 = "v1", "v2"
 _TABLES = {_V1: ("session", "message", "part"),
            _V2: ("session_v2", "session_message", "session_part")}
@@ -87,7 +87,7 @@ _WAITING = frozenset({"pending", "running", "streaming"})
 # a result: the permission was rejected (PermissionNext RejectedError, with or
 # without the user's feedback after it) or the turn was aborted (the session
 # processor marks every unfinished tool part "Tool execution aborted"). Status
-# words are in verify.NO_EVIDENCE_STATUS: a command reads UNVERIFIED (D087).
+# words are in verify.NO_EVIDENCE_STATUS: a command reads UNVERIFIED.
 _NOT_RUN = (("The user rejected permission to use this specific tool call", "declined"),
             ("Tool execution aborted", "cancelled"))
 
@@ -106,7 +106,7 @@ def database_path() -> Path | None:
 
     A relative or drive-relative $XDG_DATA_HOME is ignored (as if unset), and a
     final path that is still not absolute (a relative home) is refused, so it
-    never resolves against the working folder (SEC-216 class).
+    never resolves against the working folder.
     """
     env = os.environ.get("OPENCODE_DB")
     xdg = _absolute(os.environ.get("XDG_DATA_HOME"))
@@ -115,7 +115,7 @@ def database_path() -> Path | None:
         return None
     path = Path(env) if env else Path("opencode.db")
     result = path if path.is_absolute() else data / path
-    # SEC-203: check the final path, so a relative $OPENCODE_DB joined onto a
+    # check the final path, so a relative $OPENCODE_DB joined onto a
     # remote $XDG_DATA_HOME is never touched (SMB/NTLM on Windows).
     if is_remote_path(os.fspath(result)) or is_remote_path(env or "") or not result.is_absolute():
         return None
@@ -157,7 +157,7 @@ def session_path(db: Path, session_id: str, schema: str) -> SessionPath:
     return path
 
 
-COPY = "copy"  # _open_mode: read a private copy, never the file itself (SEC-218)
+COPY = "copy"  # _open_mode: read a private copy, never the file itself
 _COPIES: dict[str, tuple[tuple, str, Path]] = {}  # source -> (signature, folder, copy)
 
 
@@ -190,7 +190,7 @@ atexit.register(drop_copies)
 
 _COPY_PREFIX = "donediff-"
 _COPY_FILES = frozenset({"copy.db", "copy.db-wal", "copy.db-shm", "copy.db-journal"})
-STALE_COPY = 60 * 60  # seconds after which a copy folder no run holds is swept (SEC-243)
+STALE_COPY = 60 * 60  # seconds after which a copy folder no run holds is swept
 _SWEPT = False
 
 
@@ -201,7 +201,7 @@ def _is_plain(entry: os.DirEntry) -> bool:
 
 
 def sweep_stale_copies(folder: str | None = None, now: float | None = None) -> None:
-    """Delete private copy folders a killed run left behind (SEC-243).
+    """Delete private copy folders a killed run left behind.
 
     Only folders shaped exactly like one: named donediff-*, holding nothing
     but copy.db and its side files, none of them links, untouched for
@@ -233,7 +233,7 @@ def sweep_stale_copies(folder: str | None = None, now: float | None = None) -> N
 
 
 def _owner_only(folder: str) -> bool:
-    """Give a new folder an owner-only ACL on Windows before Python 3.13 (SEC-243).
+    """Give a new folder an owner-only ACL on Windows before Python 3.13.
 
     Python 3.13+ creates mkdtemp folders that way itself; older versions let
     the folder inherit the temp folder's ACL. The same DACL as 3.13 uses:
@@ -273,14 +273,14 @@ def _owner_only(folder: str) -> bool:
 
 
 def private_copy(db: Path, why: str) -> Path:
-    """The database and its -wal, copied into a new private temp folder (SEC-218).
+    """The database and its -wal, copied into a new private temp folder.
 
     A WAL database with a -wal and a -shm beside it is never opened in place:
     even a read-only connection rewrites the -shm. The -shm is not copied:
     SQLite rebuilds it from the -wal inside the private folder, so a stale or
     half-written index is never trusted. One copy is kept per unchanged source
     and deleted when the source changes, by drop_copies, and at exit; one a
-    killed run left behind is swept by the next run's first copy (SEC-243).
+    killed run left behind is swept by the next run's first copy.
     The folder is owner-only on every supported Python, or no copy is made.
     """
     key = os.path.normcase(os.path.abspath(db))
@@ -323,7 +323,7 @@ def connect_read_only(db: Path, mode: str, why: str) -> sqlite3.Connection:
 
 def refuse_computed(conn: sqlite3.Connection, tables, name: str) -> None:
     """Raise UnreadableSession when a table donediff reads is virtual or has a
-    generated column (SEC-230). Their values are computed on read, so a tiny
+    generated column. Their values are computed on read, so a tiny
     file can make every query, length checks included, build huge values;
     a real session database has neither."""
     for table in tables:
@@ -362,14 +362,14 @@ class _Conn:
 
 
 def _open_mode(db: Path) -> str:
-    """URI query that opens the file without creating anything next to it (SEC-204).
+    """URI query that opens the file without creating anything next to it.
 
     opencode runs its database in WAL mode (packages/core/src/database/database.ts,
     `PRAGMA journal_mode = WAL`). A mode=ro connection to a WAL database with no
     -shm file creates -shm and -wal beside it. When the header says WAL and the
     two side files are not both there, open it immutable: nothing is created and
     nothing is locked. When both exist, even mode=ro rewrites the -shm in place,
-    so COPY: the read goes to a private copy (SEC-218). A lone -wal (a crash
+    so COPY: the read goes to a private copy. A lone -wal (a crash
     leftover, no -shm) holds writes an immutable read would miss, and mode=ro
     would create -shm: refuse it, so a missed later failure can never turn into
     a pass.
@@ -380,7 +380,7 @@ def _open_mode(db: Path) -> str:
 def open_mode(db: Path, name: str) -> str:
     """The open mode for a Goose or opencode database (see their _open_mode).
 
-    The side files decide first, the header second (SEC-218): SQLite opens a
+    The side files decide first, the header second: SQLite opens a
     -wal it finds even when the header says rollback, and then writes a -shm
     beside it. So a -wal with a -shm is always read from a private copy, and
     a lone -wal is always refused, whatever the header's journal mode.
@@ -536,7 +536,7 @@ class _Parse:
 
     def _event(self, name: str, action: str, call_id: str, tool_input: dict,
                cwd: str = "") -> Event:
-        if over_edit_budget(self.session, tool_input):  # a multiedit or patch hunk list (NEW2-I-2)
+        if over_edit_budget(self.session, tool_input):  # a multiedit or patch hunk list
             self.session.unrecognised += 1
         event = Event(kind=EventKind.TOOL_CALL, index=self.index, timestamp=self.timestamp,
                       tool_name=name, action=action, tool_id=call_id, tool_input=tool_input,
@@ -571,7 +571,7 @@ class _Parse:
         elif name in _PATCH_TOOLS:
             events = self.patch(name, call_id, _str(args.get("patchText")))
         else:
-            events = [self._event(name, OTHER, call_id, kept_input(args, edits=False))]  # NEW2-I-4
+            events = [self._event(name, OTHER, call_id, kept_input(args, edits=False))]
         self.result(events, state)
 
     def patch(self, name: str, call_id: str, text: str) -> list[Event]:
@@ -668,7 +668,7 @@ _CAPPED = f"CASE WHEN LENGTH(CAST(data AS BLOB)) > {_MAX_ROW} THEN NULL ELSE dat
 
 
 class _Budget:
-    """Rows and bytes held for one session (SEC-230): past either bound the
+    """Rows and bytes held for one session: past either bound the
     session is refused, since an unread later row could hold a failure."""
 
     def __init__(self):

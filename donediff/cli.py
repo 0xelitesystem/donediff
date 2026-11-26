@@ -121,7 +121,7 @@ def _cannot_write(where: str, exc: OSError) -> int:
 
 def _write_report(target: str, text: str) -> None:
     """Write a report file through a temp file beside it, renamed into place,
-    so a failed write leaves no empty or partial report (SEC-240). Text a log
+    so a failed write leaves no empty or partial report. Text a log
     could not encode (a lone surrogate) is written as "?", never raised."""
     data = text.encode("utf-8", errors="replace")
     folder = os.path.dirname(os.path.abspath(target))
@@ -147,7 +147,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         return 2
 
     # A report that cannot be written is one plain line and exit 2, never a
-    # traceback and never exit 1, which means "below --fail-under" (QA-025).
+    # traceback and never exit 1, which means "below --fail-under".
     if args.md:
         try:
             _write_report(args.md, render_markdown(result, full_paths=args.full_paths))
@@ -183,7 +183,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
         where = f" matching --project {args.project}" if args.project else ""
         print(f"no transcripts found under {reader.location}{where}", file=sys.stderr)
         return 2
-    # ids long enough that each names one session (QA-024), so `audit <id>` gets that row
+    # ids long enough that each names one session, so `audit <id>` gets that row
     ids = [_UNSAFE_ID.sub("?", i) for i in short_ids(found, transcripts, reader.session_keys,
                                                   getattr(reader, "id_width", 8))]
     width = max(len(i) for i in ids + ["ID"])

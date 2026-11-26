@@ -33,7 +33,7 @@ def test_no_result_inputs_match_generator(name):
 
 
 def test_no_result_goldens_never_read_passed():
-    # SEC-197: the run with no result in the log is unverified, never "exit 0".
+    # the run with no result in the log is unverified, never "exit 0".
     for stem in ("noresult-claude", "noresult-codex"):
         text = EXPECTED[f"{stem}.all.md"]
         assert "no result for this run in the log" in text

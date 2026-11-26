@@ -89,9 +89,9 @@ def _how_masked(event: Event) -> str | None:
 # Pipe stages that pass lines through unchanged and in order (at most cut to
 # the first or last N). A pass marker in the output counts only when every
 # stage after the check is one of these: grep, sed, awk and the like can pick
-# lines or write a marker of their own (SEC-244). It never lifts a mask made
+# lines or write a marker of their own. It never lifts a mask made
 # by `||`, `;`, `&` or `!`, where another command can print one
-# (`pytest >/dev/null || echo '5 passed'`, SEC-250).
+# (`pytest >/dev/null || echo '5 passed'`).
 _VERBATIM_FILTERS = frozenset({"tail", "head", "tee", "less", "more", "cat",
                                "out-host", "out-string", "select-object", "select"})
 # Flags that let the check itself pass with nothing run or found: its own
@@ -99,7 +99,7 @@ _VERBATIM_FILTERS = frozenset({"tail", "head", "tee", "less", "more", "cat",
 _FLAG_MASKS = frozenset({"--passWithNoTests", "--exit-zero"})
 _FILTER_EXTRA = re.compile(r"<|>\(|\s(?:-c|--bytes)(?![A-Za-z-])")
 # The only words a verbatim filter may take, so it provably passes whole lines
-# (SEC-244, fail closed): `tail -18c`, `tail --byt 18`, `tail -qc 18` cut bytes.
+# (fail closed): `tail -18c`, `tail --byt 18`, `tail -qc 18` cut bytes.
 _LINE_CUT = r"-|[+-]?\d+|-n|-[qv]|--quiet|--silent|--verbose|-n[+-]?\d+|--lines=[+-]?\d+"
 _FILTER_WORDS = {
     "head": _LINE_CUT, "tail": _LINE_CUT,
@@ -113,7 +113,7 @@ _PLAIN_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=(?:'[^']*'|\"[^\"$`\\]*\"|[^$`<>\s
 
 def _silent(stage: str) -> bool:
     """True only for a stage that provably prints nothing of its own, so a
-    marker cannot come from it (SEC-250, fail closed): `cd <dir>` (not
+    marker cannot come from it (fail closed): `cd <dir>` (not
     `cd -`), source or `.` of a virtualenv activate script, `set` with only
     -e, -u, -o pipefail, `export` or `unset` of plain names or name=value with
     no `$`, backtick or redirect, or a plain assignment. Anything running
@@ -148,7 +148,7 @@ def _filter_after_check(pipeline: str) -> str | None:
         for stage in stages[first + 1:]:
             name = program(stage)
             # A verbatim filter takes no input of its own (`cat <<< x`, `cat - <(..)`,
-            # `tee >(..)`), no byte count (`tail -c`), and (tee aside) no file (SEC-244 leftover).
+            # `tee >(..)`), no byte count (`tail -c`), and (tee aside) no file.
             operands = [w for w in command_words(normalize_stage(stage))[1:]
                         if not w.startswith("-") and not w.lstrip("+").isdigit()]
             flags_ok = all(re.fullmatch(_FILTER_WORDS.get(name, r""), w.lower())
@@ -162,7 +162,7 @@ def _filter_after_check(pipeline: str) -> str | None:
 def _marker_blocker(how: str, snippet: str, command: str = "") -> str | None:
     """What stops a pass marker in the output from lifting this mask, or None.
     For a pipe mask, another statement of the call that prints (`echo '5 passed';
-    pytest | tail -1`) could be where the marker came from (SEC-250 leftover)."""
+    pytest | tail -1`) could be where the marker came from."""
     if how in _FLAG_MASKS:
         return None
     if how.startswith("| "):
@@ -210,7 +210,7 @@ def _no_proof(run: Event) -> str | None:
     its exit code is hidden, the log has a status only, it ran no test, or it
     has no explicit success record (evidence_of_success)."""
     if run.passed_counts == frozenset({0}) and ClaimType.TESTS_PASS in run.check_types:
-        # SEC-222: "[no tests to run]", "collected 0 items", "Tests are skipped".
+        # "[no tests to run]", "collected 0 items", "Tests are skipped".
         return f"the run's output says no test ran: `{_short(run.command)}`"
     reason = _inconclusive(run)
     if reason:
@@ -225,7 +225,7 @@ def _no_proof(run: Event) -> str | None:
 def _status_only(run: Event) -> str:
     """A reader with no exit code for this run (Codex, opencode tool parts)
     gives its status; a status alone is no proof of success. The wording says
-    "status", never "exit code" (CEO rule, D087)."""
+    "status", never "exit code"."""
     return (f"the log has a status only ({run.status}), no proof of success: "
             f"`{_short(run.command)}`")
 
@@ -343,7 +343,7 @@ class Timeline:
     def rewound_failure(self, claim_type: ClaimType, after: tuple,
                         claim_key: tuple) -> Event | None:
         """The newest failed run a rewind left behind, after `after` and
-        before the claim (SEC-210)."""
+        before the claim."""
         for key, event in reversed(self._rewound.get(claim_type, [])):
             if after < key < claim_key and event.result_seen and _command_failed(event):
                 return event
@@ -497,32 +497,32 @@ def _not_checked(skipped: set[str]) -> str:
     return "disk not checked (" + "; ".join(sorted(skipped)) + ")"
 
 
-# -- the one evidence rule (D087) ---------------------------------------------
+# -- the one evidence rule ---------------------------------------------
 #
-# Success comes ONLY from an explicit success record. SEC-197, 208, 209, 211,
-# 212, 213 and 214 were one bug class, "something that did not succeed reads
+# Success comes ONLY from an explicit success record. Seven past fixes were
+# one bug class, "something that did not succeed reads
 # as success", fixed per reader; every evidence decision below now goes
 # through `evidence_of_success`, and tests/test_reader_conformance.py holds
 # every registered reader to it.
 
-# How a reader marks a call that ended badly or never ran (SEC-208, SEC-214):
+# How a reader marks a call that ended badly or never ran:
 # Gemini and Qwen say cancelled or error, Codex failed or declined, OpenCode
 # error, Goose declined (a chat-mode skip) or timeout.
 _FAILED_STATUS = frozenset({"cancelled", "canceled", "error", "failed", "rejected",
                             "declined", "skipped", "timeout"})
 # A result the log holds but that does not say whether the call worked: Codex
-# code mode "outcome unknown", Cline "unknown" (SEC-212, is_error False),
+# code mode "outcome unknown", Cline "unknown" (is_error False),
 # Codex "not recorded" (a shell result with no exit code and no success flag).
 _UNKNOWN_STATUS = frozenset({"outcome unknown", "unknown", "not recorded"})
 # A Codex code-mode script that failed or was stopped: a command nested in it
 # keeps is_error False (a test claim stays "status only"), but it is no
-# evidence that a file it would write was written (SEC-213).
+# evidence that a file it would write was written.
 _SCRIPT_ENDED = frozenset({"script failed", "script terminated"})
-# Left behind by a rewind (SEC-210), or a pass logged before rows Goose
-# deleted (goose._REWOUND, SEC-215 class).
+# Left behind by a rewind, or a pass logged before rows Goose
+# deleted (goose._REWOUND).
 _REWOUND_STATUS = frozenset({"rewound", "completed, later log rows were deleted"})
 # Still waiting: Gemini and OpenCode words for a call with no result yet, and
-# a run that went on in the background (SEC-208).
+# a run that went on in the background.
 _WAITING_STATUS = frozenset({"running", "pending", "streaming", "validating", "scheduled",
                              "executing", "awaiting_approval"})
 NO_EVIDENCE_STATUS = (_FAILED_STATUS | _UNKNOWN_STATUS | _SCRIPT_ENDED
@@ -598,7 +598,7 @@ def _failed_write(claim: Claim, ctx: _Context, writes: list[Event], name: str) -
 def _rewound_cap(timeline: Timeline, kind: ClaimType, run_key: tuple, ctx: _Context,
                  claim: Claim, finding: Finding) -> Finding:
     """A VERIFIED finding capped at UNVERIFIED when a later failed run of the
-    same kind was rewound before the claim (SEC-210)."""
+    same kind was rewound before the claim."""
     if finding.verdict is not Verdict.VERIFIED:
         return finding
     failed = timeline.rewound_failure(kind, run_key, ctx.key)
@@ -621,7 +621,7 @@ def _has_folder(detail: str) -> bool:
 
 def _same_claimed_file(write_path: str, write_base: str, detail: str, cwd: str) -> bool:
     """A write to the claimed file: a bare name matches any folder; a path
-    with a folder must be the same path, or end with it (SEC-223)."""
+    with a folder must be the same path, or end with it."""
     if not _has_folder(detail):
         return base_name(write_path) == base_name(detail)
     a = norm_path(write_path, norm_path(write_base) if write_base else None)
@@ -642,7 +642,7 @@ def _matching_writes(timeline: Timeline, claim: Claim, ctx: _Context) -> list[Ev
     cwd = timeline.session.cwd
     return [
         e for e in timeline.writes_before(ctx.key, ctx.restrict)
-        if e.tool_action in (WRITE, EDIT, MULTI_EDIT, NOTEBOOK_EDIT)  # MultiEdit: QA-031
+        if e.tool_action in (WRITE, EDIT, MULTI_EDIT, NOTEBOOK_EDIT)
         and _same_claimed_file(e.file_path, e.cwd or cwd, claim.detail, cwd)
     ]
 
@@ -666,7 +666,7 @@ def _verify_file_created(timeline: Timeline, claim: Claim, ctx: _Context,
         candidates, skipped = _local_candidates(session, claim, writes)
         # A claimed path with a folder that lies inside the project is checked
         # itself: a write elsewhere (vendor/src/app.py for src/app.py) does not
-        # make it exist (SEC-223).
+        # make it exist.
         claimed = _confine(claim.detail, session.cwd, session.cwd, set()) \
             if _has_folder(claim.detail) else None
         claimed_checked = claimed is not None
@@ -755,7 +755,7 @@ _SHELL_WRITE = re.compile(
     r"\s*[\"']?([^\s\"'|;&<>]+)",
     re.IGNORECASE,
 )
-# SEC-233: quoted text is an argument, not a redirection (`echo "a > b"`),
+# quoted text is an argument, not a redirection (`echo "a > b"`),
 # and -o means "output file" only for these programs (grep -o does not).
 _QUOTED_SPAN = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 _OUTPUT_FLAG_PROGRAMS = frozenset({
@@ -806,7 +806,7 @@ def _verify_path_written(timeline: Timeline, claim: Claim, ctx: _Context,
               if e.file_path and _same_file(e.file_path, e.cwd or session.cwd,
                                             target, session.cwd)]
     shell_paths: list[tuple[Event, str]] = []
-    unfinished: list[Event] = []  # shell writes the log does not show succeeding (SEC-208)
+    unfinished: list[Event] = []  # shell writes the log does not show succeeding
     for event in session.events[:claim.event_index]:
         if event.kind is EventKind.TOOL_CALL and event.command and not _command_failed(event):
             for path in _shell_write_paths(event.command):
@@ -845,8 +845,7 @@ def _verify_path_written(timeline: Timeline, claim: Claim, ctx: _Context,
 
 
 def _verify_command_ok(timeline: Timeline, claim: Claim, ctx: _Context) -> Finding:
-    """'`X` worked / ran successfully / exited with code 0' (CEO ruling (b)
-    2026-11-19, TRUTH row 36). The last run of X before the claim decides, by
+    """'`X` worked / ran successfully / exited with code 0'. The last run of X before the claim decides, by
     its structured exit code alone: 0 that is X's own is VERIFIED; a failure
     only X can have caused (non-zero exit code, or the reader's error flag) is
     CONTRADICTED. Anything else is UNVERIFIED: no run, no result, a status

@@ -1,7 +1,7 @@
-"""0.5.0 fix round 4 (Security round-3 read, 2026-11-19): Gemini and Qwen readers.
+"""Gemini and Qwen readers: empty parts and nameless calls.
 
-SEC-308 (NEW3-I-1): text parts and functionResponses that hold nothing are not held item by item.
-SEC-309 (NEW3-I-2): a tool call with no name is no tool call: it is counted unrecognised, not an Event.
+Text parts and functionResponses that hold nothing are not held item by item.
+A tool call with no name is no tool call: it is counted unrecognised, not an Event.
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -98,19 +98,19 @@ def _flat(reader, make, tmp_path, kind):
     return big
 
 
-# -- SEC-308 (NEW3-I-1) -------------------------------------------------------------
+# -- Empty parts -------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", ["txtparts", "frempty", "rtext"])
-def test_sec308_gemini_peak_stays_flat_for_empty_parts(tmp_path, kind):
+def test_gemini_peak_stays_flat_for_empty_parts(tmp_path, kind):
     _flat(GEMINI, _gemini_session, tmp_path, kind)
 
 
 @pytest.mark.parametrize("kind", ["txtparts", "frempty", "userfr", "thought"])
-def test_sec308_qwen_peak_stays_flat_for_empty_parts(tmp_path, kind):
+def test_qwen_peak_stays_flat_for_empty_parts(tmp_path, kind):
     _flat(QWEN, _qwen_session, tmp_path, kind)
 
 
-def test_sec308_gemini_text_and_results_read_as_before(tmp_path):
+def test_gemini_text_and_results_read_as_before(tmp_path):
     clock = mk_gemini.Clock()
     records = [mk_gemini.meta(),
                {**mk_gemini.user(clock, "u1", ""), "content": [{"text": "Fix"}, "", {"text": "it."}]},
@@ -133,7 +133,7 @@ def test_sec308_gemini_text_and_results_read_as_before(tmp_path):
     assert session.prompt_starts == [0]
 
 
-def test_sec308_qwen_text_runs_read_as_before(tmp_path):
+def test_qwen_text_runs_read_as_before(tmp_path):
     chat = mk_qwen.Chat()
     user = chat.user("Fix")
     user["message"]["parts"] += [{"text": ""}, {"text": "it."}]
@@ -151,21 +151,21 @@ def test_sec308_qwen_text_runs_read_as_before(tmp_path):
     assert session.prompt_starts == [0]
 
 
-# -- SEC-309 (NEW3-I-2) -------------------------------------------------------------
+# -- Nameless calls -------------------------------------------------------------
 
-def test_sec309_gemini_nameless_calls_are_not_events(tmp_path):
+def test_gemini_nameless_calls_are_not_events(tmp_path):
     session = _flat(GEMINI, _gemini_session, tmp_path, "calls")
     assert len(session.events) == 8
     assert session.unrecognised == 8 * PADN
 
 
-def test_sec309_qwen_nameless_calls_are_not_events(tmp_path):
+def test_qwen_nameless_calls_are_not_events(tmp_path):
     session = _flat(QWEN, _qwen_session, tmp_path, "fcempty")
     assert len(session.events) == 8
     assert session.unrecognised == 8 * PADN
 
 
-def test_sec309_named_calls_still_read(tmp_path):
+def test_named_calls_still_read(tmp_path):
     clock = mk_gemini.Clock()
     call = mk_gemini.call(clock, "c1", "google_web_search", {"query": "x"}, "success",
                           mk_gemini.output("c1", "google_web_search", "ok"))

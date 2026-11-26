@@ -12,7 +12,7 @@ from _common import (CANCELLED, CLAIM_TEXT, CONTENT, FAILED, FAKE_EXIT, FILE, NO
 mo = load_fixture("opencode", "make_opencode.py")
 
 AGENT = "opencode"
-_OPEN = ("open (D087): opencode.py reads no session revert (undo) record, so the reader "
+_OPEN = ("open: opencode.py reads no session revert (undo) record, so the reader "
          "has no rewound call to build; whether a reverted part stays in the store is unconfirmed")
 CANNOT = {(REWOUND, FILE): _OPEN, (REWOUND, TESTS): _OPEN}
 

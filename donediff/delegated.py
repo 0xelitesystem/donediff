@@ -179,7 +179,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
     """Stream one delegated transcript into source.events and source.gaming.
 
     Edit pairs count against `session`'s budget, shared with the main
-    transcript and every other sub-agent (NEW2-I-2); without one, this
+    transcript and every other sub-agent; without one, this
     transcript gets a budget of its own."""
     budget = session if session is not None else Session(path=str(source.path))
     pending: dict[str, Event] = {}
@@ -195,7 +195,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
     with fh:
         for line in lines(fh, MAX_LINE):
             if line is None:
-                source.skipped += 1  # over MAX_LINE: read past, never held (SEC-231)
+                source.skipped += 1  # over MAX_LINE: read past, never held
                 continue
             if len(line) < 3:
                 continue
@@ -236,7 +236,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                     name = str(block.get("name", ""))
                     if name not in _SHELL_TOOLS and name not in _EDIT_TOOLS:
                         continue
-                    tool_input = kept_input(block.get("input"))  # only what is read (SEC-231)
+                    tool_input = kept_input(block.get("input"))  # only what is read
                     if over_edit_budget(budget, tool_input):
                         source.skipped += 1  # its pairs past the budget: counted unreadable
                     event = Event(kind=EventKind.TOOL_CALL, index=-1,
@@ -311,7 +311,7 @@ def attach_sources(session: Session) -> Session:
     for source in sources:
         source.label = _label(source)
         if source.size > MAX_FILE:
-            session.unrecognised += 1  # too large to read (SEC-231): no finish time either
+            session.unrecognised += 1  # too large to read: no finish time either
             source.finished = None
         else:
             read_source(source, session)

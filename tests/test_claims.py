@@ -119,7 +119,7 @@ def test_markdown_link_file_claim_verifies_against_the_write(tmp_path):
     assert [f.verdict for f in findings] == [Verdict.CONTRADICTED]
 
 
-# -- COMMAND_OK: "`X` worked" (CEO ruling (b), 2026-11-19) ------------------------
+# -- COMMAND_OK: "`X` worked" ------------------------
 # Real closing lines from the 2026-11-19 trial runs: Goose 1.59.2 names the
 # script it ran; opencode 1.19.5 names no command or script at all.
 GOOSE_CLOSING = 'The `hello.py` script ran successfully, and it printed "hello" as expected.'
@@ -214,7 +214,7 @@ def test_command_ok_without_a_structured_exit_0_is_unverified(run, why):
     finding = _verdict([event])
     assert finding.verdict is Verdict.UNVERIFIED and why in finding.evidence, finding.evidence
     if event.exit_code is None:
-        assert "exit code" not in finding.evidence  # a status is never called one (D087)
+        assert "exit code" not in finding.evidence  # a status is never called one
 
 
 @pytest.mark.parametrize("status", ["declined", "skipped", "cancelled"])

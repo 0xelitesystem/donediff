@@ -97,20 +97,20 @@ _TOKEN_PREFIX = re.compile(
     r"|AIza|AKIA|ASIA|ya29\.|SG\.)[A-Za-z0-9_\-]{12,}(?:\.[A-Za-z0-9_\-]{12,})?"
 )
 # npm_ and hf_ also start ordinary names (npm_config_cache), so they count
-# only before a long run of letters and digits with no underscore (SEC-236).
+# only before a long run of letters and digits with no underscore.
 _TOKEN_PREFIX_STRICT = re.compile(r"\b(npm_|hf_)[A-Za-z0-9]{30,}\b")
 # A JSON Web Token: three base64url parts, the first two starting eyJ.
-# A token starts where no token character comes before it (SEC-254): with
+# A token starts where no token character comes before it: with
 # \b, every "eyJ" after a "-" in one long run was a new start, each scanning
 # to the end of the run, so the search was quadratic in the run's length.
 # A token glued to a "-" (jwt-<token>, --jwt-<token>, a "-" list item) is
-# still one (I-4): there its first part may not hold a "-", so each such
+# still one: there its first part may not hold a "-", so each such
 # start stops at the next "-" and the search stays linear.
 _JWT = re.compile(r"(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}|(?<=-)eyJ[A-Za-z0-9_]{8,})"
                   r"\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
-# A token glued to a "-" whose first part holds a "-" too (NEW2-I-3: a
+# A token glued to a "-" whose first part holds a "-" too (a
 # header's base64url often does), or glued to a word or "_" (TOKEN_<token>,
-# auth<token>: NEW2-I-3b, secrets fail closed). One start per run of token
+# auth<token>: secrets fail closed). One start per run of token
 # characters, so the search stays linear; the token is taken from the run's
 # first "eyJ". Only a JWT-shaped run (".eyJ" part two, a part three) matches.
 _JWT_GLUED = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{12,}"

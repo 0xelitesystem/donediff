@@ -41,10 +41,10 @@ branch main at commit 4ed06ed0ddc5; the format is internal and moves):
 
 A session file over MAX_FILE bytes is not read. Lines are read in binary, one
 at a time, capped at MAX_LINE bytes (an older one-document .json session at
-MAX_JSON), and the replay keeps only the fields the reader reads, as text
-(NEW2-I-1); parser.loads also refuses a line or
+MAX_JSON), and the replay keeps only the fields the reader reads, as text;
+parser.loads also refuses a line or
 document with more than MAX_VALUES values, so memory stays near a few times
-the text (SEC-241). A longer line, a line that is not JSON, a record this reader does not know and a
+the text. A longer line, a line that is not JSON, a record this reader does not know and a
 message type it does not know are skipped and counted in Session.unrecognised.
 The reader starts no process and makes no network call; paths it reads from
 the log are checked later through donediff.shell.confined like every other
@@ -298,19 +298,19 @@ _SCALAR = (str, int, float, bool, type(None))
 # read args, result text and a text resultDisplay. Padding anywhere else in a
 # record (a list where text belongs, an extra key, a result's other fields) is
 # dropped as each line is read, so it is never held for the whole session
-# (NEW2-I-1, the SEC-293 / QA-029 class: 18x the file size before).
+# (18x the file size before).
 
 
 def lean_parts(content) -> str:
     """The text parts_text reads, as one str (parts_text of a str is that str).
-    No item is held one by one, so empty parts cost nothing (SEC-308)."""
+    No item is held one by one, so empty parts cost nothing."""
     return parts_text(content)
 
 
 def lean_result(result) -> list:
     """The text and error flag result_text reads, in the smallest Parts that
     give them back: the joined text, then one empty error when there was one
-    (SEC-308: an empty functionResponse used to be held as three dicts)."""
+    (an empty functionResponse used to be held as three dicts)."""
     text, has_error = result_text(result)
     return ([text] if text else []) + (
         [{"functionResponse": {"response": {"error": ""}}}] if has_error else [])
@@ -318,8 +318,7 @@ def lean_result(result) -> list:
 
 def _lean_call(call):
     """A tool call with only the keys and args _Build reads, so a padded input
-    or result is not held while the whole session is replayed (QA-029,
-    NEW2-I-1)."""
+    or result is not held while the whole session is replayed."""
     if not isinstance(call, dict):
         return None  # still counted unrecognised by _Build, and holds nothing
     lean = {key: call[key] for key in ("name", "timestamp", "status")
@@ -349,7 +348,7 @@ def _lean_message(record: dict) -> dict:
     calls = record.get("toolCalls")
     if isinstance(calls, list):
         # a call with no name is no tool call any agent made: counted, never an
-        # Event (SEC-309: 128x the file size held as unnamed OTHER events)
+        # Event (128x the file size held as unnamed OTHER events)
         lean["toolCalls"] = [_lean_call(c) for c in calls
                              if isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"]]
         if len(lean["toolCalls"]) < len(calls):
@@ -404,7 +403,7 @@ class _History:
         if record.get("type") not in _TYPES:
             self.session.unrecognised += 1
             return
-        # held until the replay ends: only what _Build reads (QA-029, NEW2-I-1)
+        # held until the replay ends: only what _Build reads
         self.messages[record["id"]] = _lean_message(record)
 
     def rewind(self, target: str) -> None:
@@ -489,7 +488,7 @@ class _Build:
                     kind=EventKind.TEXT, index=self.index, timestamp=self.timestamp,
                     text=text, t=self.clock))
                 self.index += 1
-            self.session.unrecognised += msg.get("nameless", 0)  # SEC-309
+            self.session.unrecognised += msg.get("nameless", 0)
             calls = msg.get("toolCalls")
             for call in calls if isinstance(calls, list) else []:
                 if isinstance(call, dict):
@@ -520,7 +519,7 @@ class _Build:
                           "old_string": _str(args.get("old_string")),
                           "new_string": _str(args.get("new_string"))}
         else:
-            action, tool_input = OTHER, kept_input(args, edits=False)  # only what the engine reads (I-1)
+            action, tool_input = OTHER, kept_input(args, edits=False)  # only what the engine reads
         event = Event(kind=EventKind.TOOL_CALL, index=self.index, timestamp=self.timestamp,
                       tool_name=name, action=action, tool_id=call_id, tool_input=tool_input,
                       t=self.clock, cwd=cwd, result_seen=False)
@@ -566,7 +565,7 @@ class _Build:
 
 
 def too_big(path: Path) -> None:
-    """Refuse a session file over MAX_FILE, as parse_transcript does (NEW2-I-1)."""
+    """Refuse a session file over MAX_FILE, as parse_transcript does."""
     if path.stat().st_size > MAX_FILE:
         raise UnreadableSession(f"session file is larger than donediff reads "
                                 f"({MAX_FILE // (1024 * 1024)} MiB): {path.name}")
@@ -602,7 +601,7 @@ def parse_session(path: str | Path) -> Session:
                 history.add(record)
     meta = history.meta
     session.session_id = _str(meta.get("sessionId"))[:128]
-    # the label is the id `audit` takes for this file (QA-028 g): the file name's
+    # the label is the id `audit` takes for this file: the file name's
     # id, whole, since the full sessionId inside the file is not a target
     session.slug = short_id(Path(path).name) or session.session_id
     session.cwd = project_root(path)

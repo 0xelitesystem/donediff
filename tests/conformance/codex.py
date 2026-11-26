@@ -13,7 +13,7 @@ from _common import (CANCELLED, CLAIM_TEXT, CONTENT, FAILED, FAKE_EXIT, FILE, NO
 mc = load_fixture("codex", "make_codex.py")
 
 AGENT = "codex"
-_OPEN = ("open (D087): codex.py reads no rollback or undo record, so the reader has "
+_OPEN = ("open: codex.py reads no rollback or undo record, so the reader has "
          "no rewound call to build; whether the rollout format holds one is unconfirmed")
 CANNOT = {(REWOUND, FILE): _OPEN, (REWOUND, TESTS): _OPEN}
 

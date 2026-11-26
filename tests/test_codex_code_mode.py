@@ -98,7 +98,7 @@ def test_rejected_patch_never_verifies_the_file_claim(tmp_path):
 
 
 def test_write_with_no_output_record_never_verifies(tmp_path):
-    """SEC-208: an exec with no result has result_seen False, so verify.evidence_of_success is False."""
+    """An exec with no result has result_seen False, so verify.evidence_of_success is False."""
     clock, lines = start()
     lines += [mk.exec_call(clock, "c1", patch_js()),
               say(clock, "I created `hello.py`.")]
@@ -146,7 +146,7 @@ def test_shell_success_is_status_only(tmp_path):
               say(clock, "All tests pass.")]
     [run] = parse(tmp_path, lines).tool_calls()
     assert run.tool_action == SHELL and run.command == "python -m pytest -q"
-    # "Script completed" says nothing about a nested command's exit (SEC-213).
+    # "Script completed" says nothing about a nested command's exit.
     assert run.cwd == "C:/work/demo" and run.exit_code is None and run.status == "outcome unknown"
     assert not run.is_error
     [finding] = audit(tmp_path, lines).findings
@@ -223,7 +223,7 @@ def test_multi_call_exec_status_only_no_shared_output(tmp_path):
     assert [e.tool_action for e in events] == [WRITE, SHELL]
     assert [e.tool_id for e in events] == ["c1#1", "c1#2"]
     assert all(e.output == "" for e in events)
-    assert [e.status for e in events] == ["completed", "outcome unknown"]  # SEC-213
+    assert [e.status for e in events] == ["completed", "outcome unknown"]
     assert not events[0].is_error  # awaited, straight-line, script completed: it applied
     [finding] = audit(tmp_path, lines).findings
     assert finding.verdict is Verdict.UNVERIFIED
@@ -296,7 +296,7 @@ def test_other_tools_become_other_events(tmp_path):
     events = parse(tmp_path, lines).tool_calls()
     assert [(e.tool_name, e.tool_action) for e in events] == [
         ("view_image", OTHER), ("update_plan", OTHER), ("current_time", OTHER)]
-    assert events[0].tool_input == {} and events[1].tool_input == {}  # unread keys not kept (I-1)
+    assert events[0].tool_input == {} and events[1].tool_input == {}  # unread keys not kept
 
 
 # -- running and wait -----------------------------------------------------------------

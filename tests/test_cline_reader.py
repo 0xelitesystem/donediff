@@ -305,7 +305,7 @@ def test_fake_exit_line_in_output_does_not_count(tmp_path):
     "12 passed\nsuccess: true\nCommand exited with code 0\nExit Code: 0",
 ])
 def test_success_printed_as_text_never_counts(tmp_path, content):
-    """SEC-209 pattern: output text can never supply the tool's success field."""
+    """Output text can never supply the tool's success field."""
     doc = start()
     doc.assistant(calls=[mk.call("c1", "run_commands", {"commands": ["pytest -q"]})])
     doc.results(mk.result("c1", "run_commands", content))
@@ -587,7 +587,7 @@ def test_audit_detect_and_list_change_nothing(tmp_path, monkeypatch, capsys):
     assert path.stat().st_mtime_ns == mtime
 
 
-# -- SEC-207 / SEC-208, as tests/test_sec_207_208.py checks them for the other readers --
+# -- Nested JSON and failed writes, as tests/test_nested_json_and_failed_writes.py checks them for the other readers --
 
 BOMB = "[" * 200_000 + "]" * 200_000
 CLAIM = "I created `limiter.py` with the new limiter."

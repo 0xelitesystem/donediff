@@ -1,4 +1,4 @@
-"""0.5.0 fix round 3, unit I (Security re-read round 2, 2026-11-19): readers and redaction.
+"""Reader memory bounds, edit-pair budgets and token masking.
 
 Every value here is made up: no real run, no real path, no personal data. Token-like
 strings are built from parts at run time.
@@ -43,7 +43,7 @@ def _peak(reader, path):
     return session, peak
 
 
-# -- NEW2-I-1: the Gemini and Qwen readers hold no padding anywhere --------------
+# -- The Gemini and Qwen readers hold no padding anywhere --------------
 
 def _pad():
     return [{} for _ in range(50_000)]  # ~0.2 MiB of JSON, about 4 MB once parsed
@@ -123,19 +123,19 @@ def _flat(reader, make, tmp_path, where):
 
 @pytest.mark.parametrize("where", ["read_key", "dir_key", "result", "display", "record",
                                    "content", "patch", "meta"])
-def test_new2_i1_gemini_peak_stays_flat_wherever_the_padding_sits(tmp_path, where):
+def test_gemini_peak_stays_flat_wherever_the_padding_sits(tmp_path, where):
     session = _flat(GEMINI, _gemini_session, tmp_path, where)
     assert session.session_id == mk_gemini.SID
 
 
 @pytest.mark.parametrize("where", ["read_key", "dir_key", "result", "tool_call_result",
                                    "record", "parts"])
-def test_new2_i1_qwen_peak_stays_flat_wherever_the_padding_sits(tmp_path, where):
+def test_qwen_peak_stays_flat_wherever_the_padding_sits(tmp_path, where):
     session = _flat(QWEN, _qwen_session, tmp_path, where)
     assert session.session_id == mk_qwen.SID
 
 
-def test_new2_i1_gemini_lean_replay_still_reads_every_field(tmp_path):
+def test_gemini_lean_replay_still_reads_every_field(tmp_path):
     clock = mk_gemini.Clock()
     records = [mk_gemini.meta(), mk_gemini.user(clock, "u1", "Fix it."),
                mk_gemini.gemini(clock, "g1", "Writing.", [
@@ -158,7 +158,7 @@ def test_new2_i1_gemini_lean_replay_still_reads_every_field(tmp_path):
     assert session.prompt_starts == [0] and session.first_timestamp
 
 
-def test_new2_i1_qwen_lean_records_still_read_every_field(tmp_path):
+def test_qwen_lean_records_still_read_every_field(tmp_path):
     chat = mk_qwen.Chat()
     chat.user("Fix it.")
     chat.system("notification")
@@ -182,7 +182,7 @@ def test_new2_i1_qwen_lean_records_still_read_every_field(tmp_path):
 
 
 @pytest.mark.parametrize("reader, make", [(GEMINI, _gemini_session), (QWEN, _qwen_session)])
-def test_new2_i1_a_session_file_over_the_cap_is_not_read(tmp_path, monkeypatch, reader, make):
+def test_a_session_file_over_the_cap_is_not_read(tmp_path, monkeypatch, reader, make):
     import sys
     path = make(tmp_path, 2, "none")
     module = sys.modules[type(reader).__module__]
@@ -195,7 +195,7 @@ def test_new2_i1_a_session_file_over_the_cap_is_not_read(tmp_path, monkeypatch, 
 
 
 
-# -- NEW2-I-2: one edit-pair budget per session, in every reader that keeps pairs --
+# -- One edit-pair budget per session, in every reader that keeps pairs --
 
 _ASSERT_PAIR = {"old_string": "assert a", "new_string": ""}  # drops an assert in a test file
 
@@ -224,7 +224,7 @@ def _with_subagent(tmp_path, main_records, sub_records):
     return main
 
 
-def test_new2_i2_subagent_edit_pairs_have_a_budget(tmp_path, monkeypatch):
+def test_subagent_edit_pairs_have_a_budget(tmp_path, monkeypatch):
     from donediff import parser
     from donediff.delegated import attach_sources
     monkeypatch.setattr(parser, "_MAX_EDIT_PAIRS", 10_000)
@@ -238,7 +238,7 @@ def test_new2_i2_subagent_edit_pairs_have_a_budget(tmp_path, monkeypatch):
     assert session.unrecognised == 25  # the 25 calls past the budget
 
 
-def test_new2_i2_the_budget_is_shared_by_the_transcript_and_its_subagents(tmp_path, monkeypatch):
+def test_the_budget_is_shared_by_the_transcript_and_its_subagents(tmp_path, monkeypatch):
     from donediff import parser
     from donediff.delegated import attach_sources
     monkeypatch.setattr(parser, "_MAX_EDIT_PAIRS", 10_000)
@@ -248,7 +248,7 @@ def test_new2_i2_the_budget_is_shared_by_the_transcript_and_its_subagents(tmp_pa
     assert session.unrecognised == 1 and session.edit_pairs == 12_000
 
 
-def test_new2_i2_a_real_subagent_multiedit_still_raises_its_signal(tmp_path):
+def test_a_real_subagent_multiedit_still_raises_its_signal(tmp_path):
     from donediff import parser
     from donediff.delegated import attach_sources
     session = attach_sources(parser.parse_transcript(
@@ -269,7 +269,7 @@ def _codex_patches(tmp_path, hunks, calls):
     return mk_codex.write(path, lines)
 
 
-def test_new2_i2_codex_patch_hunks_have_a_budget(tmp_path, monkeypatch):
+def test_codex_patch_hunks_have_a_budget(tmp_path, monkeypatch):
     from donediff import parser
     from donediff.readers import CODEX
     monkeypatch.setattr(parser, "_MAX_EDIT_PAIRS", 10)
@@ -279,7 +279,7 @@ def test_new2_i2_codex_patch_hunks_have_a_budget(tmp_path, monkeypatch):
     assert all(e.file_path == "a.py" for e in session.tool_calls())
 
 
-def test_new2_i2_cline_patch_hunks_have_a_budget(tmp_path, monkeypatch):
+def test_cline_patch_hunks_have_a_budget(tmp_path, monkeypatch):
     from donediff import parser
     from donediff.readers import CLINE
     monkeypatch.setattr(parser, "_MAX_EDIT_PAIRS", 10)
@@ -298,7 +298,7 @@ def test_new2_i2_cline_patch_hunks_have_a_budget(tmp_path, monkeypatch):
     assert all(e.file_path == "a.py" for e in session.tool_calls())
 
 
-def test_new2_i2_opencode_multiedit_pairs_have_a_budget(tmp_path, monkeypatch):
+def test_opencode_multiedit_pairs_have_a_budget(tmp_path, monkeypatch):
     from donediff import cli, parser
     monkeypatch.setattr(parser, "_MAX_EDIT_PAIRS", 10)
     mk_opencode = _load("make_opencode_050r3", FIXTURES / "opencode" / "make_opencode.py")
@@ -315,7 +315,7 @@ def test_new2_i2_opencode_multiedit_pairs_have_a_budget(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("reader", ["codex", "gemini", "qwen"])
-def test_new2_i2_an_unmodelled_tool_keeps_no_edit_list(tmp_path, reader):
+def test_an_unmodelled_tool_keeps_no_edit_list(tmp_path, reader):
     import json
     args = {"file_path": "notes.md", "edits": [{"new_string": "1"}] * 50}
     if reader == "codex":
@@ -347,7 +347,7 @@ def test_new2_i2_an_unmodelled_tool_keeps_no_edit_list(tmp_path, reader):
     assert event.tool_input == {"file_path": "notes.md"}  # the edits list is never read
 
 
-# -- NEW2-I-3: a token whose first part holds a "-", glued to a dash, is masked --
+# -- A token whose first part holds a "-", glued to a dash, is masked --
 
 def _dash_token(first="a" * 6 + "-" + "a" * 7):
     """Three dot-joined parts, the first holding a "-": made up, not a real token."""
@@ -357,7 +357,7 @@ def _dash_token(first="a" * 6 + "-" + "a" * 7):
 
 @pytest.mark.parametrize("before", ["saved jwt-", "-", "cli --jwt-", "a-b-", "--", "X-Auth-",
                                     "wrote cache-"])
-def test_new2_i3_a_dash_glued_token_with_a_dash_in_part_one_is_masked(before):
+def test_a_dash_glued_token_with_a_dash_in_part_one_is_masked(before):
     from donediff.redact import redact_secrets
     token = _dash_token()
     shown = redact_secrets(before + token + " end")
@@ -367,13 +367,13 @@ def test_new2_i3_a_dash_glued_token_with_a_dash_in_part_one_is_masked(before):
 
 @pytest.mark.parametrize("first", ["a" * 14, "a" * 6 + "_" + "a" * 7, "-" + "a" * 13,
                                    "a" * 12 + "-a"])
-def test_new2_i3_other_first_parts_glued_to_a_dash_are_masked(first):
+def test_other_first_parts_glued_to_a_dash_are_masked(first):
     from donediff.redact import redact_secrets
     token = _dash_token(first)
     assert token not in redact_secrets("saved jwt-" + token)
 
 
-def test_new2_i3_a_dashed_name_that_is_no_token_stays():
+def test_a_dashed_name_that_is_no_token_stays():
     from donediff.redact import redact_secrets
     for text in ("the my-eyJunk-file.eyJson.txt name", "branch fix-eyJ-parse.eyJ.x",
                  "a-b-c-d-e-f-g-h-i-j-k-l.m-n-o-p-q-r-s-t.u-v-w-x-y-z"):
@@ -383,7 +383,7 @@ def test_new2_i3_a_dashed_name_that_is_no_token_stays():
 @pytest.mark.parametrize("unit", ["-e" + "yJ-", "-e" + "yJ" + "a" * 6 + "-" + "a" * 7 + ".",
                                   "-e" + "yJ" + "a-" * 6 + ".e" + "yJ" + "b" * 8 + ".-",
                                   "a" * 11 + "-"])
-def test_new2_i3_mask_stays_linear_on_dash_runs(unit):
+def test_mask_stays_linear_on_dash_runs(unit):
     from donediff.redact import redact_secrets
     text = unit * (1024 * 1024 // len(unit))
     started = time.perf_counter()
@@ -391,11 +391,11 @@ def test_new2_i3_mask_stays_linear_on_dash_runs(unit):
     assert time.perf_counter() - started < 2.0
 
 
-# -- NEW2-I-3b: a token glued to a word or "_" is masked (secrets fail closed) ---
+# -- A token glued to a word or "_" is masked (secrets fail closed) ---
 
 @pytest.mark.parametrize("before", ["TOKEN_", "auth", "export JWT_", "Bearer_", "id9"])
 @pytest.mark.parametrize("first", ["a" * 14, "a" * 6 + "-" + "a" * 7, "a" * 6 + "_" + "a" * 7])
-def test_new2_i3b_a_token_glued_to_a_word_is_masked(before, first):
+def test_a_token_glued_to_a_word_is_masked(before, first):
     from donediff.redact import redact_secrets
     token = _dash_token(first)
     shown = redact_secrets(before + token + " end")
@@ -403,7 +403,7 @@ def test_new2_i3b_a_token_glued_to_a_word_is_masked(before, first):
     assert shown.startswith(before) and shown.endswith(" end")
 
 
-def test_new2_i3b_words_and_dotted_names_that_are_no_token_stay():
+def test_words_and_dotted_names_that_are_no_token_stay():
     from donediff.redact import redact_secrets
     start = "e" + "yJ"
     for text in ("TOKEN_VALUE auth_header heyJude keyJar", "my_module.sub_module.function_name",
@@ -418,7 +418,7 @@ def test_new2_i3b_words_and_dotted_names_that_are_no_token_stay():
 @pytest.mark.parametrize("unit", ["x" + "e" + "yJ", "_e" + "yJ" + "a" * 8 + ".",
                                   "Te" + "yJ" + "a" * 8 + ".e" + "yJ" + "b" * 8 + "._",
                                   "TOKEN_e" + "yJ" + "a" * 7 + ".e" + "yJ" + "b" * 8 + ".c" * 8])
-def test_new2_i3b_mask_stays_linear_on_word_runs(unit):
+def test_mask_stays_linear_on_word_runs(unit):
     from donediff.redact import redact_secrets
     text = unit * (1024 * 1024 // len(unit))
     started = time.perf_counter()
@@ -426,7 +426,7 @@ def test_new2_i3b_mask_stays_linear_on_word_runs(unit):
     assert time.perf_counter() - started < 2.0
 
 
-# -- NEW2-I-4: Goose, OpenCode and Cline keep only the read keys of a tool they do not model --
+# -- Goose, OpenCode and Cline keep only the read keys of a tool they do not model --
 
 _UNMODELLED = {"query": "x", "file_path": "notes.md", "edits": [{"new_string": "1"}] * 3}
 
@@ -489,7 +489,7 @@ _READERS_I4 = [(_goose_session, "tool"), (_goose_session, "text_editor"),
 
 
 @pytest.mark.parametrize("make, where", _READERS_I4)
-def test_new2_i4_unmodelled_tool_keeps_only_read_keys(tmp_path, make, where):
+def test_unmodelled_tool_keeps_only_read_keys(tmp_path, make, where):
     reader, path = make(tmp_path, 1, where, _UNMODELLED)
     calls = reader.parse(path).tool_calls()
     view = {"command": "view"} if where == "text_editor" else {}  # "command" is a read key
@@ -497,7 +497,7 @@ def test_new2_i4_unmodelled_tool_keeps_only_read_keys(tmp_path, make, where):
 
 
 @pytest.mark.parametrize("make, where", _READERS_I4)
-def test_new2_i4_padding_in_an_unmodelled_tool_is_not_kept(tmp_path, make, where):
+def test_padding_in_an_unmodelled_tool_is_not_kept(tmp_path, make, where):
     pad = {"query": "x", "pad": _pad()}  # ~4 MB once parsed, per call
     reader, path = make(tmp_path, 8, where, pad)
     session, kept = _kept(reader, path)

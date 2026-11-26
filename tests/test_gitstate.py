@@ -349,7 +349,7 @@ def test_repository_pointing_at_a_network_path_is_never_run(tmp_path, monkeypatc
     assert "network or device path)" in finding.evidence
 
 
-# SEC-192: the five ways git spells a network path that a line-by-line text scan misses.
+# the five ways git spells a network path that a line-by-line text scan misses.
 # Each is parsed by git itself (`config --file --no-includes`, outside the repository) or
 # walked here; git is never started on the repository.
 _HOST = "//h.invalid/s"
@@ -545,7 +545,7 @@ def test_hostile_repository_never_runs_its_code(tmp_path):
 
 @needs_git
 def test_filter_name_with_an_equals_sign_is_refused(tmp_path):
-    """SEC-191: `-c filter.a=b.clean=` is split by git at the first "=", so the filter
+    """`-c filter.a=b.clean=` is split by git at the first "=", so the filter
     stays live. The repository is refused before any later git call."""
     repo = make_repo(tmp_path)
     (repo / ".gitattributes").write_text("f.txt filter=a=b\n", encoding="utf-8")
@@ -609,7 +609,7 @@ def test_cli_reads_git_with_the_disk_check_on(tmp_path, capsys):
     assert claim["verdict"] == "contradicted" and claim["evidence_source"] == "git"
 
 
-# -- 0.4.2 forward-port: hotfix-042 tests with no equal in test_sec_224_248.py --
+# -- 0.4.2 tests with no equal in test_untrusted_git_repo.py --
 
 def _git_version() -> tuple[int, ...]:
     import re
@@ -618,7 +618,7 @@ def _git_version() -> tuple[int, ...]:
 
 
 def _embedded_bare(tmp_path: Path, alternates: str) -> Path:
-    """SEC-225 setup: tracked files in a clone shaped like a git directory, config
+    """Tracked files in a clone shaped like a git directory, config
     claiming a work tree, alternates pointing elsewhere."""
     clone = make_repo(tmp_path)
     sha = commit_file(clone, "src/a.py", "Add a")
@@ -636,7 +636,7 @@ def _embedded_bare(tmp_path: Path, alternates: str) -> Path:
 @pytest.mark.parametrize("alternates", ["network", "local"])
 def test_project_inside_a_real_embedded_bare_repository_is_refused(tmp_path, monkeypatch,
                                                                     alternates):
-    """SEC-225 (0.4.2): a real `git init --bare` folder inside the clone, with a work
+    """A real `git init --bare` folder inside the clone, with a work
     tree in its config and network or local alternates, is refused before git runs,
     and the audit says so."""
     target = ("\\\\host.invalid\\share\\objects" if alternates == "network"
@@ -656,7 +656,7 @@ def test_project_inside_a_real_embedded_bare_repository_is_refused(tmp_path, mon
 @pytest.mark.skipif(shutil.which("git") is None or _git_version() < (2, 38),
                     reason="safe.bareRepository needs git 2.38+")
 def test_git_itself_refuses_an_implicit_bare_repository(tmp_path, monkeypatch):
-    """SEC-225, second layer (0.4.2): with the pre-check out of the way, git is run
+    """Embedded bare repository, second layer: with the pre-check out of the way, git is run
     with safe.bareRepository=explicit and does not open the embedded folder."""
     emb = _embedded_bare(tmp_path, (tmp_path / "proj" / ".git" / "objects").as_posix())
     monkeypatch.setattr(gitstate, "_refuse_network_repository", lambda *a: None)
@@ -666,7 +666,7 @@ def test_git_itself_refuses_an_implicit_bare_repository(tmp_path, monkeypatch):
 
 @needs_git
 def test_ids_from_outside_never_reach_git_as_options(tmp_path, monkeypatch):
-    """SEC-227 (0.4.2): a sha that is not hex is never run, and every id that does
+    """A sha that is not hex is never run, and every id that does
     reach git sits after --end-of-options or in an attached --contains=<id>."""
     repo = make_repo(tmp_path)
     sha = commit_file(repo, "src/a.py", "Add a")
@@ -686,7 +686,7 @@ def test_ids_from_outside_never_reach_git_as_options(tmp_path, monkeypatch):
         assert found.has_commit(sha[:8])
         assert found.remote_branches_containing(sha) == ["origin/main"]
         assert found.remote_refs() == ["origin/main"]
-    # SEC-256: has_commit and --contains first resolve the id with rev-parse.
+    # has_commit and --contains first resolve the id with rev-parse.
     show, resolve, resolve_full, contains = calls[0], calls[1], calls[2], calls[3]
     assert show[-2:] == ["--end-of-options", sha]
     assert resolve[-2:] == ["--end-of-options", f"{sha[:8]}^{{commit}}"]
@@ -695,7 +695,7 @@ def test_ids_from_outside_never_reach_git_as_options(tmp_path, monkeypatch):
 
 
 @needs_git
-def test_sec256_a_ref_named_like_an_id_is_no_commit_id(tmp_path):
+def test_a_ref_named_like_an_id_is_no_commit_id(tmp_path):
     """A tag `deadbee` or a 64-hex branch in a SHA-1 repo names another commit:
     the id it resolves to does not start with the claimed digits."""
     repo = make_repo(tmp_path)
@@ -714,7 +714,7 @@ def test_sec256_a_ref_named_like_an_id_is_no_commit_id(tmp_path):
 
 
 @needs_git
-def test_sec256_a_made_up_id_shadowed_by_a_tag_is_not_verified(tmp_path):
+def test_a_made_up_id_shadowed_by_a_tag_is_not_verified(tmp_path):
     repo = make_repo(tmp_path)
     first = git(repo, "rev-parse", "HEAD")
     commit_file(repo, "src/a.py", "Add a")
@@ -737,7 +737,7 @@ def _plant_git(folder: Path) -> Path:
 
 @needs_git
 def test_git_is_never_taken_from_a_folder_inside_the_project(tmp_path, monkeypatch):
-    """SEC-224 (0.4.2): relative PATH entries, the current folder and folders inside
+    """Relative PATH entries, the current folder and folders inside
     the audited project (a subfolder too) are never searched; with only those on PATH
     git is not found."""
     repo = make_repo(tmp_path)

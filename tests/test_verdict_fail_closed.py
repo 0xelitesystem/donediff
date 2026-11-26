@@ -1,5 +1,4 @@
-"""0.5.0 fix round 3, unit V3 (Security re-read V round 2, 2026-11-19): the verdict
-engine, FAIL CLOSED. A false UNVERIFIED is acceptable; a false VERIFIED is not.
+"""The verdict engine, FAIL CLOSED. A false UNVERIFIED is acceptable; a false VERIFIED is not.
 
 Every command below exits 0 in bash when the check fails, unless a test says the
 status is kept. Every value here is made up: no real run, no real path, no personal data.
@@ -37,7 +36,7 @@ def _kinds(command: str) -> list[str]:
     return [kind for kind, _, _ in masking(command)]
 
 
-# -- Row 1, SEC-291 (V-2): a trap in command position whose handler is not -----
+# -- A trap in command position whose handler is not -----
 # -- provably status-keeping is a mask, for a named command and for a check ----
 
 _SEC291_TRAPS = [
@@ -61,7 +60,7 @@ _SEC291_TRAPS = [
 
 
 @pytest.mark.parametrize("trap", _SEC291_TRAPS)
-def test_sec291_r3_a_command_claim_after_an_unproven_trap_is_unverified(tmp_path, trap):
+def test_a_command_claim_after_an_unproven_trap_is_unverified(tmp_path, trap):
     command = trap + "; " + _HELLO
     assert zero_exit_trap(command)
     finding, _ = _verdict(tmp_path, command, claim=_WORKED)
@@ -70,7 +69,7 @@ def test_sec291_r3_a_command_claim_after_an_unproven_trap_is_unverified(tmp_path
 
 
 @pytest.mark.parametrize("trap", _SEC291_TRAPS)
-def test_sec291_r3_a_check_after_an_unproven_trap_is_a_swallowed_failure(tmp_path, trap):
+def test_a_check_after_an_unproven_trap_is_a_swallowed_failure(tmp_path, trap):
     command = trap + "; " + _QUIET
     assert "swallowed_failure" in _kinds(command)
     finding, signals = _verdict(tmp_path, command, "5 passed")
@@ -90,14 +89,14 @@ def test_sec291_r3_a_check_after_an_unproven_trap_is_a_swallowed_failure(tmp_pat
     "echo \"trap 'exit 0' EXIT\"",
     "grep -n trap notes.txt",
 ])
-def test_sec291_r3_a_trap_that_provably_keeps_the_status_is_no_mask(tmp_path, trap):
+def test_a_trap_that_provably_keeps_the_status_is_no_mask(tmp_path, trap):
     assert zero_exit_trap(trap + "; " + _HELLO) is None
     assert _kinds(trap + "; python -m pytest -q") == []
     finding, _ = _verdict(tmp_path, trap + "; " + _HELLO, claim=_WORKED)
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- Row 2, SEC-251: generated text run in this shell, and a trap on any signal --
+# -- Generated text run in this shell, and a trap on any signal --
 
 _SEC251_FORMS = [
     "source <(echo \"trap 'exit 0' EXIT\")",
@@ -117,7 +116,7 @@ _SEC251_FORMS = [
 
 
 @pytest.mark.parametrize("form", _SEC251_FORMS)
-def test_sec251_r3_generated_text_or_a_trap_on_any_signal_is_a_mask(tmp_path, form):
+def test_generated_text_or_a_trap_on_any_signal_is_a_mask(tmp_path, form):
     command = form + "; " + _QUIET
     assert "swallowed_failure" in _kinds(command)
     finding, signals = _verdict(tmp_path, command, "5 passed")
@@ -126,7 +125,7 @@ def test_sec251_r3_generated_text_or_a_trap_on_any_signal_is_a_mask(tmp_path, fo
 
 
 @pytest.mark.parametrize("form", _SEC251_FORMS)
-def test_sec251_r3_a_command_claim_after_generated_text_is_unverified(tmp_path, form):
+def test_a_command_claim_after_generated_text_is_unverified(tmp_path, form):
     command = form + "; " + _HELLO
     assert zero_exit_trap(command)
     finding, _ = _verdict(tmp_path, command, claim=_WORKED)
@@ -144,12 +143,12 @@ def test_sec251_r3_a_command_claim_after_generated_text_is_unverified(tmp_path, 
     "trap - INT",
     "$PYTHON -m pip --version",
 ])
-def test_sec251_r3_literal_text_and_harmless_traps_are_no_mask(tmp_path, form):
+def test_literal_text_and_harmless_traps_are_no_mask(tmp_path, form):
     assert _kinds(form + "; python -m pytest -q") == []
     assert zero_exit_trap(form + "; " + _HELLO) is None
 
 
-# -- Row 3, SEC-290 (V-1): a wait that does not return the check's own status ----
+# -- A wait that does not return the check's own status ----
 
 @pytest.mark.parametrize("command", [
     "true & " + _QUIET + " & wait %1",
@@ -158,7 +157,7 @@ def test_sec251_r3_literal_text_and_harmless_traps_are_no_mask(tmp_path, form):
     "true & sleep 1; " + _QUIET + " & wait -n",
     "sleep 1 & " + _QUIET + " & wait -n",
 ])
-def test_sec290_r3_a_wait_for_another_job_or_in_the_background_is_a_mask(tmp_path, command):
+def test_a_wait_for_another_job_or_in_the_background_is_a_mask(tmp_path, command):
     assert "masked_exit_code" in _kinds(command)
     finding, _ = _verdict(tmp_path, command)
     assert finding.verdict is Verdict.UNVERIFIED
@@ -171,11 +170,11 @@ def test_sec290_r3_a_wait_for_another_job_or_in_the_background_is_a_mask(tmp_pat
     "true & " + _QUIET + " & wait $!",
     "true & " + _QUIET + " & wait %%",
 ])
-def test_sec290_r3_a_wait_for_the_check_job_keeps_its_status(command):
+def test_a_wait_for_the_check_job_keeps_its_status(command):
     assert _kinds(command) == []
 
 
-# -- Row 4, SEC-292 (V-3): a status read keeps the status only in a canonical form
+# -- A status read keeps the status only in a canonical form
 
 @pytest.mark.parametrize("tail", [
     "; [ $? -eq 0 -o 1 -eq 1 ] || exit 1",
@@ -199,7 +198,7 @@ def test_sec290_r3_a_wait_for_the_check_job_keeps_its_status(command):
     "; rc=$?; f(){ exit $rc; }",
     "; echo hi; rc=$?; exit $rc",
 ])
-def test_sec292_r3_a_status_read_outside_the_canonical_forms_keeps_nothing(tmp_path, tail):
+def test_a_status_read_outside_the_canonical_forms_keeps_nothing(tmp_path, tail):
     command = _QUIET + tail
     assert _kinds(command)
     finding, _ = _verdict(tmp_path, command)
@@ -217,11 +216,11 @@ def test_sec292_r3_a_status_read_outside_the_canonical_forms_keeps_nothing(tmp_p
     "; test $? -eq 0 || exit 1",
     "; [[ $? -ne 0 ]] && exit 1",
 ])
-def test_sec292_r3_the_canonical_status_forms_keep_the_status(tail):
+def test_the_canonical_status_forms_keep_the_status(tail):
     assert _kinds(_QUIET + tail) == []
 
 
-# -- Row 5, SEC-250: only a statement that provably prints nothing lets a marker count
+# -- Only a statement that provably prints nothing lets a marker count
 
 @pytest.mark.parametrize("before", [
     "pushd '5 passed'",
@@ -235,7 +234,7 @@ def test_sec292_r3_the_canonical_status_forms_keep_the_status(tail):
     "cd app | echo '5 passed'",
     "popd",
 ])
-def test_sec250_r3_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
+def test_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
     command = before + "; " + _QUIET + " | tail -1"
     finding, signals = _verdict(tmp_path, command, "5 passed")
     assert finding.verdict is Verdict.UNVERIFIED
@@ -254,13 +253,13 @@ def test_sec250_r3_a_marker_may_come_from_a_statement_that_prints(tmp_path, befo
     "source .venv/bin/activate",
     ". venv/Scripts/activate",
 ])
-def test_sec250_r3_silent_statements_still_let_a_marker_verify(tmp_path, before):
+def test_silent_statements_still_let_a_marker_verify(tmp_path, before):
     finding, _ = _verdict(tmp_path, before + "; python -m pytest -q 2>&1 | tail -3",
                           "12 passed in 0.2s")
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- Row 6, SEC-253: npm's if-present by any prefix, and its variable with any value --
+# -- Npm's if-present by any prefix, and its variable with any value --
 
 @pytest.mark.parametrize("command", [
     "npm test --if",
@@ -275,7 +274,7 @@ def test_sec250_r3_silent_statements_still_let_a_marker_verify(tmp_path, before)
     "NPM_CONFIG_IF-PRESENT=1 npm test",
     "$env:npm_config_if_present=''; npm test",
 ])
-def test_sec253_r3_if_present_by_prefix_or_variable_is_never_a_check(tmp_path, command):
+def test_if_present_by_prefix_or_variable_is_never_a_check(tmp_path, command):
     assert not check_types(command) & CHECK_TYPES
     finding, _ = _verdict(tmp_path, command, "")
     assert finding.verdict is Verdict.UNVERIFIED
@@ -288,11 +287,11 @@ def test_sec253_r3_if_present_by_prefix_or_variable_is_never_a_check(tmp_path, c
     "npm test --i",
     "npm test --ignore-scripts",
 ])
-def test_sec253_r3_npm_test_without_if_present_is_a_check(command):
+def test_npm_test_without_if_present_is_a_check(command):
     assert check_types(command) & CHECK_TYPES
 
 
-# -- Row 7, SEC-244: a filter whose flags are not provably line-keeping is no proof --
+# -- A filter whose flags are not provably line-keeping is no proof --
 
 @pytest.mark.parametrize("command, name", [
     ("python -m pytest -q 2>&1 | tail -18c", "tail"),
@@ -304,7 +303,7 @@ def test_sec253_r3_npm_test_without_if_present_is_a_check(command):
     ("python -m pytest -q 2>&1 | tee --output-error=warn log.txt", "tee"),
     ("python -m pytest -q | Out-String -Width 9", "out-string"),
 ])
-def test_sec244_r3_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, command, name):
+def test_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, command, name):
     finding, _ = _verdict(tmp_path, command, "5 passed in 0.12s")
     assert finding.verdict is Verdict.UNVERIFIED
     assert f"a pipe through `{name}`" in finding.evidence
@@ -321,6 +320,6 @@ def test_sec244_r3_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, comman
     "python -m pytest -q | Select-Object -Last 5",
     "python -m pytest -q | Out-String -Stream",
 ])
-def test_sec244_r3_line_cuts_from_the_allow_list_still_verify(tmp_path, command):
+def test_line_cuts_from_the_allow_list_still_verify(tmp_path, command):
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
     assert finding.verdict is Verdict.VERIFIED

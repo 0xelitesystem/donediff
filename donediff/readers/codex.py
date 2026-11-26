@@ -305,7 +305,7 @@ def _patch_status(text: str, success: bool | None) -> tuple[str, bool]:
     """(status, is_error) of an apply_patch result. "completed" only from an
     explicit success record: an exit code in the result's header or metadata,
     the success flag, or Codex's own success summary leading the result body.
-    Anything else is "unknown": the absence of a failure is not a success (D087)."""
+    Anything else is "unknown": the absence of a failure is not a success."""
     code, _, body = exec_result(text)
     if code is not None:
         return ("completed", False) if code == 0 else ("failed", True)
@@ -415,7 +415,7 @@ class _Parse:
 
     def _event(self, name: str, action: str, call_id: str, tool_input: dict,
                cwd: str = "") -> Event:
-        if over_edit_budget(self.session, tool_input):  # an apply_patch hunk list (NEW2-I-2)
+        if over_edit_budget(self.session, tool_input):  # an apply_patch hunk list
             self.session.unrecognised += 1
         event = Event(kind=EventKind.TOOL_CALL, index=self.index, timestamp=self.timestamp,
                       tool_name=name, action=action, tool_id=call_id,
@@ -470,8 +470,8 @@ class _Parse:
 
     def other(self, name: str, call_id: str, tool_input: dict,
               track: bool = True) -> list[Event]:
-        # Only the input keys the engine reads, as for Claude Code (SEC-231):
-        # an unmodelled tool's padding is not held for the whole audit (I-1).
+        # Only the input keys the engine reads, as for Claude Code:
+        # an unmodelled tool's padding is not held for the whole audit.
         events = [self._event(name, OTHER, call_id, kept_input(tool_input, edits=False))]
         if track:
             self._track(call_id, events)
@@ -532,7 +532,7 @@ class _Parse:
             if event.tool_action == SHELL and state == code_mode.COMPLETED:
                 # A nested command with a non-zero exit does not throw (it returns
                 # its exit code to the script), so "Script completed" says nothing
-                # about the command itself (SEC-213).
+                # about the command itself.
                 event.status = UNCERTAIN
             event.output = text
             # Never an exit code, never hints from printed text: a shell run
@@ -634,7 +634,7 @@ class _Parse:
                 if status in ("failed", "declined"):
                     event.is_error, event.status = True, "error"
                 elif status == "completed" and not event.is_error:
-                    event.status = "completed"  # Codex's own success record (D087)
+                    event.status = "completed"  # Codex's own success record
             return
         if kind != "CommandExecution" or events[0].tool_action != SHELL:
             return
@@ -658,7 +658,7 @@ class _Parse:
             event.status = "completed" if code == 0 else "failed"
         elif status == "declined" and not event.is_error:
             # Declined: the command never ran (Codex maps every ToolError::Rejected
-            # here, codex-rs/core/src/tools/events.rs): no evidence either way (D087).
+            # here, codex-rs/core/src/tools/events.rs): no evidence either way.
             event.mark_not_run(status, event.output)
             return
         elif status:
@@ -675,7 +675,7 @@ class _Parse:
         elif events and payload.get("success") is True:
             for event in events:
                 if not event.is_error:
-                    event.status = "completed"  # Codex's own success record (D087)
+                    event.status = "completed"  # Codex's own success record
 
     # records
 

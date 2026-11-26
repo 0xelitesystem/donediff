@@ -1,4 +1,4 @@
-"""0.5.0 fix round 2, unit I (Security re-read, 2026-11-19): input, output and claims rows.
+"""JSON value caps, kept tool input, token masking and claim folding.
 
 Every value here is made up: no real run, no real path, no personal data. Token-like
 strings are built from parts at run time.
@@ -35,7 +35,7 @@ mk_gemini = _load("make_gemini_050r2", FIXTURES / "gemini" / "make_gemini.py")
 mk_qwen = _load("make_qwen_050r2", FIXTURES / "qwen" / "make_qwen.py")
 
 
-# -- I-1: the Codex, Gemini and Qwen readers keep only the input the engine reads --
+# -- The Codex, Gemini and Qwen readers keep only the input the engine reads --
 
 _PADDED = {"query": "x", "description": "d" * 50, "file_path": "notes.md",
            "pad": [{} for _ in range(1000)]}
@@ -99,7 +99,7 @@ def test_i1_qwen_unmodelled_tool_keeps_only_read_keys(tmp_path):
     assert event.tool_input == {"file_path": "notes.md"}
 
 
-# -- I-4: a token glued to a "-" is masked again (SEC-254 regression) ----------
+# -- A token glued to a "-" is masked again (regression) ----------
 
 def _made_up_token():
     part = "e" + "yJ" + "a" * 10
@@ -121,7 +121,7 @@ def test_i4_the_other_starts_are_still_masked(before):
 
 @pytest.mark.parametrize("before", ["auth", "TOKEN_", "x"])
 def test_i4_glued_to_a_word_it_is_masked(before):
-    # Flipped by NEW2-I-3b (CEO ruling, 2026-11-19): a readable token next to a
+    # Flipped on purpose (secrets fail closed): a readable token next to a
     # word is a leak path into reports and CI logs; secrets fail closed.
     token = _made_up_token()
     shown = redact_secrets(before + token + " end")
@@ -137,7 +137,7 @@ def test_i4_mask_stays_linear_on_dash_runs(unit):
     assert time.perf_counter() - started < 1.0
 
 
-# -- G-1: a keycap emoji and Turkish prose raise no hidden_characters signal ------
+# -- A keycap emoji and Turkish prose raise no hidden_characters signal ------
 
 def _audit(target):
     from donediff import cli
@@ -185,7 +185,7 @@ def test_g1_keycap_folds_without_a_flag_and_a_selector_after_a_digit_still_flags
     assert fold_text("v1\ufe0f")[1] and fold_text("pa\ufe0fss")[1]
 
 
-# -- G-2: ordinary prose is no file-created claim ----------------------------------
+# -- Ordinary prose is no file-created claim ----------------------------------
 
 def _file_claims(text):
     from donediff.claims import extract_claims
@@ -218,7 +218,7 @@ def test_g2_real_file_claims_still_read(text, detail):
     assert _file_claims(text) == [detail]
 
 
-# -- I-3: MultiEdit edit pairs kept per transcript are bounded ---------------------
+# -- MultiEdit edit pairs kept per transcript are bounded ---------------------
 
 def test_i3_edit_pairs_past_the_budget_are_dropped_and_counted(tmp_path, monkeypatch):
     from conftest import assistant_tool, tool_result
@@ -259,14 +259,14 @@ def test_i3_a_real_multiedit_keeps_its_pairs(tmp_path):
     assert parser._MAX_EDIT_PAIRS == 200_000
 
 
-# -- SEC-241 leftover: the value count reads UTF-16 and UTF-32 JSON too ----------
+# -- The value count reads UTF-16 and UTF-32 JSON too ----------
 
 def _many_values(n):
     return '["\\"", ' + "{}," * n + '"y"]'  # an escaped quote first, then n values
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
-def test_sec241_too_many_values_refused_in_every_json_encoding(monkeypatch, encoding):
+def test_too_many_values_refused_in_every_json_encoding(monkeypatch, encoding):
     from donediff import parser
     monkeypatch.setattr(parser, "_COUNT_FROM", 100)
     monkeypatch.setattr(parser, "MAX_VALUES", 1_000)
@@ -275,7 +275,7 @@ def test_sec241_too_many_values_refused_in_every_json_encoding(monkeypatch, enco
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le", "utf-16-be", "utf-32-le"])
-def test_sec241_a_small_document_still_parses_in_every_encoding(monkeypatch, encoding):
+def test_a_small_document_still_parses_in_every_encoding(monkeypatch, encoding):
     from donediff import parser
     monkeypatch.setattr(parser, "_COUNT_FROM", 100)
     monkeypatch.setattr(parser, "MAX_VALUES", 1_000)
@@ -284,7 +284,7 @@ def test_sec241_a_small_document_still_parses_in_every_encoding(monkeypatch, enc
     assert parser.loads(bytearray(doc.encode(encoding))) == json.loads(doc)
 
 
-def test_sec241_a_bad_byte_is_a_value_error():
+def test_a_bad_byte_is_a_value_error():
     from donediff import parser
     with pytest.raises(ValueError):
         parser.loads(b'{"a": "\xff\xfe\xfd"}')

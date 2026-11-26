@@ -72,7 +72,7 @@ CHECK_TYPES = frozenset({
 # "N failed" with N > 0, or framework-specific hard failure markers.
 # A bare FAILED counts only in capitals (pytest's marker): a passing cargo
 # run prints "0 failed", which must not read as a failure.
-# SEC-285: mocha's "N failing", and a capital FAIL at a line start followed
+# mocha's "N failing", and a capital FAIL at a line start followed
 # by ":", a space or the line end (go test "--- FAIL:" and "FAIL pkg", jest
 # "FAIL src/a.test.js"); FAIL_FAST=0 or "Failure" in prose do not match.
 FAILURE_IN_OUTPUT = re.compile(
@@ -120,7 +120,7 @@ def log_int(text: str, overlong: int | None = None) -> int | None:
 
     A run with more than MAX_DIGITS significant digits gives `overlong`
     instead: no test count or exit code is that long, and Python refuses
-    to convert over 4300 digits at all (SEC-228). Exit-code callers pass a
+    to convert over 4300 digits at all. Exit-code callers pass a
     failure code, since such a number is not 0; count callers drop it.
     """
     sign = -1 if text.startswith("-") else 1
@@ -135,7 +135,7 @@ _INTMAX = 2 ** 63  # bash reads an exit or return code as intmax_t
 
 def exit_literal_fails(code: str) -> bool:
     """True when `exit <code>` (or return) with this literal fails, read the
-    way bash reads it (SEC-252): sign and leading zeros dropped, up to 19
+    way bash reads it: sign and leading zeros dropped, up to 19
     digits parsed, and a value inside [-2^63, 2^63 - 1] fails when it is not
     0 mod 256 (bash exits n & 255). Longer or outside that range: bash
     refuses the number, a failure. `exit 1152921504606846976` (2^60) exits 0."""
@@ -147,17 +147,17 @@ def exit_literal_fails(code: str) -> bool:
     return not -_INTMAX <= value < _INTMAX or value % 256 != 0
 
 
-# What a runner prints when it ran no test at all (SEC-222).
+# What a runner prints when it ran no test at all.
 _RAN_NOTHING = re.compile(
     r"\bno tests ran\b|\bcollected 0 items\b|^Ran 0 tests\b|\bTests are skipped\b"
     r"|\bNo tests found\b|\bNo tests were found\b|\bno tests to run\b"
-    # SEC-253: dotnet test with a filter that matches nothing; pytest when
+    # dotnet test with a filter that matches nothing; pytest when
     # every test was deselected (the summary line starts with the count).
     r"|\bNo test matches the given testcase filter\b|\bdeselecting all items\b"
     r"|^[=\s]*\d+ deselected\b",
     re.IGNORECASE | re.MULTILINE)
 _GO_OK_LINE = re.compile(r"^ok\s+\S+.*$", re.MULTILINE)
-# Maven Surefire and JUnit: "Tests run: N, Failures: ..." (SEC-253).
+# Maven Surefire and JUnit: "Tests run: N, Failures: ...".
 _TESTS_RUN = re.compile(r"\bTests run: (\d+),")
 
 
@@ -178,7 +178,7 @@ def ran_nothing(output: str) -> bool:
 def passed_counts(output: str) -> frozenset[int]:
     """Counts of passing tests the output reports as a total: the last one
     shown, and for cargo (one result line per test binary) their sum.
-    {0} when the output says no test ran at all (SEC-222)."""
+    {0} when the output says no test ran at all."""
     if not output:
         return frozenset()
     found = [log_int(next(g for g in m.groups() if g)) for m in _PASSED_COUNT.finditer(output)]
@@ -235,14 +235,14 @@ def commit_subjects(command: str) -> list[str]:
 _READ_ONLY_FLAGS = frozenset({
     "--version", "-V", "--help", "-h", "--collect-only", "--co",
     "--listTests", "--list-tests", "--dry-run", "--no-run", "--showConfig",
-    # SEC-222: forms that plan, list or skip instead of running the tests.
+    # forms that plan, list or skip instead of running the tests.
     "--setup-plan", "--setup-only", "--fixtures", "--fixtures-per-test",
     "--markers", "--list", "-list", "--show-only", "-DskipTests",
     "-DskipTests=true", "-Dmaven.test.skip", "-Dmaven.test.skip=true",
-    # SEC-253: npm runs nothing and exits 0 when the script is missing.
+    # npm runs nothing and exits 0 when the script is missing.
     "--if-present",
 })
-# SEC-253: subcommands that list the tests instead of running them.
+# subcommands that list the tests instead of running them.
 _LIST_SUBCOMMAND = frozenset({"vitest", "nextest"})
 # ctest -N lists the tests without running them.
 _CTEST_LIST = frozenset({"-N", "--show-only"})
@@ -250,8 +250,8 @@ _CTEST_LIST = frozenset({"-N", "--show-only"})
 _OPTION_ENV = re.compile(
     r"(?:\$env:)?\b(?:PYTEST_ADDOPTS|MAVEN_OPTS|MAVEN_ARGS|GRADLE_OPTS|NODE_OPTIONS)"
     r"\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)", re.IGNORECASE)
-# npm's if-present set through its config variable (SEC-253 leftover), `$env:` too.
-# npm_config_if_present (or if-present) set in the call, with any value (fail closed, SEC-253 (d)).
+# npm's if-present set through its config variable, `$env:` too.
+# npm_config_if_present (or if-present) set in the call, with any value (fail closed).
 _NPM_IF_PRESENT = re.compile(r"\bnpm_config_if[-_]present\b", re.IGNORECASE)
 # --exit-zero (ruff, flake8, pylint): findings no longer fail the run.
 _EXIT_ZERO_FLAG = re.compile(r"(?:^|\s)--exit-zero\b")
@@ -266,13 +266,13 @@ _PASS_WITH_NO_TESTS = re.compile(r"--passWithNoTests\b")
 _PIPEFAIL_ON = re.compile(r"^set\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*o\s+pipefail\b")
 # `set -e` (or -eu, -euo ...): a failing statement stops the script.
 _ERREXIT_ON = re.compile(r"^set\s+(?:-[A-Za-z]+\s+)*-[A-Za-df-z]*e")
-# The real status is kept only when the command EXITS with it (SEC-221):
+# The real status is kept only when the command EXITS with it:
 # `exit $?`, `exit ${PIPESTATUS[0]}`, `exit $LASTEXITCODE` as a statement of
 # its own right after the check, `exit $rc` after `rc=$?`. Printing it
 # (`echo "exit $?"`) keeps nothing: the call's status is then echo's.
 _STATUS_EXIT = re.compile(
     r"\s*exit\s+(\"?)\$(?:\?|\{\?\}|\{PIPESTATUS\[\d+\]\}|LASTEXITCODE|\{LASTEXITCODE\})\1[\s;)}]*"
-    r"(?:(?<=\s)#[^\n]*)?",  # a trailing comment changes nothing (SEC-312)
+    r"(?:(?<=\s)#[^\n]*)?",  # a trailing comment changes nothing
     re.IGNORECASE)
 # A test of the status (`[ $? -ne 0 ]`, `if ($LASTEXITCODE -ne 0)`,
 # `if (-not $?)`): it keeps the status only when a failing exit follows.
@@ -280,7 +280,7 @@ _STATUS_REF = re.compile(r"\$\{?(?:\?|PIPESTATUS\b|LASTEXITCODE\b)", re.IGNORECA
 _STATUS_SAVED = re.compile(r"\b([A-Za-z_]\w*)=\"?\$\{?(?:\?|PIPESTATUS\[\d+\])", re.IGNORECASE)
 _EXIT_WORD = re.compile(r"^(?:exit|return)(?:\s+(?:/b\s+)?(\S+?))?[\s;)}]*$", re.IGNORECASE)
 # `wait <pid>` returns the background job's status; a bare `wait` returns 0,
-# and so does `wait -f` with no id (V-1).
+# and so does `wait -f` with no id.
 _WAIT_FOR_JOB = re.compile(r"^wait\s+(?:\$!|\$\{!\}|%[%+1]|-n)\s*$", re.IGNORECASE)
 # Words that close a block; they do not set the status themselves.
 _BLOCK_CLOSERS = frozenset({"done", "fi", "esac", "}", ")", "end"})
@@ -291,7 +291,7 @@ def _read_only(norm: str) -> bool:
     if any(w in _READ_ONLY_FLAGS for w in words[1:]):
         return True
     # npm takes any unambiguous prefix of --if-present (`--if`, `--if-pres`, `--if-presen=true`);
-    # any value but false or 0 is the flag (SEC-253, ruling (d)).
+    # any value but false or 0 is the flag (fail closed).
     for w in words[1:]:
         name, eq, value = w.lower().partition("=")
         if len(name) >= 4 and "--if-present".startswith(name) and not (eq and value in ("false", "0")):
@@ -302,11 +302,11 @@ def _read_only(norm: str) -> bool:
     if any(a in ("-x", "--exclude-task") and b.lstrip(":") == "test"
            for a, b in zip(words, words[1:])) or "--exclude-task=test" in words:
         return True
-    # vitest list, cargo nextest list (SEC-253).
+    # vitest list, cargo nextest list.
     if any(re.split(r"[\\/]", a)[-1] in _LIST_SUBCOMMAND and b == "list"
            for a, b in zip(words, words[1:])):
         return True
-    # go test -c compiles the test binary and runs nothing (SEC-253).
+    # go test -c compiles the test binary and runs nothing.
     if words[:2] == ["go", "test"] and any(w in ("-c", "-c=true") for w in words[2:]):
         return True
     return bool(words) and words[0] in _MAKE_PROGRAMS and any(
@@ -334,7 +334,7 @@ def _env_read_only(text: str) -> bool:
 def check_types(command: str) -> frozenset[ClaimType]:
     """Claim types this command can back, judged stage by stage. An option
     variable set anywhere in the command (`export PYTEST_ADDOPTS=--co; pytest`)
-    that makes the runner list or skip drops the check types (SEC-222)."""
+    that makes the runner list or skip drops the check types."""
     if not command:
         return frozenset()
     found: set[ClaimType] = set()
@@ -392,7 +392,7 @@ _PS_CMDLET = re.compile(r"[a-z]+-[a-z]+|select|where|sort|measure|foreach|%|\?|f
 
 def _reads_own_stage(text: str, stages: list[str], own: set[int], pipefail: bool) -> bool:
     """True when every status read in `text` names the check's own pipeline
-    stage (fail closed, QA-033): `${PIPESTATUS[N]}` only when stage N is the
+    stage (fail closed): `${PIPESTATUS[N]}` only when stage N is the
     check; `$?` only when the check is the last stage or pipefail is on;
     `$LASTEXITCODE` only when every stage after the check is a PowerShell
     cmdlet (a native filter such as findstr sets it)."""
@@ -407,7 +407,7 @@ def _reads_own_stage(text: str, stages: list[str], own: set[int], pipefail: bool
 
 def _status_kept(after: list[str], ops: list[str] | None = None, op0: str = ";") -> bool:
     """True when the statements right after a check exit with its status, in a
-    canonical form only (fail closed, SEC-292); `$?` read anywhere else is
+    canonical form only (fail closed); `$?` read anywhere else is
     another command's. `ops` are the operators after each statement, `op0`
     the one after the check. The forms: `exit $?` (`${PIPESTATUS[N]}`,
     `$LASTEXITCODE`) as the next statement; `rc=$?` as the next statement,
@@ -460,7 +460,7 @@ def _sets_or_leaves(text: str, name: str, funcs: set[str]) -> bool:
                or w in funcs or w.startswith("$") for w, _, _ in _commands(text))
 
 
-# The status compared with a literal: `[ $? -ne 0 ]`, `if ($LASTEXITCODE -ne 0)` (V-3).
+# The status compared with a literal: `[ $? -ne 0 ]`, `if ($LASTEXITCODE -ne 0)`.
 _STATUS_TEST = re.compile(
     r"\$\{?(?:\?|PIPESTATUS\[\d+\]|LASTEXITCODE)\}?[\"']?\s*(-eq|-ne|-gt|-lt|-ge|-le|==|!=|=)"
     r"\s*[\"']?(-?\d+)\b", re.IGNORECASE)
@@ -470,7 +470,7 @@ _PRINT_ONLY = re.compile(r"\s*(?:echo|printf|write-host|write-output)\b[^<>|`]*"
 
 def _test_exits_on_failure(after: list[str], ops: list[str]) -> bool:
     """True when the status test at after[0] runs a failing exit when the check
-    failed, in a canonical form only (fail closed, SEC-292): `[ $? OP 0 ]`,
+    failed, in a canonical form only (fail closed): `[ $? OP 0 ]`,
     `[[ ... ]]` or `test ...` with nothing else in the test (`-a`, `-o` and
     other operands keep nothing), or PowerShell `if ($LASTEXITCODE -ne 0) {
     exit 1 }` and `if (-not $?) { exit 1 }`; `-ne|!=|-gt 0` then `&&` or the
@@ -563,7 +563,7 @@ _STATUS_CODES = frozenset({"$?", "${?}", "$LASTEXITCODE", "${LASTEXITCODE}"})
 
 
 def _exits_zero(text: str) -> bool:
-    """True when `text` may exit 0 (SEC-251 leftover): exit or return with a
+    """True when `text` may exit 0: exit or return with a
     literal code that is 0 mod 256 (quoted too), with any code other than a
     literal, `$?` or a variable saved from `$?` in `text` (`exit +0`,
     `exit $((0))`), or exec."""
@@ -587,8 +587,8 @@ def _exits_zero(text: str) -> bool:
 
 
 # A trap whose handler is not provably status-keeping makes the call exit
-# with whatever the handler says, whatever the check returned (SEC-251,
-# SEC-291, fail closed): bash `trap 'exit 0' EXIT` (or 0) wherever it stands,
+# with whatever the handler says, whatever the check returned (fail
+# closed): bash `trap 'exit 0' EXIT` (or 0) wherever it stands,
 # ERR or DEBUG when set before the check, and PowerShell's `trap { exit 0 }`,
 # which covers its whole scope.
 _SHELL_WORD = re.compile(r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|\\.|[^\s"'\\])+""")
@@ -627,7 +627,7 @@ def _commands(text: str):
 def _trap_text(text: str, _depth: int = 0) -> str | None:
     """`trap ...` from the first trap in command position in `text` (also
     `\\trap`, `'trap'`, `x=1 trap`, `case x in x) trap`, and inside `eval`),
-    else None (SEC-291)."""
+    else None."""
     for word, _, rest in _commands(text):
         low = word.lower()
         if low == "trap":
@@ -647,7 +647,7 @@ _STATUS_WORDS = frozenset({"$?", "${?}", "$LASTEXITCODE", "${LASTEXITCODE}"})
 
 def _handler_keeps(handler: str, literal: bool, funcs: set[str]) -> bool:
     """True only when a bash trap handler provably keeps the check's status
-    (fail closed, SEC-291): every exit in it has a failing literal code, or is
+    (fail closed): every exit in it has a failing literal code, or is
     bare or `exit $?` as its first command, or `exit $rc` after `rc=$?` as its
     first command with rc never set again. `$?` read later is another
     command's 0; in a handler that is not single-quoted it is expanded when
@@ -690,7 +690,7 @@ _TRAP_BEFORE = frozenset({"err", "sigerr", "debug", "sigdebug", "return", "sigre
 # them as an argument (`$t 'exit 0' EXIT`) may be a trap.
 _TRAP_SIGNAL_WORD = re.compile(r"(?:SIG)?(?:EXIT|ERR|DEBUG|RETURN)|0", re.IGNORECASE)
 # PowerShell code built at run time and run in this session, which may define a
-# function named like the check or anything else (QA-032, rule (b) of SEC-251):
+# function named like the check or anything else (fail closed):
 # Invoke-Expression or iex (a literal too, since `iex 'function global:python
 # {...}'` replaces the program), [scriptblock]::Create, and the engine's
 # InvokeScript / NewScriptBlock. Matched outside quotes only.
@@ -703,10 +703,10 @@ _PS_GENERATED = re.compile(
 
 def _runs_generated_text(text: str) -> bool:
     """True when `text` runs shell text the engine cannot read in this shell,
-    which may set a trap or anything else (fail closed, SEC-251 ruling (b)):
+    which may set a trap or anything else (fail closed):
     source or `.` of `<(..)`, `$(..)`, a backtick, /dev/stdin and the like or a
     redirect, eval of anything not literal, a command named by a variable
-    given a trap signal name, or PowerShell code built at run time (QA-032)."""
+    given a trap signal name, or PowerShell code built at run time."""
     if _PS_GENERATED.search(_QUOTED_TEXT.sub(" ", text)):
         return True
     for word, _, rest in _commands(text):
@@ -746,7 +746,7 @@ def _zero_exit_trap(texts: list[str], pos: int) -> str | None:
     if len(words) < 2 or words[0].startswith("-"):
         return None  # trap -p, trap -l, trap - EXIT: nothing set
     # Any signal may come while the check runs (a child can signal the shell),
-    # so only ERR, DEBUG and RETURN are limited to traps set before it (SEC-251).
+    # so only ERR, DEBUG and RETURN are limited to traps set before it.
     sigs = {_dequote(s).lower().strip(";") for s in words[1:]}
     reach = "before" if sigs <= _TRAP_BEFORE else "anywhere"
     handler, literal = words[0], False
@@ -763,7 +763,7 @@ def _zero_exit_trap(texts: list[str], pos: int) -> str | None:
 
 def zero_exit_trap(command: str, _depth: int = 0) -> str | None:
     """The text of a trap in `command` whose handler may exit 0, whatever the
-    call runs (a named command, not only a check), or None (V-2). Shells
+    call runs (a named command, not only a check), or None. Shells
     started through a wrapper (`bash -c "..."`) are read too."""
     statements = [st for st in split_statements(command) if any(s for s in st.stages)]
     texts = [_text(st) for st in statements]
@@ -839,7 +839,7 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
         read_after = _status_kept(after, [st.op for st in statements[pos + 1:]], statement.op)
         own = {i for i, s in enumerate(stages) if _has_check([s])}
         if read_after and own and not _reads_own_stage(after[0], stages, own, pipefail):
-            read_after = False  # the read names another stage's status (QA-033)
+            read_after = False  # the read names another stage's status
         prev_op = statements[pos - 1].op if pos else ""
         if prev_op == "||" and _has_check(chain):
             # Everything from here to the end of the &&/|| chain runs only
@@ -865,14 +865,14 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
                 found.append(("swallowed_failure", how[:60],
                               command[chain_start:statement.end]))
         # A failing check skips the rest of its && chain, so the chain's own
-        # end decides (SEC-284): in `pytest && echo ok; true` the status
+        # end decides: in `pytest && echo ok; true` the status
         # comes from `true`, in `pytest && echo ok & true` from `true` too.
         end = pos
         if checks[pos] and not read_after:
             while end < len(statements) - 1 and statements[end].op == "&&":
                 end += 1
         # The wait keeps the status only as the call's last statement, right
-        # after the check's `&` (V-1): `& wait $! || true`, `& wait $!; true`
+        # after the check's `&`: `& wait $! || true`, `& wait $!; true`
         # and `& true & wait $!` (the other job) exit 0.
         # The wait must not itself go to the background (`& wait $! &`), and
         # `%1` or `-n` names the check only when no job went to the background
@@ -921,7 +921,7 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
                           command[statement.start:statement.end]))
         for stage in stages:
             # bash -c "...", cmd /c "...": judge the inner command too.
-            inner = wrapper_inner(stage, launchers=True)  # also timeout, stdbuf, xargs (SEC-251)
+            inner = wrapper_inner(stage, launchers=True)  # also timeout, stdbuf, xargs
             if inner is not None and _depth < 2:
                 found.extend(masking(inner, _depth + 1))
         if stages[0].lstrip()[:1] in ("(", "{"):

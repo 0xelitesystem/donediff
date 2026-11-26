@@ -9,7 +9,7 @@ from _common import (CANCELLED, CLAIM_TEXT, CONTENT, FAILED, FAKE_EXIT, FILE, NO
                      PASS_OUT, PROMPT, REWOUND, SKIPPED, SUCCESS, TEST_CMD, TESTS, target)
 
 AGENT = "claude-code"
-_OPEN = ("open (D087): /rewind leaves the old branch in the JSONL (parentUuid); "
+_OPEN = ("open: /rewind leaves the old branch in the JSONL (parentUuid); "
          "the parser reads every record in file order and has no rewind model yet")
 CANNOT = {(REWOUND, FILE): _OPEN, (REWOUND, TESTS): _OPEN}
 

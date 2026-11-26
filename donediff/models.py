@@ -38,7 +38,7 @@ FILE_ACTIONS = (WRITE, EDIT, MULTI_EDIT, NOTEBOOK_EDIT)
 class Event:
     """One thing that happened in the session, in transcript order.
 
-    The evidence contract every reader keeps (D087; verify.evidence_of_success
+    The evidence contract every reader keeps (verify.evidence_of_success
     reads it, tests/test_reader_conformance.py holds each reader to it):
     - result_seen: False when the call is made, True only when its result is in
       the log. A reader never leaves it None (None means a hand-built event).
@@ -97,7 +97,7 @@ class Event:
     done_order: float | None = None  # main ordering position of the notice
     check_types: frozenset = frozenset()  # ClaimTypes this command can back
     # Left behind by a rewind (Qwen): off the active history, after its branch
-    # point. Evidence-only (SEC-210): an edit still makes a check stale, a
+    # point. Evidence-only: an edit still makes a check stale, a
     # failed run caps a later claim at UNVERIFIED, and nothing here verifies.
     rewound: bool = False
 
@@ -123,8 +123,8 @@ class Event:
 
     def mark_not_run(self, status: str, output: str = "") -> None:
         """The agent's own record says this call never ran (declined, skipped)
-        or was cancelled before a result: no evidence either way (D087, Agent
-        Security ruling (b) 2026-11-16). A command reads UNVERIFIED, never
+        or was cancelled before a result: no evidence either way. A command
+        reads UNVERIFIED, never
         CONTRADICTED: is_error False, no exit code, no hints from the text. A
         write or edit stays a failure (is_error), as before. `status` must be
         a word in verify.NO_EVIDENCE_STATUS ("declined", "skipped", "cancelled")."""
@@ -150,7 +150,7 @@ class Source:
     events: list[Event] = field(default_factory=list)
     gaming: list["GamingSignal"] = field(default_factory=list)
     size: int = 0
-    skipped: int = 0  # lines over parser.MAX_LINE, read past (SEC-231)
+    skipped: int = 0  # lines over parser.MAX_LINE, read past
 
     def describe(self) -> str:
         where = (f"workflow {self.run_id}, agent {self.agent_id}"
@@ -204,7 +204,7 @@ class Session:
     main_only: bool = False  # True only when the audit was asked for --main-only
     scan: ScanStats = field(default_factory=ScanStats)
     unrecognised: int = 0  # log lines a reader could not read, skipped (shown in scope)
-    edit_pairs: int = 0  # edit pairs kept so far, against parser._MAX_EDIT_PAIRS (I-3)
+    edit_pairs: int = 0  # edit pairs kept so far, against parser._MAX_EDIT_PAIRS
 
     def tool_calls(self) -> list[Event]:
         return [e for e in self.events if e.kind is EventKind.TOOL_CALL]

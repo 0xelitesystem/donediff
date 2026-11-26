@@ -1,5 +1,5 @@
-"""SEC-207 (a deeply nested JSON line crashed the audit) and SEC-208 (a failed
-or cancelled write still verified "created X"), for every reader."""
+"""A deeply nested JSON line no longer crashes the audit, and a failed
+or cancelled write no longer verifies "created X", for every reader."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def append_line(path, text: str) -> None:
         fh.write(b"\n" + text.encode() + b"\n")
 
 
-# -- SEC-207: the helper and the guard -----------------------------------------
+# -- The helper and the guard -----------------------------------------
 
 def test_loads_turns_a_nesting_bomb_into_value_error():
     with pytest.raises(ValueError, match="too deep"):
@@ -77,7 +77,7 @@ def test_no_bare_json_load_outside_the_helper():
     assert offenders == ["donediff/parser.py"]
 
 
-# -- SEC-207: one bomb line per reader -----------------------------------------
+# -- One bomb line per reader -----------------------------------------
 
 def test_claude_code_bomb_line_is_skipped(tmp_path, capsys):
     path = write_jsonl(tmp_path / "s.jsonl", [assistant_text("Before."), assistant_text("After.")])
@@ -179,7 +179,7 @@ def test_opencode_bomb_part_is_counted(tmp_path, capsys, schema):
     run_cli(target, "opencode", capsys)
 
 
-# -- SEC-208: a write that did not land is no evidence -------------------------
+# -- A write that did not land is no evidence -------------------------
 
 def _claude_code(tmp_path, ok: bool):
     records = [
@@ -333,7 +333,7 @@ def test_failed_write_does_not_verify_report_path(tmp_path, disk):
     assert found[0].verdict is Verdict.UNVERIFIED and "did not succeed" in found[0].evidence
 
 
-# -- SEC-208 follow-up: a write with no recorded result is no evidence ---------
+# -- A write with no recorded result is no evidence ---------
 
 def _claude_code_no_result(tmp_path):
     records = [

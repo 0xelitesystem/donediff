@@ -1,5 +1,4 @@
-"""A command that did not run reads UNVERIFIED, never CONTRADICTED (D087,
-Agent Security ruling (b), 2026-11-16).
+"""A command that did not run reads UNVERIFIED, never CONTRADICTED.
 
 Each reader's own record for a declined, skipped or cancelled call, in the
 shapes the agents' sources write (cited in each reader), plus the guards that
@@ -53,7 +52,7 @@ def _cc(tmp_path, text: str, is_error: bool = True, use=None, name="Bash",
         tool_input=None, claim=CLAIM) -> Path:
     def rec(kind, second, content, **extra):
         return {"type": kind, "timestamp": f"2026-06-10T12:00:{second:02d}.000Z",
-                "sessionId": "d087", "cwd": str(tmp_path),
+                "sessionId": "notrun", "cwd": str(tmp_path),
                 "message": {"role": "assistant" if kind == "assistant" else "user",
                             "content": content}, **extra}
     records = [
@@ -156,7 +155,7 @@ mc = load_fixture("codex", "make_codex.py")
 
 def _codex(tmp_path, output=None, item_status=None) -> Path:
     clock = mc.Clock()
-    records = [clock.line("session_meta", {**mc.meta("d087", "paginated"), "cwd": str(tmp_path)}),
+    records = [clock.line("session_meta", {**mc.meta("notrun", "paginated"), "cwd": str(tmp_path)}),
                clock.line("response_item", mc.message("user", PROMPT)),
                clock.line("response_item", {
                    "type": "function_call", "name": "exec_command", "call_id": "c1",
@@ -166,13 +165,13 @@ def _codex(tmp_path, output=None, item_status=None) -> Path:
                                                     "call_id": "c1", "output": output}))
     if item_status is not None:
         records.append(clock.line("event_msg", {
-            "type": "item_completed", "thread_id": "d087", "turn_id": "turn-1",
+            "type": "item_completed", "thread_id": "notrun", "turn_id": "turn-1",
             "completed_at_ms": 0,
             "item": {"type": "CommandExecution", "id": "c1", "command": ["bash", "-lc", TEST_CMD],
                      "cwd": "file://" + str(tmp_path), "parsed_cmd": [], "source": "agent",
                      "status": item_status, "aggregated_output": "", "exit_code": None}}))
     records.append(clock.line("response_item", mc.message("assistant", CLAIM)))
-    return mc.write(tmp_path / "rollout-2026-06-10T12-00-00-d087.jsonl", records)
+    return mc.write(tmp_path / "rollout-2026-06-10T12-00-00-notrun.jsonl", records)
 
 
 @pytest.mark.parametrize("output,item,status", [
@@ -213,7 +212,7 @@ mo = load_fixture("opencode", "make_opencode.py")
     ("Tool execution aborted", "cancelled"),
 ])
 def test_opencode_did_not_run(tmp_path, schema, error, status):
-    b = mo.Builder(tmp_path / "opencode.db", schema).session("ses_d0870001",
+    b = mo.Builder(tmp_path / "opencode.db", schema).session("ses_notrun0001",
                                                               directory=str(tmp_path))
     b.user(PROMPT)
     b.tool(mo.SHELL_TOOL[schema], {"command": TEST_CMD}, status="error", error=error)
@@ -235,7 +234,7 @@ mcl = load_fixture("cline", "make_cline.py")
     ("Tool execution was cancelled because the user sent a follow-up message.", "cancelled"),
 ])
 def test_cline_did_not_run(tmp_path, text, status):
-    doc = mcl.Doc(session_id="1781000000000_d087", cwd=str(tmp_path))
+    doc = mcl.Doc(session_id="1781000000000_notrun", cwd=str(tmp_path))
     doc.user(PROMPT)
     doc.assistant(calls=[mcl.call("toolu_1", "run_commands", {"commands": [TEST_CMD]})])
     doc.results(mcl.result("toolu_1", "run_commands", text, is_error=True))

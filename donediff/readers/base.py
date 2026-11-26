@@ -27,7 +27,7 @@ def _is_link(path: Path) -> bool:
 
 
 def _absolute(value: str | None) -> Path | None:
-    """The value as a Path when it is absolute, else None (SEC-216 class).
+    """The value as a Path when it is absolute, else None.
 
     A relative or drive-relative data-folder variable is ignored, so a reader
     falls back as if it were unset instead of resolving it against the working
@@ -72,7 +72,7 @@ def _matches(pairs: list, target: str) -> list:
 
 
 def pick_session(candidates: list, target: str, keys, location: str):
-    """The session a CLI target names, for every reader (QA-024).
+    """The session a CLI target names, for every reader.
 
     `candidates` are the reader's sessions, newest first; `keys(candidate)`
     gives the ids a target may name (the session id first, then any longer

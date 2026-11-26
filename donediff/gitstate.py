@@ -580,7 +580,7 @@ class GitRepo:
         return self._remote_refs
 
     def _commit_id(self, sha: str) -> str | None:
-        """The full id of the commit `sha` is a prefix of, else None (SEC-256).
+        """The full id of the commit `sha` is a prefix of, else None.
 
         git resolves a ref before an id, so a tag or branch named like an id
         (`deadbee`, 64 hex digits in a SHA-1 repo) names some other commit:

@@ -57,11 +57,11 @@ def lines(fh, limit: int):
 
 # A byte cap is no allocation cap: "[{},{},...]" costs about 30 times its
 # size once parsed. A document over _COUNT_FROM bytes is refused when it
-# holds more than MAX_VALUES values (SEC-241). With strings cut out, every
+# holds more than MAX_VALUES values. With strings cut out, every
 # value adds one "," "[" or "{", so the count is exact enough to bound the
 # parse at about MAX_VALUES * 200 bytes plus the text itself; real logs hold
 # far fewer values for their size (prose, code and output are strings).
-# Strings are cut in linear time (SEC-258): escapes go first, so every quote
+# Strings are cut in linear time: escapes go first, so every quote
 # left opens or closes a string and a string is a quote pair with no quote
 # inside. One regex that skipped escapes restarted at each quote of an
 # unterminated string (a line cut mid-write): minutes on one 1 MiB line.
@@ -85,8 +85,8 @@ def too_many_values(text) -> bool:
 
 
 def loads(text):
-    """json.loads, with a too-deep document raised as ValueError (SEC-207)
-    and one with too many values for its size likewise (SEC-241).
+    """json.loads, with a too-deep document raised as ValueError
+    and one with too many values for its size likewise.
 
     The one place donediff parses JSON: every caller's `except ValueError`
     then counts a nested-bomb line as unreadable instead of crashing. A
@@ -94,7 +94,7 @@ def loads(text):
     """
     if isinstance(text, (bytes, bytearray)):
         # Decoded here, as json.loads would, so the value count reads the
-        # text and not UTF-16 or UTF-32 bytes it cannot read (SEC-241 leftover).
+        # text and not UTF-16 or UTF-32 bytes it cannot read.
         # A bad byte raises UnicodeDecodeError, a ValueError.
         text = text.decode(json.detect_encoding(text), "surrogatepass")
     if too_many_values(text):
@@ -108,22 +108,22 @@ def loads(text):
 # The tool input keys the engine reads: Event.command and Event.file_path,
 # the edit pairs and the written content gaming.py checks. A Claude Code
 # event keeps only these, as text, so padding elsewhere in a tool input is
-# not held for the whole audit (SEC-231: 25x the file size in memory).
+# not held for the whole audit (25x the file size in memory).
 _INPUT_KEYS = ("command", "file_path", "content", "old_string", "new_string")
 _EDIT_KEYS = ("old_string", "new_string")
-# Edit pairs kept per session (I-3): one kept pair costs about 15 times its
+# Edit pairs kept per session: one kept pair costs about 15 times its
 # JSON, so 512 MiB of tiny MultiEdit pairs held 7.6 GB. Past the budget a
 # call's pairs are dropped and the call counted unreadable; a real MultiEdit
 # holds a handful of pairs. About 50 MB at most. One budget per session,
 # shared by its transcript, its sub-agent transcripts and every reader that
-# keeps an edit list (NEW2-I-2).
+# keeps an edit list.
 _MAX_EDIT_PAIRS = 200_000
 
 
 def over_edit_budget(session: Session, tool_input) -> bool:
     """True when this tool input's edit list takes the session past
     _MAX_EDIT_PAIRS: the list is then dropped and the caller counts the call
-    unreadable (I-3, NEW2-I-2)."""
+    unreadable."""
     edits = tool_input.get("edits") if isinstance(tool_input, dict) else None
     if not isinstance(edits, list):
         return False
@@ -135,9 +135,9 @@ def over_edit_budget(session: Session, tool_input) -> bool:
 
 
 def kept_input(tool_input, edits: bool = True) -> dict:
-    """The part of a tool_use input the engine reads (SEC-231). A reader's
+    """The part of a tool_use input the engine reads. A reader's
     tool it does not model (action OTHER) passes edits=False: only a
-    MultiEdit's pairs are ever read (NEW2-I-2)."""
+    MultiEdit's pairs are ever read."""
     if not isinstance(tool_input, dict):
         return {}
     kept = {key: _text(tool_input[key]) for key in _INPUT_KEYS if key in tool_input}
@@ -172,7 +172,7 @@ _NOTICE_EXIT = re.compile(r"exit code (\d+)", re.IGNORECASE)
 # Claude Code's own words for a tool use that never ran or was cut off before
 # a result (is_error true, no stdout/stderr record): the user rejected it at
 # the permission prompt, or interrupted the turn. Status words are in
-# verify.NO_EVIDENCE_STATUS. A command that did not run reads UNVERIFIED (D087).
+# verify.NO_EVIDENCE_STATUS. A command that did not run reads UNVERIFIED.
 _NOT_RUN = (("The user doesn't want to proceed with this tool use.", "declined"),
             ("[Request interrupted by user for tool use]", "cancelled"))
 
@@ -186,7 +186,7 @@ def not_run_status(block: dict, text: str, tool_use_result) -> str | None:
     if block.get("is_error") is not True or isinstance(tool_use_result, dict):
         return None
     # An exit code anywhere in the result, or a failing-Bash record, means the
-    # command ran; long output cannot push it out of view (SEC-246).
+    # command ran; long output cannot push it out of view.
     if _EXIT_CODE_RE.search(text) or (isinstance(tool_use_result, str)
                                       and tool_use_result.startswith("Error: Exit code")):
         return None
@@ -242,9 +242,9 @@ def background_done(text: str) -> tuple[list[str], int] | None:
         return None
     # The summary can quote the agent's own Bash description before the real
     # code ("Run tests (exit code 0)" failed with exit code 1): printed text
-    # may only add a failure (SEC-232). Any non-zero code wins, and a failed
+    # may only add a failure. Any non-zero code wins, and a failed
     # notice never yields 0.
-    codes = [log_int(c, 1) for c in _NOTICE_EXIT.findall(head)]  # overlong: a failure (SEC-228)
+    codes = [log_int(c, 1) for c in _NOTICE_EXIT.findall(head)]  # overlong: a failure
     code = next((c for c in codes if c), 0)
     if status == "failed" and code == 0:
         code = 1
@@ -288,8 +288,8 @@ def exit_code_of(event: Event) -> None:
 
     The structured record is the tool_result's is_error flag: false means
     the command exited 0. "Exit code N" in the text only ever adds a failure
-    code; a 0 printed in the text of a failed result is never taken (D087:
-    an exit code claimed only by printed text is no success)."""
+    code; a 0 printed in the text of a failed result is never taken (an
+    exit code claimed only by printed text is no success)."""
     match = _EXIT_CODE_RE.search(event.output[:500])
     code = log_int(match.group(1), 1) if match else None
     if code:
@@ -341,8 +341,8 @@ def parse_transcript(path: str | Path) -> Session:
         raise UnreadableSession(f"transcript is larger than donediff reads "
                                 f"({MAX_FILE // (1024 * 1024)} MiB): {path.name}")
     # An invalid UTF-8 byte (a damaged file, or a live session cut inside a
-    # character) is replaced, not raised (SEC-229). A line over MAX_LINE is
-    # skipped and counted, never held whole (SEC-231).
+    # character) is replaced, not raised. A line over MAX_LINE is
+    # skipped and counted, never held whole.
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in lines(fh, MAX_LINE):
             if line is None:

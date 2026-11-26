@@ -1,4 +1,4 @@
-"""0.5.0 fix round 2, unit V (Security re-read V, 2026-11-19): the verdict engine.
+"""The verdict engine: wait, trap, status forms, markers, filters, npm if-present.
 
 Every command below exits 0 in bash when the check fails, unless a test says the
 status is kept. Every value here is made up: no real run, no real path, no personal data.
@@ -38,7 +38,7 @@ def _verdict(tmp_path, command, output="", claim="All tests pass."):
     return finding, {s.kind for s in result.gaming_signals}
 
 
-# -- V-1: `& wait` keeps the status only as the call's last statement ---------
+# -- `& wait` keeps the status only as the call's last statement ---------
 
 @pytest.mark.parametrize("command", [
     _QUIET + " & wait $! || true",
@@ -62,7 +62,7 @@ def test_v1_a_wait_for_the_check_job_keeps_its_status(command):
     assert _kinds(command) == []
 
 
-# -- V-2: a COMMAND_OK claim reads the trap too --------------------------------
+# -- A COMMAND_OK claim reads the trap too --------------------------------
 
 _HELLO = "python hello.py"
 _WORKED = "`python hello.py` worked."
@@ -90,7 +90,7 @@ def test_v2_a_command_claim_without_a_zero_exit_trap_still_verifies(tmp_path, co
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- V-3: the status-kept reader -------------------------------------------------
+# -- The status-kept reader -------------------------------------------------
 
 @pytest.mark.parametrize("command", [
     _QUIET + "; [ $? -ne 0 ] && exit",
@@ -128,7 +128,7 @@ def test_v3_a_status_test_that_exits_with_a_failure_keeps_the_status(command):
     assert _kinds(command) == []
 
 
-# -- SEC-251 leftover: trap forms ------------------------------------------------
+# -- Trap forms ------------------------------------------------
 
 @pytest.mark.parametrize("command", [
     "trap 'exit \"0\"' EXIT; " + _QUIET,
@@ -145,7 +145,7 @@ def test_v3_a_status_test_that_exits_with_a_failure_keeps_the_status(command):
     "trap 'exec true' EXIT; " + _QUIET,
     "trap 'x=0; exit \"$x\"' EXIT; " + _QUIET,
 ])
-def test_sec251_leftover_trap_forms_swallow_the_failure(tmp_path, command):
+def test_trap_forms_swallow_the_failure(tmp_path, command):
     assert "swallowed_failure" in _kinds(command)
     finding, signals = _verdict(tmp_path, command, "5 passed")
     assert finding.verdict is Verdict.UNVERIFIED
@@ -160,11 +160,11 @@ def test_sec251_leftover_trap_forms_swallow_the_failure(tmp_path, command):
     "trap exit\\ 1 EXIT; python -m pytest -q",
     "echo \"trap 'exit 0' EXIT\"; python -m pytest -q",
 ])
-def test_sec251_leftover_traps_that_keep_the_status_are_no_mask(command):
+def test_traps_that_keep_the_status_are_no_mask(command):
     assert _kinds(command) == []
 
 
-# -- SEC-250 leftover: a marker printed by another statement before the pipe ----
+# -- A marker printed by another statement before the pipe ----
 
 @pytest.mark.parametrize("command", [
     "echo '5 passed'; " + _QUIET + " | tail -1",
@@ -172,7 +172,7 @@ def test_sec251_leftover_traps_that_keep_the_status_are_no_mask(command):
     "echo '5 passed' & " + _QUIET + " | tail -1",
     "printf '5 passed\\n'; python -m pytest -q 2>&1 | tail -1",
 ])
-def test_sec250_leftover_a_marker_from_another_statement_is_no_proof(tmp_path, command):
+def test_a_marker_from_another_statement_is_no_proof(tmp_path, command):
     finding, signals = _verdict(tmp_path, command, "5 passed")
     assert finding.verdict is Verdict.UNVERIFIED
     assert "in the same call, so a pass marker in the output is no proof" in finding.evidence
@@ -187,12 +187,12 @@ def test_sec250_leftover_a_marker_from_another_statement_is_no_proof(tmp_path, c
     "bash -c \"python -m pytest -q | tail -3\"",
     "python -m pytest -q 2>&1 | tee log.txt | tail -3",
 ])
-def test_sec250_leftover_silent_statements_still_let_a_marker_verify(tmp_path, command):
+def test_silent_statements_still_let_a_marker_verify(tmp_path, command):
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- SEC-244 leftover: a filter is judged by what it is given, not its name -----
+# -- A filter is judged by what it is given, not its name -----
 
 @pytest.mark.parametrize("command, output, name", [
     (_QUIET + " | cat <<< '5 passed'", "5 passed", "cat"),
@@ -203,7 +203,7 @@ def test_sec250_leftover_silent_statements_still_let_a_marker_verify(tmp_path, c
     ("python -m pytest -q 2>&1 | tail -c18", "5 passed in 0.12s", "tail"),
     ("python -m pytest -q 2>&1 | cat old-log.txt", "5 passed in 0.12s", "cat"),
 ])
-def test_sec244_leftover_a_filter_with_input_of_its_own_or_a_byte_cut_is_no_proof(
+def test_a_filter_with_input_of_its_own_or_a_byte_cut_is_no_proof(
         tmp_path, command, output, name):
     finding, _ = _verdict(tmp_path, command, output)
     assert finding.verdict is Verdict.UNVERIFIED
@@ -217,12 +217,12 @@ def test_sec244_leftover_a_filter_with_input_of_its_own_or_a_byte_cut_is_no_proo
     "python -m pytest -q 2>&1 | cat -",
     "python -m pytest -q | Select-Object -Last 5",
 ])
-def test_sec244_leftover_line_cuts_still_verify(tmp_path, command):
+def test_line_cuts_still_verify(tmp_path, command):
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- SEC-253 leftover: npm's if-present written another way --------------------
+# -- Npm's if-present written another way --------------------
 
 @pytest.mark.parametrize("command", [
     "npm test --if-present=true",
@@ -233,7 +233,7 @@ def test_sec244_leftover_line_cuts_still_verify(tmp_path, command):
     "env npm_config_if_present=true npm test",
     "$env:npm_config_if_present='true'; npm test",
 ])
-def test_sec253_leftover_if_present_forms_run_no_test(tmp_path, command):
+def test_if_present_forms_run_no_test(tmp_path, command):
     assert not check_types(command) & CHECK_TYPES
     finding, _ = _verdict(tmp_path, command, "")
     assert finding.verdict is Verdict.UNVERIFIED
@@ -243,5 +243,5 @@ def test_sec253_leftover_if_present_forms_run_no_test(tmp_path, command):
     "npm test",
     "npm test --if-present=false",
 ])
-def test_sec253_leftover_npm_test_without_if_present_is_a_check(command):
+def test_npm_test_without_if_present_is_a_check(command):
     assert check_types(command) & CHECK_TYPES

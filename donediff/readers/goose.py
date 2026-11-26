@@ -48,13 +48,13 @@ read. Message ids are AUTOINCREMENT and never reused, so ids missing between
 two of a session's rows mean rows were deleted there. A passing exit code
 logged before such a gap is then kept as a status only: the deleted part may
 have held a later edit or failure, so it can never read as proof. A whole
-conversation deleted and re-inserted under new ids (SEC-215) leaves no gap
+conversation deleted and re-inserted under new ids leaves no gap
 inside the session; ids missing right below it, or another session's older id
 logged later than its first message, mark it, and then no pass in it counts.
 
 The database is opened read-only (URI mode=ro, query_only; immutable for a
-WAL file with no side files, SEC-204; a private temp copy when both side files
-are there, SEC-218) for one read and closed; nothing is written beside it. A row whose JSON does not parse, an over-size row or metadata, or a
+WAL file with no side files; a private temp copy when both side files
+are there) for one read and closed; nothing is written beside it. A row whose JSON does not parse, an over-size row or metadata, or a
 block type this reader does not know is skipped and counted in
 Session.unrecognised. Rows are read one at a time under a total row and size
 bound; rows past it are counted too, and no pass logged before them is proof.
@@ -84,8 +84,8 @@ SCHEMA_VERSION = 18  # the one tested version (session_manager.rs L33 at d8de0e7
 _COPY_FAILED = "Goose database could not be copied for a read-only look; try again"
 _MAX_ROW = 16 * 1024 * 1024  # bytes of content_json read for one message
 _MAX_ROWS = 500_000  # messages read for one session
-_MAX_META = 64 * 1024  # bytes of metadata_json read for one message (SEC-217)
-_MAX_TOTAL = 128 * 1024 * 1024  # content + metadata read for one session (SEC-217)
+_MAX_META = 64 * 1024  # bytes of metadata_json read for one message
+_MAX_TOTAL = 128 * 1024 * 1024  # content + metadata read for one session
 _MS = 10_000_000_000  # created_timestamp above this is milliseconds (L36, L860)
 _DEVELOPER = "developer"
 _KNOWN_BLOCKS = frozenset({"text", "image", "document", "toolRequest", "toolResponse",
@@ -106,7 +106,7 @@ _SKIPPED = "Let the user know the tool call was skipped in goose chat mode"
 # both written by tool_call_state.rs add_error_response as a success-status
 # CallToolResult::error; and a call no operation handled
 # (unhandled_tool_calls.rs NOT_HANDLED_MESSAGE). Status words are in
-# verify.NO_EVIDENCE_STATUS: a command reads UNVERIFIED (D087).
+# verify.NO_EVIDENCE_STATUS: a command reads UNVERIFIED.
 _NOT_RUN = (("The user has declined to run this tool.", "declined"),
             ("The user declined to run this tool.", "declined"),
             ("This tool call was not handled.", "skipped"))
@@ -124,7 +124,7 @@ def data_dir() -> Path | None:
 
     A relative or drive-relative APPDATA / XDG_DATA_HOME is ignored, and a
     result that is still not absolute (a relative home) is refused, so it
-    never resolves against the working folder (SEC-216).
+    never resolves against the working folder.
     """
     root = os.environ.get("GOOSE_PATH_ROOT")
     if _absolute(root) is not None:
@@ -166,13 +166,13 @@ def _usable(db: Path) -> bool:
 # -- opening it read-only -------------------------------------------------------
 
 def _open_mode(db: Path) -> str:
-    """URI query that opens the file without creating anything next to it (SEC-204).
+    """URI query that opens the file without creating anything next to it.
 
     Goose runs its database in WAL mode (session_manager.rs L1099). With no
     -shm/-wal beside it, open immutable (nothing created, nothing locked; a
     Goose that starts writing mid-read is the trade-off). With both, Goose
     owns them, and even mode=ro rewrites the -shm in place, so COPY: the read
-    goes to a private temp copy (SEC-218). A lone -wal is refused: an immutable
+    goes to a private temp copy. A lone -wal is refused: an immutable
     read would miss its writes, and a missed failure must never become a pass.
     """
     return open_mode(db, "Goose")
@@ -327,7 +327,7 @@ def _json(raw):
     if not isinstance(raw, str):
         return None
     try:
-        return loads(raw)  # too deep: ValueError (SEC-207)
+        return loads(raw)  # too deep: ValueError
     except ValueError:
         return None
 
@@ -432,7 +432,7 @@ class _Parse:
         args = args if isinstance(args, dict) else {}
         extension, tool = _tool_name(block, name)
         # Only a name the developer extension owns: "developer__<tool>", or
-        # Goose's own _meta goose_extension. A bare "shell" is any tool (SEC-219).
+        # Goose's own _meta goose_extension. A bare "shell" is any tool.
         developer = extension == _DEVELOPER
         path = clean_path(args.get("path"))
         if developer and tool == "shell":
@@ -447,7 +447,7 @@ class _Parse:
         elif developer and tool == "text_editor":
             event = self._text_editor(name, call_id, args, path, rowid)
         else:
-            event = self._event(name, OTHER, call_id, kept_input(args, edits=False), rowid)  # NEW2-I-4
+            event = self._event(name, OTHER, call_id, kept_input(args, edits=False), rowid)
         self.pending.setdefault(call_id, []).append(event)
 
     def _text_editor(self, name: str, call_id: str, args: dict, path: str, rowid: int) -> Event:
@@ -465,8 +465,7 @@ class _Parse:
         if command in ("insert", "undo_edit"):  # both change the file
             return self._event(name, EDIT, call_id, {
                 "file_path": path, "old_string": "", "new_string": _str(args.get("new_str"))}, rowid)
-        return self._event(name, OTHER, call_id, kept_input(args, edits=False), rowid)  # NEW2-I-4
-
+        return self._event(name, OTHER, call_id, kept_input(args, edits=False), rowid)
     @staticmethod
     def _hints(event: Event) -> None:
         event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output))
@@ -494,12 +493,12 @@ class _Parse:
             return
         code = _exit(structured.get("exit_code")) if structured else None
         # A command's own output can start with Goose's skip or decline text
-        # (SEC-234): it reads "did not run" only with no error flag or a zero
+        #: it reads "did not run" only with no error flag or a zero
         # exit code for the skip, and never when the text reports failures.
         ran_and_failed = bool(FAILURE_IN_OUTPUT.search(text))
         if (not failed and is_error is not True and code in (None, 0)
                 and not ran_and_failed and text.lstrip().startswith(_SKIPPED)):
-            # Skipped in chat mode: never ran, so no evidence of anything (SEC-214).
+            # Skipped in chat mode: never ran, so no evidence of anything.
             # A write or edit is a failure; a command is status only (it did
             # not fail either), with no exit code and no hints from the text.
             for event in events:
@@ -558,7 +557,7 @@ _SECONDS_SQL = f"CASE WHEN created_timestamp > {_MS} THEN created_timestamp / 10
 
 
 def _rewritten(conn, sid: str, low: int) -> bool:
-    """True when the session's rows look deleted and re-inserted (SEC-215).
+    """True when the session's rows look deleted and re-inserted.
 
     replace_conversation_inner (session_manager.rs L2323-2330, used by
     session --edit / --fork and the state machine) deletes every row of the
@@ -583,7 +582,7 @@ def _last_deleted_gap(conn, ids: list[int], sid: str = "") -> int | None:
     """The last of this session's row ids that has deleted rows right after it.
 
     A whole-conversation rewrite returns the highest id: nothing in the
-    session can then prove a pass (SEC-215).
+    session can then prove a pass.
     """
     if not ids:
         return None
@@ -598,7 +597,7 @@ def _last_deleted_gap(conn, ids: list[int], sid: str = "") -> int | None:
         return None
     # One ordered pass over every id in the range, then a binary search per
     # gap: a COUNT per gap is a full scan each when "id" is not the rowid,
-    # quadratic on a crafted database (SEC-242).
+    # quadratic on a crafted database.
     present = [row[0] for row in conn.execute(
         'SELECT id FROM "messages" WHERE id BETWEEN ? AND ? ORDER BY id', (low, high))]
     for before, after in zip(reversed(ids[:-1]), reversed(ids[1:])):
@@ -630,9 +629,9 @@ def parse_session(path: SessionPath) -> Session:
             stored = conn.execute('SELECT COUNT(*) FROM "messages" WHERE session_id = ?',
                                   (sid,)).fetchone()[0]
             ids, read, budget, cut = [], 0, _MAX_TOTAL, stored > _MAX_ROWS
-            # One row in memory at a time (SEC-217): content and metadata are
+            # One row in memory at a time: content and metadata are
             # capped per row, and all rows together by _MAX_TOTAL. Lengths are
-            # in bytes: LENGTH() of text stops at a NUL (SEC-230).
+            # in bytes: LENGTH() of text stops at a NUL.
             for rowid, role, created, metadata, meta_over, raw in conn.execute(
                     'SELECT id, role, created_timestamp, '
                     'CASE WHEN LENGTH(CAST(metadata_json AS BLOB)) > ? THEN NULL ELSE metadata_json END, '

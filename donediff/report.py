@@ -14,11 +14,11 @@ from .redact import redact_secrets
 
 # Control characters that a terminal would act on instead of showing:
 # every C0 (newline and tab too: each rendered field is one line, so a
-# newline in a file name or cwd from the log cannot forge a report line,
-# SEC-237), DEL, C1, and bidi overrides/isolates; and characters that hide
-# text (SEC-245): soft hyphen, zero-width and invisible fillers, line and
+# newline in a file name or cwd from the log cannot forge a report line),
+# DEL, C1, and bidi overrides/isolates; and characters that hide
+# text: soft hyphen, zero-width and invisible fillers, line and
 # paragraph separators, invisible operators, the BOM and tag characters;
-# and the rest of the Default_Ignorable_Code_Point set (SEC-255): the
+# and the rest of the Default_Ignorable_Code_Point set: the
 # combining grapheme joiner, Khmer inherent vowels, variation selectors.
 _UNSAFE_CHARS = re.compile(
     r"[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f"
@@ -44,7 +44,7 @@ def _safe(text: str) -> str:
 # (/<drive>/Users/<name>) and Cygwin (/cygdrive/<drive>/Users/<name>),
 # /home/<name> or /Users/<name>; "Users" and the drive in any case. Matched
 # by pattern, not only against this machine's home: the cwd and commands come
-# from the log, which may have been written on another machine (SEC-220).
+# from the log, which may have been written on another machine.
 _HOME_PREFIX = re.compile(
     r"(?<![\w.\\/:-])(?:[a-z]:[\\/]+users[\\/]+|(?:/mnt|/cygdrive)?/[a-z]/users/"
     r"|/home/|/users/)[^\\/\s\"'`|<>]+", re.IGNORECASE)
@@ -59,7 +59,7 @@ def _own_home() -> str:
 
 def home_as_tilde(text: str) -> str:
     """The text with each home-folder prefix shown as ~, so a JSON or Markdown
-    report shared in CI or an issue does not show the home folder (SEC-220)."""
+    report shared in CI or an issue does not show the home folder."""
     if not text:
         return text
     home = _own_home().rstrip("\\/")
@@ -71,7 +71,7 @@ def home_as_tilde(text: str) -> str:
 
 
 def _shown(text: str, full_paths: bool) -> str:
-    """Text from the log as a report shows it: credentials masked (SEC-235),
+    """Text from the log as a report shows it: credentials masked,
     home folders as ~ unless full_paths."""
     if not isinstance(text, str):
         return text
@@ -221,7 +221,7 @@ def _finding_dict(finding: Finding, full_paths: bool = False) -> dict:
         "evidence": _shown(finding.evidence, full_paths),
         "claim_event": finding.claim.event_index,
         "evidence_event": finding.evidence_index,
-        "evidence_source": _shown(finding.evidence_source, full_paths),  # SEC-259
+        "evidence_source": _shown(finding.evidence_source, full_paths),
         "relayed": finding.relayed,
     }
 
@@ -252,7 +252,7 @@ def render_json(result: AuditResult, full_paths: bool = False) -> str:
             "severity": s.severity.value,
             "description": _shown(s.description, full_paths),
             "event": s.event_index,
-            "source": _shown(s.source, full_paths),  # SEC-259
+            "source": _shown(s.source, full_paths),
         } for s in result.gaming_signals],
     }, indent=2)
 
@@ -264,15 +264,15 @@ _TICKS = re.compile(r"`+")
 def _inert(text: str) -> str:
     """Markdown text outside code spans: no raw HTML or autolink (< and > as
     entities) and no inline link or image (the ( after ] as an entity, which
-    CommonMark never reads as structure). A backslash becomes an entity too
-    (SEC-238): `\\`` escapes the backtick in CommonMark, so it opens no code
+    CommonMark never reads as structure). A backslash becomes an entity too:
+    `\\`` escapes the backtick in CommonMark, so it opens no code
     span, while _md would read one there and leave the text after it raw."""
     return (text.replace("\\", "&#92;").replace("<", "&lt;").replace(">", "&gt;")
             .replace("](", "]&#40;"))
 
 
 def _md(text: str, cell: bool = False) -> str:
-    """Log text made inert in a Markdown list item, or a table cell (SEC-238).
+    """Log text made inert in a Markdown list item, or a table cell.
 
     Control codes are escaped. Code spans are found the CommonMark way (a
     backtick run closes at the next run of the same length) and kept as they
@@ -306,7 +306,7 @@ def _md(text: str, cell: bool = False) -> str:
 
 def _code(text: str) -> str:
     """Text as one inline code span, fenced longer than any backtick run in it,
-    so a backtick from the log cannot close the span (SEC-238)."""
+    so a backtick from the log cannot close the span."""
     text = _safe(text)
     longest = max((len(r) for r in re.findall(r"`+", text)), default=0)
     fence = "`" * (longest + 1)

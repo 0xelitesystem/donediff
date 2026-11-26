@@ -92,7 +92,7 @@ def _fixture_projects(monkeypatch):
 
 
 def test_an_ambiguous_id_prefix_is_refused(monkeypatch, capsys):
-    """QA-024: `audit s1` matched s1-sync, s10-turn, s11-live and s12-pedit and
+    """`audit s1` matched s1-sync, s10-turn, s11-live and s12-pedit and
     silently audited one of them; it now names them and exits 2."""
     _fixture_projects(monkeypatch)
     assert main(["audit", "s1", "--agent", "claude-code", "--no-disk-check"]) == 2
@@ -117,7 +117,7 @@ def test_list_ids_each_name_one_session(monkeypatch, capsys):
 
 def test_a_report_that_cannot_be_written_is_one_line_and_exit_2(honest_transcript, tmp_path,
                                                                  capsys):
-    """QA-025: --md at a folder or under a missing folder: no traceback, no exit 1."""
+    """--md at a folder or under a missing folder: no traceback, no exit 1."""
     for bad in (tmp_path, tmp_path / "missing" / "r.md"):
         code = main(["audit", honest_transcript, "--no-disk-check", "--md", str(bad),
                      "--fail-under", "0"])
@@ -144,7 +144,7 @@ def test_standard_output_that_cannot_be_written_exits_2(honest_transcript, monke
 
 
 def test_the_version_matches_the_newest_changelog_heading(capsys):
-    """QA-026: --version, JSON and pip all said 0.4.0 under a 0.5.0 CHANGELOG."""
+    """--version, JSON and pip all said 0.4.0 under a 0.5.0 CHANGELOG."""
     import re
     from donediff import __version__
     root = Path(__file__).resolve().parent.parent
@@ -160,7 +160,7 @@ def test_the_version_matches_the_newest_changelog_heading(capsys):
 
 
 def test_a_file_that_is_not_a_transcript_says_so(tmp_path, capsys):
-    """QA-027: an empty file, invalid JSON lines and a .txt file got exit 0 and
+    """An empty file, invalid JSON lines and a .txt file got exit 0 and
     "nothing to audit"; they now say what the file is not, and exit 2."""
     bad = tmp_path / "bad.jsonl"
     bad.write_text("this is not json\n{broken\n", encoding="utf-8")
@@ -191,8 +191,8 @@ def test_unreadable_lines_count_in_the_scope(honest_transcript, tmp_path, capsys
     assert json.loads(capsys.readouterr().out)["scope"]["unrecognised_records"] == 2
 
 
-def test_qa028_limit_and_fail_under_are_checked(honest_transcript, capsys):
-    """QA-028 a, b: --limit has help and must be 1 or more; --fail-under is 0 to 100."""
+def test_limit_and_fail_under_are_checked(honest_transcript, capsys):
+    """--limit has help and must be 1 or more; --fail-under is 0 to 100."""
     import pytest
     for argv in (["list", "--limit", "0"], ["list", "--limit", "-1"],
                  ["audit", honest_transcript, "--fail-under", "-5"],
@@ -207,8 +207,8 @@ def test_qa028_limit_and_fail_under_are_checked(honest_transcript, capsys):
     assert main(["audit", honest_transcript, "--no-disk-check", "--fail-under", "0"]) == 0
 
 
-def test_qa028_list_names_the_filter_and_has_headings(monkeypatch, capsys):
-    """QA-028 c, d."""
+def test_list_names_the_filter_and_has_headings(monkeypatch, capsys):
+    """--list names the filter and has headings."""
     _fixture_projects(monkeypatch)
     assert main(["list", "--agent", "claude-code", "--project", "nosuch"]) == 2
     assert capsys.readouterr().err.strip() == (
@@ -218,15 +218,15 @@ def test_qa028_list_names_the_filter_and_has_headings(monkeypatch, capsys):
     assert heading.split() == ["ID", "MODIFIED", "SIZE", "PROJECT"]
 
 
-def test_qa028_a_missing_path_is_quoted_as_typed(capsys):
-    """QA-028 f: no doubled backslashes from a Python repr."""
+def test_a_missing_path_is_quoted_as_typed(capsys):
+    """No doubled backslashes from a Python repr."""
     target = chr(92).join(["C:", "no", "such", "file.jsonl"])  # C:, backslashes
     assert main(["audit", target, "--agent", "claude-code"]) == 2
     assert capsys.readouterr().err.strip() == f'donediff: no transcript matching "{target}"'
 
 
-def test_qa028_goose_location_uses_the_home_form(tmp_path, monkeypatch):
-    """QA-028 e: Goose names its database as ~/..., like the other readers."""
+def test_goose_location_uses_the_home_form(tmp_path, monkeypatch):
+    """Goose names its database as ~/..., like the other readers."""
     from donediff.readers import goose
     monkeypatch.setattr(goose.os.path, "expanduser", lambda p: str(tmp_path))
     monkeypatch.setattr(goose, "database_path",

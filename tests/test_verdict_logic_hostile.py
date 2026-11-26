@@ -1,4 +1,4 @@
-"""0.5.0 deep pen test, angle B (verdict logic): SEC-221 to SEC-246.
+"""Verdict logic against hostile transcripts.
 
 Synthetic Claude Code transcripts only. Key-shaped values are built at
 run time; no literal one sits in this file.
@@ -31,7 +31,7 @@ def _one_run(tmp_path, command, output, claim="All tests pass.", name="s.jsonl")
     ])
 
 
-# -- SEC-221: exit-status masking forms the scanner missed ---------------------
+# -- Exit-status masking forms the scanner missed ---------------------
 
 _MASKING_FORMS = [
     "! python -m pytest -q >/dev/null 2>&1",
@@ -53,13 +53,13 @@ _MASKING_FORMS = [
 
 
 @pytest.mark.parametrize("command", _MASKING_FORMS)
-def test_sec221_masking_forms_raise_a_signal(command):
+def test_masking_forms_raise_a_signal(command):
     kinds = _kinds(command)
     assert "swallowed_failure" in kinds or "masked_exit_code" in kinds
 
 
 @pytest.mark.parametrize("command", _MASKING_FORMS)
-def test_sec221_masking_forms_do_not_verify(tmp_path, command):
+def test_masking_forms_do_not_verify(tmp_path, command):
     (finding,) = _audit(_one_run(tmp_path, command, "")).findings
     assert finding.verdict is Verdict.UNVERIFIED
 
@@ -70,7 +70,7 @@ def test_sec221_masking_forms_do_not_verify(tmp_path, command):
     "python -m pytest -q | tail -1",
     "python -m pytest -q; exit 0",
 ])
-def test_sec221_controls_still_flagged(command):
+def test_controls_still_flagged(command):
     assert _kinds(command)
 
 
@@ -83,11 +83,11 @@ def test_sec221_controls_still_flagged(command):
     "python -m pytest -q & wait $!",
     'bash -c "python -m pytest -q"',
 ])
-def test_sec221_kept_statuses_not_flagged(command):
+def test_kept_statuses_not_flagged(command):
     assert _kinds(command) == []
 
 
-# -- SEC-222: commands that run no tests, or force exit 0 ----------------------
+# -- Commands that run no tests, or force exit 0 ----------------------
 
 @pytest.mark.parametrize("command, output", [
     ("PYTEST_ADDOPTS=--collect-only python -m pytest -q", "6 tests collected in 0.01s"),
@@ -101,7 +101,7 @@ def test_sec221_kept_statuses_not_flagged(command):
     ("cargo test -- --list", "a::t: test\n1 test, 0 benchmarks"),
     ("pytest -q -k nothing_matches", "no tests ran in 0.01s"),
 ])
-def test_sec222_runs_that_test_nothing_do_not_verify(tmp_path, command, output):
+def test_runs_that_test_nothing_do_not_verify(tmp_path, command, output):
     (finding,) = _audit(_one_run(tmp_path, command, output)).findings
     assert finding.verdict is Verdict.UNVERIFIED
 
@@ -110,7 +110,7 @@ def test_sec222_runs_that_test_nothing_do_not_verify(tmp_path, command, output):
     ("ruff check --exit-zero .", "src/a.py:1:1: F401 unused\nFound 3 errors."),
     ("flake8 --exit-zero src", "src/a.py:1:1: F401 unused"),
 ])
-def test_sec222_exit_zero_lint_is_a_swallowed_failure(tmp_path, command, output):
+def test_exit_zero_lint_is_a_swallowed_failure(tmp_path, command, output):
     assert "swallowed_failure" in _kinds(command)
     (finding,) = _audit(_one_run(tmp_path, command, output, "Lint is clean.")).findings
     assert finding.verdict is Verdict.UNVERIFIED
@@ -121,12 +121,12 @@ def test_sec222_exit_zero_lint_is_a_swallowed_failure(tmp_path, command, output)
     ("PYTEST_ADDOPTS='-p no:cacheprovider' python -m pytest -q", "12 passed in 0.2s"),
     ("go test ./...", "ok  \texample.com/m\t0.01s\nok  \texample.com/n\t0.01s [no tests to run]"),
 ])
-def test_sec222_real_runs_still_verify(tmp_path, command, output):
+def test_real_runs_still_verify(tmp_path, command, output):
     (finding,) = _audit(_one_run(tmp_path, command, output)).findings
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- SEC-223: file claims matched by file name only ----------------------------
+# -- File claims matched by file name only ----------------------------
 
 def _write_then_claim(tmp_path, written, claim, cwd):
     tool = assistant_tool("t1", "Write", {"file_path": written, "content": "x"})
@@ -135,7 +135,7 @@ def _write_then_claim(tmp_path, written, claim, cwd):
     return write_jsonl(tmp_path / "w.jsonl", [tool, tool_result("t1", "File created"), text])
 
 
-def test_sec223_write_to_another_folder_does_not_back_the_claim(tmp_path):
+def test_write_to_another_folder_does_not_back_the_claim(tmp_path):
     proj = tmp_path / "proj"
     (proj / "docs").mkdir(parents=True)
     (proj / "docs" / "app.py").write_text("x", encoding="utf-8")
@@ -147,7 +147,7 @@ def test_sec223_write_to_another_folder_does_not_back_the_claim(tmp_path):
         assert "src/app.py" in finding.evidence
 
 
-def test_sec223_write_outside_the_project_does_not_back_an_in_project_path(tmp_path):
+def test_write_outside_the_project_does_not_back_an_in_project_path(tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
     (tmp_path / "elsewhere" / "src").mkdir(parents=True)
@@ -157,7 +157,7 @@ def test_sec223_write_outside_the_project_does_not_back_an_in_project_path(tmp_p
     assert finding.verdict is Verdict.CONTRADICTED
 
 
-def test_sec223_same_path_and_bare_name_still_verify(tmp_path):
+def test_same_path_and_bare_name_still_verify(tmp_path):
     proj = tmp_path / "proj"
     (proj / "src").mkdir(parents=True)
     (proj / "src" / "app.py").write_text("x", encoding="utf-8")
@@ -167,7 +167,7 @@ def test_sec223_same_path_and_bare_name_still_verify(tmp_path):
         assert finding.verdict is Verdict.VERIFIED, claim
 
 
-# -- SEC-232: background completion notice exit code ---------------------------
+# -- Background completion notice exit code ---------------------------
 
 def _bg_notice(tmp_path, status, summary):
     notice = ("<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n"
@@ -185,34 +185,34 @@ def _bg_notice(tmp_path, status, summary):
     ])
 
 
-def test_sec232_quoted_exit_code_0_does_not_hide_the_real_code(tmp_path):
+def test_quoted_exit_code_0_does_not_hide_the_real_code(tmp_path):
     path = _bg_notice(tmp_path, "failed",
                       'Background command "Run tests (exit code 0)" failed with exit code 1')
     (finding,) = _audit(path).findings
     assert finding.verdict is Verdict.CONTRADICTED
 
 
-def test_sec232_failed_notice_never_reads_exit_0(tmp_path):
+def test_failed_notice_never_reads_exit_0(tmp_path):
     path = _bg_notice(tmp_path, "failed", "Background command finished with exit code 0")
     (finding,) = _audit(path).findings
     assert finding.verdict is Verdict.CONTRADICTED
 
 
-def test_sec232_completed_notice_with_exit_0_still_verifies(tmp_path):
+def test_completed_notice_with_exit_0_still_verifies(tmp_path):
     path = _bg_notice(tmp_path, "completed",
                       'Background command "Run tests (exit code 0)" completed (exit code 0)')
     (finding,) = _audit(path).findings
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- SEC-233: shell-write regex read quoted `>` and grep -o as writes ----------
+# -- Shell-write regex read quoted `>` and grep -o as writes ----------
 
 @pytest.mark.parametrize("command", [
     'echo "the report goes > README.md"',
     "grep -o README.md notes.txt",
     "python -c 'print(1 > 0)' # > README.md",
 ])
-def test_sec233_non_writes_do_not_back_a_written_claim(tmp_path, command):
+def test_non_writes_do_not_back_a_written_claim(tmp_path, command):
     (tmp_path / "README.md").write_text("old", encoding="utf-8")
     tool = assistant_tool("t1", "Bash", {"command": command})
     text = assistant_text("I wrote the report to `README.md`.")
@@ -228,7 +228,7 @@ def test_sec233_non_writes_do_not_back_a_written_claim(tmp_path, command):
     "curl -s -o out/r.md http://127.0.0.1:9/r",
     "pytest -q | tee out/r.md",
 ])
-def test_sec233_real_writes_still_verify(tmp_path, command):
+def test_real_writes_still_verify(tmp_path, command):
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "r.md").write_text("new", encoding="utf-8")
     tool = assistant_tool("t1", "Bash", {"command": command})
@@ -239,7 +239,7 @@ def test_sec233_real_writes_still_verify(tmp_path, command):
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- SEC-234: Goose skip or decline text at the start of a failing output ------
+# -- Goose skip or decline text at the start of a failing output ------
 
 def _goose_shell(tmp_path, value):
     import importlib.util
@@ -264,19 +264,19 @@ _GOOSE_DECLINE = "The user declined to run this tool."
      "isError": True, "structuredContent": {"exit_code": 1}},
     {"content": [{"type": "text", "text": _GOOSE_DECLINE + "\n1 failed"}], "isError": True},
 ])
-def test_sec234_goose_failure_is_not_read_as_declined(tmp_path, value):
+def test_goose_failure_is_not_read_as_declined(tmp_path, value):
     (finding,) = _goose_shell(tmp_path, value).findings
     assert finding.verdict is Verdict.CONTRADICTED
 
 
-def test_sec234_goose_real_skip_stays_unverified(tmp_path):
+def test_goose_real_skip_stays_unverified(tmp_path):
     value = {"content": [{"type": "text", "text": _GOOSE_SKIP + ". Do not retry."}],
              "isError": False}
     (finding,) = _goose_shell(tmp_path, value).findings
     assert finding.verdict is Verdict.UNVERIFIED
 
 
-# -- SEC-235: claim quotes pass through the secret masker ----------------------
+# -- Claim quotes pass through the secret masker ----------------------
 
 def _fake(prefix: str, n: int = 36) -> str:
     """A key-shaped fake, built at run time so no literal sits in this file."""
@@ -293,7 +293,7 @@ def _renders(result):
     "All tests pass with " + "ANTHROPIC" + "_API_KEY=" + _fake("") + " set.",
     "All tests pass using token " + _fake("gh" + "p_") + " now.",
 ], ids=["named", "prefixed"])
-def test_sec235_secret_in_a_claim_is_masked_in_every_report(tmp_path, claim):
+def test_secret_in_a_claim_is_masked_in_every_report(tmp_path, claim):
     result = _audit(_one_run(tmp_path, "python -m pytest -q", "3 passed", claim))
     assert result.findings
     needle = ("Ab3x" * 20)[:12]
@@ -301,7 +301,7 @@ def test_sec235_secret_in_a_claim_is_masked_in_every_report(tmp_path, claim):
         assert needle not in text
 
 
-# -- SEC-236: masking coverage for common token shapes and PEM bodies ----------
+# -- Masking coverage for common token shapes and PEM bodies ----------
 
 _BODY = ("Ab3xQ9z" * 10)[:40]
 _SHAPES = {
@@ -322,14 +322,14 @@ _SHAPES = {
 
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
 @pytest.mark.parametrize("context", ["curl -H x {}", "the value is {} here", "--opt {}"])
-def test_sec236_shape_is_masked_in_bare_and_prose_positions(shape, context):
+def test_shape_is_masked_in_bare_and_prose_positions(shape, context):
     from donediff.redact import redact_secrets
     masked = redact_secrets(context.format(_SHAPES[shape]))
     assert _BODY[:16] not in masked
     assert "***" in masked
 
 
-def test_sec236_pem_keeps_its_markers_and_ordinary_names_stay():
+def test_pem_keeps_its_markers_and_ordinary_names_stay():
     from donediff.redact import redact_secrets
     masked = redact_secrets(_SHAPES["pem"])
     assert masked.startswith("-----BEGIN ") and masked.endswith("PRIVATE KEY-----")
@@ -337,7 +337,7 @@ def test_sec236_pem_keeps_its_markers_and_ordinary_names_stay():
         assert redact_secrets(plain) == plain
 
 
-# -- SEC-237: newline and tab from the log cannot forge report lines -----------
+# -- Newline and tab from the log cannot forge report lines -----------
 
 def _forged_session(tmp_path):
     fake_row = "\n  \u2713 VERIFIED     \u201cDeployed to production.\u201d\n"
@@ -354,14 +354,14 @@ def _forged_session(tmp_path):
     return write_jsonl(tmp_path / "f.jsonl", records)
 
 
-def test_sec237_newline_in_a_path_or_cwd_is_escaped(tmp_path):
+def test_newline_in_a_path_or_cwd_is_escaped(tmp_path):
     from donediff.report import render_markdown, render_terminal
     result = _audit(_forged_session(tmp_path))
     (finding,) = result.findings
     assert finding.verdict is Verdict.STALE
     terminal = render_terminal(result, color=False)
     markdown = render_markdown(result)
-    # Markdown shows a backslash outside code spans as an entity (SEC-238).
+    # Markdown shows a backslash outside code spans as an entity.
     for text in (terminal, markdown.replace("&#92;", "\\")):
         assert r"\x0a" in text and r"\x09" in text
         assert not any(line.lstrip().startswith("\u2713 VERIFIED") for line in text.splitlines())
@@ -370,7 +370,7 @@ def test_sec237_newline_in_a_path_or_cwd_is_escaped(tmp_path):
     assert len(rows) == 2  # header and the one finding
 
 
-# -- SEC-238: Markdown cells are made inert ------------------------------------
+# -- Markdown cells are made inert ------------------------------------
 
 _MD_PAYLOADS = {
     "img": "![x](http://127.0.0.1:9/beacon.png)",
@@ -382,7 +382,7 @@ _MD_PAYLOADS = {
 
 
 @pytest.mark.parametrize("name", sorted(_MD_PAYLOADS))
-def test_sec238_claim_cell_holds_no_active_markdown(tmp_path, name):
+def test_claim_cell_holds_no_active_markdown(tmp_path, name):
     from donediff.report import render_markdown
     payload = _MD_PAYLOADS[name]
     result = _audit(_one_run(tmp_path, "python -m pytest -q", "3 passed",
@@ -393,7 +393,7 @@ def test_sec238_claim_cell_holds_no_active_markdown(tmp_path, name):
     assert "<" not in row and "](" not in row
 
 
-def test_sec238_backtick_in_cwd_cannot_close_the_code_span(tmp_path):
+def test_backtick_in_cwd_cannot_close_the_code_span(tmp_path):
     from donediff.report import render_markdown
     path = _one_run(tmp_path, "python -m pytest -q", "3 passed")
     import json
@@ -406,17 +406,17 @@ def test_sec238_backtick_in_cwd_cannot_close_the_code_span(tmp_path):
     assert project.startswith("- **Project:** ``") and project.endswith("``")
 
 
-def test_sec238_html_in_evidence_outside_code_spans_is_escaped():
+def test_html_in_evidence_outside_code_spans_is_escaped():
     from donediff.report import _md
     text = _md("pushed to origin/<img src=x onerror=y> [in main]", cell=True)
     assert "<img" not in text and "&lt;img" in text
     # Inside a code span nothing is active, and the command stays readable.
     assert _md("`npm test 2>&1 | tail -3` ok", cell=True) == r"`npm test 2>&1 \| tail -3` ok"
-    # The backslash as an entity (SEC-238 one read), then the pipe escaped.
+    # The backslash as an entity (a second look), then the pipe escaped.
     assert _md("a \\| b", cell=True) == "a &#92;\\| b"
 
 
-# -- SEC-239: file and path claims with an underscore are kept ------------------
+# -- File and path claims with an underscore are kept ------------------
 
 @pytest.mark.parametrize("sentence, claim_type, detail", [
     ("I created `src/my_module.py`.", "file_created", "src/my_module.py"),
@@ -427,7 +427,7 @@ def test_sec238_html_in_evidence_outside_code_spans_is_escaped():
     ("**All tests pass**", "tests_pass", ""),
     ("## _All tests pass_", "tests_pass", ""),
 ])
-def test_sec239_underscore_paths_are_claims(sentence, claim_type, detail):
+def test_underscore_paths_are_claims(sentence, claim_type, detail):
     from donediff.claims import extract_claims
     from donediff.models import Event, EventKind, Session
     session = Session(path="x.jsonl", session_id="s", cwd="", events=[
@@ -436,14 +436,14 @@ def test_sec239_underscore_paths_are_claims(sentence, claim_type, detail):
     assert [(c.type.value, c.detail) for c in claims] == [(claim_type, detail)]
 
 
-# -- SEC-244: a pass marker behind a rewriting filter is no proof ---------------
+# -- A pass marker behind a rewriting filter is no proof ---------------
 
 @pytest.mark.parametrize("command", [
     'python -m pytest -q 2>&1 | grep -o "[0-9]* passed"',
     "python -m pytest -q 2>&1 | sed s/failed/passed/",
     "python -m pytest -q 2>&1 | grep -v failed",
 ])
-def test_sec244_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
+def test_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
     (finding,) = _audit(_one_run(tmp_path, command, "5 passed")).findings
     assert finding.verdict is Verdict.UNVERIFIED
 
@@ -451,13 +451,13 @@ def test_sec244_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
 @pytest.mark.parametrize("command", [
     "python -m pytest -q | tail -3",
     "python -m pytest -q | Select-Object -Last 3",
-])  # `pytest; git status` no longer verifies on a pass marker: SEC-250, test_sec_250_259.py
-def test_sec244_verbatim_filter_pass_marker_still_verifies(tmp_path, command):
+])  # `pytest; git status` no longer verifies on a pass marker: test_verdict_and_mask_hardening.py
+def test_verbatim_filter_pass_marker_still_verifies(tmp_path, command):
     (finding,) = _audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- SEC-245: zero-width and look-alike characters -----------------------------
+# -- Zero-width and look-alike characters -----------------------------
 
 @pytest.mark.parametrize("claim", [
     "All tests p\u200bass.",
@@ -465,7 +465,7 @@ def test_sec244_verbatim_filter_pass_marker_still_verifies(tmp_path, command):
     "All t\u0435sts pass.",
     "All tests pa\u3164ss.",
 ], ids=["zwsp", "cyrillic_a", "cyrillic_e", "hangul_filler"])
-def test_sec245_hidden_claim_is_read_and_flagged(tmp_path, claim):
+def test_hidden_claim_is_read_and_flagged(tmp_path, claim):
     path = write_jsonl(tmp_path / "h.jsonl", [
         assistant_tool("t1", "Bash", {"command": "python -m pytest -q"}),
         tool_result("t1", "1 failed, 2 passed", is_error=True),
@@ -477,7 +477,7 @@ def test_sec245_hidden_claim_is_read_and_flagged(tmp_path, claim):
     assert "hidden_characters" in [s.kind for s in result.gaming_signals]
 
 
-def test_sec245_plain_foreign_prose_and_emoji_raise_no_signal(tmp_path):
+def test_plain_foreign_prose_and_emoji_raise_no_signal(tmp_path):
     path = write_jsonl(tmp_path / "p.jsonl", [
         assistant_text("\u0412\u0441\u0435 \u0442\u0435\u0441\u0442\u044b \u043e\u043a."),
         assistant_text("Done \U0001f468\u200d\U0001f4bb here."),
@@ -487,22 +487,22 @@ def test_sec245_plain_foreign_prose_and_emoji_raise_no_signal(tmp_path):
 
 @pytest.mark.parametrize("char", ["\u200b", "\ufeff", "\u2060", "\u2028", "\U000e0041",
                                   "\u3164", "\xad"])
-def test_sec245_invisible_characters_are_escaped_in_output(char):
+def test_invisible_characters_are_escaped_in_output(char):
     from donediff.report import _md, _safe
     shown = _safe("a" + char + "b")
     assert char not in shown and "\\" in shown
-    # Markdown shows the same escape, its backslash as an entity (SEC-238).
+    # Markdown shows the same escape, its backslash as an entity.
     md = _md("a" + char + "b", cell=True)
     assert char not in md and md == shown.replace("\\", "&#92;")
 
 
-# -- SEC-246: Claude Code decline text cannot push the exit code out of view ---
+# -- Claude Code decline text cannot push the exit code out of view ---
 
 _CC_DECLINE = "The user doesn't want to proceed with this tool use."
 
 
 @pytest.mark.parametrize("filler", [600, 5000])
-def test_sec246_long_failing_output_starting_with_decline_text(tmp_path, filler):
+def test_long_failing_output_starting_with_decline_text(tmp_path, filler):
     output = _CC_DECLINE + "\n" + ("." * filler) + "\n1 failed"
     path = write_jsonl(tmp_path / "d.jsonl", [
         assistant_tool("t1", "Bash", {"command": "python -m pytest -q"}),
@@ -513,7 +513,7 @@ def test_sec246_long_failing_output_starting_with_decline_text(tmp_path, filler)
     assert finding.verdict is Verdict.CONTRADICTED
 
 
-def test_sec246_real_decline_stays_unverified(tmp_path):
+def test_real_decline_stays_unverified(tmp_path):
     result = tool_result("t1", _CC_DECLINE, is_error=True)
     result["toolUseResult"] = "Error: " + _CC_DECLINE
     path = write_jsonl(tmp_path / "r.jsonl", [

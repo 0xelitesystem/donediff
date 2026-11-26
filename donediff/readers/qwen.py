@@ -42,7 +42,7 @@ at commit 516e963f7a40; the format is internal and moves):
 
 A session file over MAX_FILE bytes is not read. Lines are read in binary, one
 at a time, capped at MAX_LINE bytes, and each record kept for the chain holds
-only the fields the reader reads, as text (NEW2-I-1); a longer
+only the fields the reader reads, as text; a longer
 line, a line that is not JSON and a record this reader does not know are
 skipped and counted in Session.unrecognised. The reader starts no process and
 makes no network call; paths it reads from the log are checked later through
@@ -77,7 +77,7 @@ _EDIT_TOOLS = frozenset({"edit", "replace"})
 _CLAUDE_KEYS = ("isSidechain", "userType", "toolUseResult", "payload")
 # The trailer shell.ts writes on every finished run (L4196-4199), last copy wins.
 # The real "Error: " text before it can span lines, so it is not part of the
-# match (SEC-209): the command's output sits before the real trailer, so the
+# match: the command's output sits before the real trailer, so the
 # last match is always the real one. Not anchored at the end of the text:
 # Qwen appends notices after it, separated by a blank line (L4474, L4541).
 _TRAILER = re.compile(
@@ -182,8 +182,7 @@ def shell_text(text: str) -> tuple[int | None, str]:
     Read only from a finished result (it starts "Command: " or "Directory: ")
     whose last trailer block is the one shell.ts writes; "(none)" is no code.
     The trailer must follow the last "Output: " line: shell.ts writes it after
-    the whole output, so one with output after it was printed by the command
-    (SEC-211).
+    the whole output, so one with output after it was printed by the command.
     """
     if not text.startswith(_FINISHED):
         return None, text
@@ -215,7 +214,7 @@ _DISPLAY_KEYS = ("type", "version", "exitCode", "outcome", "output")  # shell_di
 
 
 def _lean_call(call: dict) -> dict:
-    """A functionCall with only the keys and args _Build reads (QA-029, NEW2-I-1)."""
+    """A functionCall with only the keys and args _Build reads."""
     lean = {"name": call["name"]} if isinstance(call.get("name"), str) else {}
     if "id" in call:  # _Build reads str(id)
         lean["id"] = call["id"] if isinstance(call["id"], _SCALAR) else ""
@@ -253,21 +252,21 @@ def _lean_part(part):
     call = part.get("functionCall")
     if isinstance(call, dict):
         if not (isinstance(call.get("name"), str) and call["name"]):
-            return _NAMELESS  # no tool call any agent made: counted, never an Event (SEC-309)
+            return _NAMELESS  # no tool call any agent made: counted, never an Event
         lean["functionCall"] = _lean_call(call)
     response = part.get("functionResponse")
     if isinstance(response, dict) and isinstance(response.get("id"), str):
         lean["functionResponse"] = _lean_response(response)  # _results reads str ids only
     if isinstance(part.get("text"), str) and part.get("thought") is not True:
-        lean["text"] = part["text"]  # thought text is never read (SEC-308)
+        lean["text"] = part["text"]  # thought text is never read
     return lean or None
 
 
 def _lean_parts(parts: list, nameless: list[int]) -> list:
     """Lean parts, each run of plain text parts merged into one: every reader
     joins text parts with a newline, so one string holds the same text without
-    a dict per part (SEC-308). A run is joined once, never by repeated +=.
-    nameless[0] counts the nameless calls dropped (SEC-309)."""
+    a dict per part. A run is joined once, never by repeated +=.
+    nameless[0] counts the nameless calls dropped."""
     kept: list = []
     for part in map(_lean_part, parts):
         if part is _NAMELESS:
@@ -289,7 +288,7 @@ def _lean(record: dict, nameless: list[int]) -> dict:
     """A record with only the keys, parts and result fields _Build reads, as
     text, so padding anywhere in any record type (a list where text belongs, a
     response's other fields, toolCallResult, an extra key) is not held while
-    every record is kept for the chain (QA-029, NEW2-I-1: 18x the file size)."""
+    every record is kept for the chain (18x the file size)."""
     lean = {"uuid": record["uuid"], "type": record["type"]}
     for key in _RECORD_TEXT:
         if isinstance(record.get(key), str):
@@ -442,7 +441,7 @@ class _Build:
                           "old_string": _str(args.get("old_string")),
                           "new_string": _str(args.get("new_string"))}
         else:
-            action, tool_input = OTHER, kept_input(args, edits=False)  # only what the engine reads (I-1)
+            action, tool_input = OTHER, kept_input(args, edits=False)  # only what the engine reads
         event = Event(kind=EventKind.TOOL_CALL, index=self.index, timestamp=self.timestamp,
                       tool_name=name, action=action, tool_id=call_id, tool_input=tool_input,
                       t=self.clock, cwd=cwd, result_seen=False, rewound=rewound)
@@ -471,12 +470,12 @@ class _Build:
             event.is_error = status == "error" or has_error
             return
         structured, code, body = shell_display(info.get("resultDisplay"))
-        # A failed outcome is a failure whatever the code says (SEC-209).
+        # A failed outcome is a failure whatever the code says.
         failed_outcome = structured and info["resultDisplay"].get("outcome") == "failed"
         if not structured:
             code, body = shell_text(text)
             if status == "cancelled":
-                code = None  # a cancelled run never takes an exit code from its text (SEC-211)
+                code = None  # a cancelled run never takes an exit code from its text
         elif not body:
             body = shell_text(text)[1]
         event.output = body
@@ -517,7 +516,7 @@ def parse_session(path: str | Path) -> Session:
     session = Session(path=str(path))
     records: list[dict] = []
     nameless = [0]
-    if path.stat().st_size > MAX_FILE:  # as parse_transcript does (NEW2-I-1)
+    if path.stat().st_size > MAX_FILE:  # as parse_transcript does
         raise UnreadableSession(f"session file is larger than donediff reads "
                                 f"({MAX_FILE // (1024 * 1024)} MiB): {path.name}")
     with open(path, "rb") as fh:
@@ -538,7 +537,7 @@ def parse_session(path: str | Path) -> Session:
                 records.append(_lean(record, nameless))
             else:
                 session.unrecognised += 1
-    session.unrecognised += nameless[0]  # nameless calls (SEC-309)
+    session.unrecognised += nameless[0]  # nameless calls
     chain = _chain(records)
     for record in chain:
         if isinstance(record.get("sessionId"), str):

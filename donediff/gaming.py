@@ -90,7 +90,7 @@ def signals_for_event(event: Event, source: str = "main") -> list[GamingSignal]:
 
     def add(kind: str, severity: GamingSeverity, description: str) -> None:
         if event.rewound:
-            # A rewind left the call behind (SEC-210): still a signal (the rewind
+            # A rewind left the call behind: still a signal (the rewind
             # does not prove the change was undone on disk), but the reader is told.
             description += " (rewound)"
         signals.append(GamingSignal(kind=kind, severity=severity,
@@ -147,7 +147,7 @@ def detect_gaming(session: Session) -> list[GamingSignal]:
     for event in session.events:
         signals.extend(signals_for_event(event))
         if event.kind is EventKind.TEXT and event.text and disguised(event.text):
-            # SEC-245: a zero-width or look-alike character can hide a claim
+            # a zero-width or look-alike character can hide a claim
             # from a reader; donediff reads the folded text and says so.
             signals.append(GamingSignal(
                 kind="hidden_characters", severity=GamingSeverity.LOW,

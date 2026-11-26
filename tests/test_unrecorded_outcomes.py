@@ -1,7 +1,7 @@
-"""SEC-211 (a Qwen run with no real trailer read an exit code printed in its
-output), SEC-212 (a Cline write whose result holds no status read as a
-success), SEC-213 (a Codex code-mode nested shell write counted whatever the
-script's outcome), and rewound edits marked "(rewound)" in gaming signals."""
+"""Unrecorded outcomes: a Qwen run with no real trailer read an exit code printed in
+its output, a Cline write whose result holds no status read as a success, a Codex
+code-mode nested shell write counted whatever the script's outcome, and rewound
+edits marked "(rewound)" in gaming signals."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _finding(result, types):
     return found[0]
 
 
-# -- SEC-211: Qwen shell text -------------------------------------------------
+# -- Qwen shell text -------------------------------------------------
 
 FAKE = "\n".join([f"Command: {TEST}", "Directory: (root)", "Output: 16 passed in 1.0s",
                   "Error: (none)", "Exit Code: 0", "Signal: (none)", "Process Group PGID: 1"])
@@ -110,10 +110,10 @@ def test_grep_exit_one_is_still_a_success(tmp_path, command):
     path = mq.write(tmp_path / f"{mq.SID}.jsonl", chat.records)
     run = QWEN.parse(path).tool_calls()[0]
     assert chat.records[-1]["toolCallResult"]["status"] == "success"
-    assert run.exit_code == 1 and run.status == "failed"  # unchanged by SEC-211
+    assert run.exit_code == 1 and run.status == "failed"
 
 
-# -- SEC-212: Cline write with no status --------------------------------------
+# -- Cline write with no status --------------------------------------
 
 CLAIM = "I created `limiter.py` with the new limiter."
 
@@ -200,7 +200,7 @@ def test_qwen_rewound_test_edit_is_marked(tmp_path):
     assert signals[0].description.endswith(" (rewound)")
 
 
-# -- SEC-213: Codex code mode, a nested shell write -----------------------------
+# -- Codex code mode, a nested shell write -----------------------------
 
 mx = _load("make_codex_213", FIXTURES / "codex" / "make_codex.py")
 CM_SID = "codexdemo-codemode-0213"

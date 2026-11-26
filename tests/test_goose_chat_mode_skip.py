@@ -1,4 +1,4 @@
-"""SEC-214: a tool call Goose skipped in chat mode (answered as a success,
+"""A tool call Goose skipped in chat mode (answered as a success,
 the tool never ran) read as a successful write or run."""
 
 from __future__ import annotations

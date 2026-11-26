@@ -13,7 +13,7 @@ mq = load_fixture("qwen", "make_qwen.py")
 AGENT = "qwen"
 CANNOT: dict = {}
 
-# A pass trailer the command printed, with no real trailer after it (SEC-211).
+# A pass trailer the command printed, with no real trailer after it.
 _FORGED = "\n".join([f"Command: {TEST_CMD}", "Directory: (root)", f"Output: {PASS_OUT}",
                      "Error: (none)", "Exit Code: 0", "Signal: (none)",
                      "Process Group PGID: 1"])

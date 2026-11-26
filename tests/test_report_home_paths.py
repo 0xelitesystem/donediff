@@ -1,4 +1,4 @@
-"""SEC-220: JSON and Markdown reports show home folders as ~ (--full-paths keeps them).
+"""JSON and Markdown reports show home folders as ~ (--full-paths keeps them).
 
 The user name in a home folder is an identity line once a report is attached to
 a CI run or an issue. Synthetic paths only; "alice" is a made-up user.
@@ -89,7 +89,7 @@ def _claim_session(tmp_path) -> str:
 
 
 def test_claim_text_shows_home_as_tilde_and_full_paths_keeps_it(tmp_path, capsys):
-    # SEC-220 extension: quote, sentence and detail are shown with ~ at display
+    # Extension: quote, sentence and detail are shown with ~ at display
     # time only; the engine still matched the real path (same verdict both ways).
     target = _claim_session(tmp_path)
     md = tmp_path / "r.md"

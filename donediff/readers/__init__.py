@@ -69,7 +69,7 @@ def select(agent: str = "auto", target: str | None = None,
 
 def not_a_transcript(reader: Reader, path: Path, unreadable: int,
                      agent: str = "auto") -> NotATranscript:
-    """The plain message for a file this reader found nothing in (QA-027)."""
+    """The plain message for a file this reader found nothing in."""
     try:
         empty = Path(path).stat().st_size == 0
     except OSError:

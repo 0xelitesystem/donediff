@@ -1,4 +1,4 @@
-"""SEC-197: a shell run with no result in the log is never VERIFIED or "exit 0".
+"""A shell run with no result in the log is never VERIFIED or "exit 0".
 
 Cases A and B are Codex shapes, CC is the Claude Code shape (a tool call whose
 result never arrives). Controls C and D keep their verdicts.

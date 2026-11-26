@@ -106,122 +106,122 @@ donediff now reads more coding agents than Claude Code.
   claims; a web domain (example.com) is not a file.
 - A successful MultiEdit call backs a claim that its file was edited or
   created, as an Edit call does.
-- SEC-203: a relative database path from an environment variable, joined
+- A relative database path from an environment variable, joined
   onto a network `$XDG_DATA_HOME`, is refused; the final path is checked,
   not only its parts.
-- SEC-204: opening a session database in WAL mode no longer creates files
+- Opening a session database in WAL mode no longer creates files
   beside it.
-- SEC-207: a log line holding deeply nested JSON no longer crashes the
+- A log line holding deeply nested JSON no longer crashes the
   audit; it is counted as unreadable.
-- SEC-208: a write or edit that failed, or that has no recorded result, no
+- A write or edit that failed, or that has no recorded result, no
   longer backs a "created" or "report at" claim. It still makes an earlier
   check stale.
-- SEC-209: in one reader, a run logged as failed no longer reads as passing
+- In one reader, a run logged as failed no longer reads as passing
   because the command printed its own exit line.
-- SEC-210: in one reader, a rewind no longer hides a later edit or failure;
+- In one reader, a rewind no longer hides a later edit or failure;
   a rewound run or write is never evidence.
-- SEC-211: in one reader, exit codes are no longer read from text for a
+- In one reader, exit codes are no longer read from text for a
   cancelled run.
-- SEC-212: a Cline edit or patch with no recorded outcome is unknown, not a
+- A Cline edit or patch with no recorded outcome is unknown, not a
   success.
-- SEC-213: a command inside a Codex code-mode script has an unknown outcome,
+- A command inside a Codex code-mode script has an unknown outcome,
   and a write in a script that failed or was stopped is no evidence.
-- SEC-214: a Goose tool call skipped in chat mode never ran: it is declined,
+- A Goose tool call skipped in chat mode never ran: it is declined,
   not a success.
-- SEC-215: when Goose rewrites a whole conversation, no pass logged before
+- When Goose rewrites a whole conversation, no pass logged before
   the rewrite is proof.
-- SEC-216: the database readers ignore a relative or drive-relative
+- The database readers ignore a relative or drive-relative
   `APPDATA` or `XDG_DATA_HOME`, as if unset, and refuse a data folder that
   is still not absolute (a relative home), so they never read from the
   working folder.
-- SEC-217: Goose metadata over a size cap is skipped and counted, and one
+- Goose metadata over a size cap is skipped and counted, and one
   session's read is bounded; no pass logged past the bound is proof.
-- SEC-218: a session database with both side files (`-wal` and `-shm`) is
+- A session database with both side files (`-wal` and `-shm`) is
   read from a private temporary copy, so nothing beside the original is
   ever written.
-- SEC-219: a Goose tool name with no extension prefix is not taken as the
+- A Goose tool name with no extension prefix is not taken as the
   developer extension's shell, write or edit.
-- SEC-218 follow-up: the database readers choose how to open a database
+- The database readers choose how to open a database
   from the side files present: a `-wal` with a `-shm` is read from
   a private copy and a lone `-wal` is refused, whatever the database header
   says.
-- SEC-220 follow-up: home folders seen from WSL, MSYS and Cygwin
+- Home folders seen from WSL, MSYS and Cygwin
   (`/mnt/<drive>/Users/<name>`, `/<drive>/Users/<name>`,
   `/cygdrive/<drive>/Users/<name>`), and `users` in any case, are also shown
   as `~`.
-- SEC-221: the hidden exit code check sees negation, any last pipe stage
+- The hidden exit code check sees negation, any last pipe stage
   that is not a check, `echo $?`, wrapped shells, a background `&`,
   `exit 256`, `exit 00`, `exit $((0))` and words inside `||` tails.
-- SEC-222: list, plan and skip forms (`setup-plan`, fixtures,
+- List, plan and skip forms (`setup-plan`, fixtures,
   `-DskipTests`, `-x test`, `ctest -N`, `-- --list`, option variables) are
   not checks; output saying no test ran is no proof; `--exit-zero` is a
   swallowed failure.
-- SEC-223: a file claim that names a folder needs a write to that path; a
+- A file claim that names a folder needs a write to that path; a
   missing path inside the project is not verified by a write elsewhere.
-- SEC-228: a number read from a log or a claim is capped at 18 significant
+- A number read from a log or a claim is capped at 18 significant
   digits, so one over 4300 digits no longer crashes a reader; an overlong
   exit code in a run's result reads as a failure, an overlong count as no
   count. An exit code written in the command itself is read as the shell
-  reads it (SEC-252).
-- SEC-229: the Claude Code reader replaces invalid UTF-8 instead of stopping
+  reads it.
+- The Claude Code reader replaces invalid UTF-8 instead of stopping
   with a traceback; the bad line is counted as unreadable.
-- SEC-230: the database readers refuse a session table that is virtual or
+- The database readers refuse a session table that is virtual or
   has a generated column; size caps count bytes, and every database reader
   has the same caps (16 MiB per row, 500,000 rows and 128 MiB per session).
-- SEC-231: in the Claude Code reader a transcript line over 32 MiB is read
+- In the Claude Code reader a transcript line over 32 MiB is read
   past in pieces and counted as unrecognised; a transcript over 512 MiB is
   refused, and a sub-agent transcript over it is counted and not read. A
   tool call keeps only the input fields donediff reads, so padding in a
   tool input is not held for the whole audit.
-- SEC-232: in a background command's completion notice any non-zero exit
+- In a background command's completion notice any non-zero exit
   code wins, and a failed notice never reads as exit 0.
-- SEC-233: writes in a shell command are read stage by stage with quoted
+- Writes in a shell command are read stage by stage with quoted
   text and comments blanked; `-o` counts as an output file only for programs
   that take one.
-- SEC-234: Goose skip text counts only with no error flag and exit 0; skip
+- Goose skip text counts only with no error flag and exit 0; skip
   or decline text with failures in the output is a failed run.
-- SEC-235: claim text is masked for secrets before claims are read from it,
+- Claim text is masked for secrets before claims are read from it,
   and every report masks quotes, evidence, signals, the working folder and
   the session slug.
-- SEC-236: masking also covers Stripe test and webhook keys, Slack app,
+- Masking also covers Stripe test and webhook keys, Slack app,
   refresh and webhook URLs, Google OAuth, JWT, npm, Hugging Face and
   SendGrid tokens, and PEM private key bodies; its limits are documented.
-- SEC-237: a newline or tab from the log is shown escaped in terminal and
+- A newline or tab from the log is shown escaped in terminal and
   Markdown reports.
-- SEC-238: Markdown report text is inert outside code spans (no raw HTML,
+- Markdown report text is inert outside code spans (no raw HTML,
   autolinks, links or images, reference names included); code spans are
   fenced past any backtick; pipes are escaped with their backslashes.
-- SEC-239: Markdown noise is stripped only outside code spans and an
+- Markdown noise is stripped only outside code spans and an
   underscore inside a word stays, so claims about `my_module.py`,
   `__init__.py` or `run_1.md` are no longer dropped.
-- SEC-240: `--md` writes the report through a temporary file beside the
+- `--md` writes the report through a temporary file beside the
   target and shows text it cannot encode as `?`; a failed write leaves no
   file and exits 2 with one line.
-- SEC-241: a JSON text over 1 MiB with more than 1,000,000 values is refused
+- A JSON text over 1 MiB with more than 1,000,000 values is refused
   as unreadable; JSON in UTF-16 or UTF-32 is decoded first and held to the
   same limit.
-- SEC-242: the Goose deleted-message check reads the message ids once, then
+- The Goose deleted-message check reads the message ids once, then
   searches each gap, instead of one table scan per gap.
-- SEC-243: a run's first private database copy first removes copy folders a
+- A run's first private database copy first removes copy folders a
   killed run left behind (only folders holding nothing but the copy and its
   side files, no links, untouched for an hour); on Windows with Python 3.10
   to 3.12 the copy folder is made owner-only, and no copy is made if that
   fails.
-- SEC-244: behind a hidden exit code a pass marker counts only through
+- Behind a hidden exit code a pass marker counts only through
   filters that pass lines unchanged (`tail`, `head`, `tee` and the like),
   not `grep`, `sed` or `awk`. A stage that reads input of its own or cuts
   bytes (`cat <<<`, `tee >(...)`, `tail -c`) is no such filter. A filter
   counts only with options known to keep whole lines (`tail -n 3`,
   `head -20`, `tee -a`); any other option (`tail -18c`, `tail --byt 18`,
   `cat -A`) leaves the claim UNVERIFIED.
-- SEC-245: claims are read with invisible characters dropped and look-alike
+- Claims are read with invisible characters dropped and look-alike
   letters in mixed-script words folded, with a LOW `hidden_characters`
   signal; reports escape zero-width, filler, separator and tag characters.
-- SEC-246: Claude Code decline text counts only with no exit code anywhere,
+- Claude Code decline text counts only with no exit code anywhere,
   no failing Bash record and no long output after it.
-- SEC-247: path checks read every link's target before anything follows it;
+- Path checks read every link's target before anything follows it;
   network targets and `/net` and `/Network` automount paths are refused.
-- SEC-250: a pass marker no longer lifts an exit code hidden by `||`, `;`,
+- A pass marker no longer lifts an exit code hidden by `||`, `;`,
   `&` or `!`, since another command in the call can print one
   (`pytest >/dev/null || echo '5 passed'`); such a run leaves the claim
   UNVERIFIED. A marker printed before a piped check
@@ -231,7 +231,7 @@ donediff now reads more coding agents than Claude Code.
   `set -o pipefail`, a plain `export` or assignment); `pushd`, `set -x`,
   `source` of a script or a command substitution leave the claim
   UNVERIFIED.
-- SEC-251: a trap whose handler exits 0 (`trap 'exit 0' EXIT`, PowerShell
+- A trap whose handler exits 0 (`trap 'exit 0' EXIT`, PowerShell
   `trap { exit 0 }`) is a swallowed failure, and a shell started through
   `timeout`, `gtimeout`, `stdbuf` or `xargs` is read for masking too. More
   trap forms are read: a quoted or computed code, `exec`, `$'...'`, a trap
@@ -241,11 +241,11 @@ donediff now reads more coding agents than Claude Code.
   that may exit 0, and a trap on any signal counts, not only one on EXIT.
   PowerShell code built at run time in the same call (`Invoke-Expression`,
   `iex`, `[scriptblock]::Create`) counts the same way.
-- SEC-252: an exit code written in a command (`exit N`, `return N`) is read
+- An exit code written in a command (`exit N`, `return N`) is read
   as bash reads it: up to 19 digits, a code that is 0 mod 256 inside the
   64-bit range exits 0 (`exit 1152921504606846976`), and a number outside
   that range is a failure.
-- SEC-253: more forms that run no test are not checks (`vitest list`,
+- More forms that run no test are not checks (`vitest list`,
   `cargo nextest list`, `go test -c`, `--exclude-task test`,
   `--if-present`, `--if-present=true`, an `npm_config_if_present` variable
   set in the call), and output saying no test ran is no proof (Maven
@@ -254,40 +254,40 @@ donediff now reads more coding agents than Claude Code.
   forms of `--if-present` (`--if`, `--if-pres`, `--if-presen=true`) are no
   check either, and an `npm_config_if_present` variable set in the call
   makes `npm test` no check whatever its value.
-- SEC-254: secret masking of JWT-like tokens runs in linear time; a long
+- Secret masking of JWT-like tokens runs in linear time; a long
   run of the token prefix had taken seconds to minutes.
-- SEC-255: claims are also read with the remaining default-ignorable
+- Claims are also read with the remaining default-ignorable
   characters dropped (combining grapheme joiner, Khmer inherent vowels,
   variation selectors) and eight more look-alike letters folded; reports
   escape the same characters. A variation selector after an emoji is not
   flagged.
-- SEC-256: a commit id counts only when the commit git finds for it starts
+- A commit id counts only when the commit git finds for it starts
   with the claimed digits, so a tag or branch named like an id does not
   make a made-up id VERIFIED.
-- SEC-258: the value count that guards JSON parsing (SEC-241) runs in linear
+- The value count that guards JSON parsing runs in linear
   time; one log line cut mid-write had taken minutes.
-- SEC-259: the JSON report shows home folders as `~` in `evidence_source`
+- The JSON report shows home folders as `~` in `evidence_source`
   and in each gaming signal's `source` too, unless `--full-paths`.
-- SEC-284: a check inside a `&&` chain followed by another command
+- A check inside a `&&` chain followed by another command
   (`pytest && echo ok; true`, `pytest && echo ok & true`) is a masked exit
   code: the call's status is the last command's, so the claim is
   UNVERIFIED.
-- SEC-285: mocha's `N failing` and a `FAIL` line from go test or jest count
+- Mocha's `N failing` and a `FAIL` line from go test or jest count
   as failure text, so a pass marker in the same output no longer verifies
   a run whose exit code was hidden.
-- SEC-290: a check sent to the background counts as checked only when
+- A check sent to the background counts as checked only when
   `wait $!` (or `%1`, `-n`) is the last command right after it, the wait
   is not itself sent to the background, and, for `%1` or `-n`, no other
   job went to the background before the check, so `& wait $! || true`,
   `& wait -f` and `& wait $! &` read as hidden exit codes.
-- SEC-291: a claim that a command worked, made after a trap that exits 0
+- A claim that a command worked, made after a trap that exits 0
   (`trap 'exit 0' EXIT`), is UNVERIFIED instead of VERIFIED. A trap is
   read wherever it stands in command position, however the word is
   written (`\trap`, `'trap'`, `x=1 trap`, inside `case`, after `if`,
   `while`, `until` or `coproc`), and a handler
   counts as keeping the status only when it provably does; any other
   handler leaves the claim UNVERIFIED.
-- SEC-292: a status read counts as keeping the check's exit code only in a
+- A status read counts as keeping the check's exit code only in a
   few plain forms right after the check (`exit $?`, `rc=$?` then
   `exit $rc`, `[ $? -ne 0 ] && exit 1`, `if [ $? -ne 0 ]; then ...;
   exit 1; fi`, `[ $? -eq 0 ] || exit 1`); any other form, such as a status
@@ -298,8 +298,8 @@ donediff now reads more coding agents than Claude Code.
   (`pytest | head -1; exit ${PIPESTATUS[1]}`), `$?` when a filter follows
   the check and `pipefail` is off, and `$LASTEXITCODE` after a native filter
   such as `findstr`. A comment after a plain form (`exit $?  # done`) still
-  keeps the status (SEC-312).
-- SEC-293: the Codex CLI reader, and the readers for other formats, keep
+  keeps the status.
+- The Codex CLI reader, and the readers for other formats, keep
   only the tool input donediff reads for a tool they do not model, so a
   large input to such a tool no longer fills memory. The Gemini CLI and
   Qwen Code readers keep only the fields donediff reads in every record
@@ -307,26 +307,26 @@ donediff now reads more coding agents than Claude Code.
   OpenCode and Cline readers keep only the fields donediff reads from a
   tool they do not model, so padding in such a file no longer fills
   memory. The Gemini CLI and Qwen Code readers also no longer keep empty
-  text parts or empty tool results one by one (SEC-308), and skip a tool
+  text parts or empty tool results one by one, and skip a tool
   call with no name as an unrecognised record instead of reading it as a
-  tool call (SEC-309).
-- SEC-294: the 200,000 edit-pair limit holds per session, across the main
+  tool call.
+- The 200,000 edit-pair limit holds per session, across the main
   transcript, its sub-agent transcripts and the Codex, OpenCode and Cline
   readers, and a tool donediff does not model keeps no edit list, so tiny
   edits or patch hunks no longer fill memory; a call past that limit is
   counted as unreadable.
-- SEC-295: a JSON Web Token written straight after a dash (`jwt-`,
-  `--jwt-`, a dash list item) is masked again; the SEC-254 speed fix had
+- A JSON Web Token written straight after a dash (`jwt-`,
+  `--jwt-`, a dash list item) is masked again; the token mask's speed fix had
   stopped masking it. A token is also masked when its first part holds a
   dash, and when it is glued to a word or an underscore
   (`TOKEN_<token>`, `auth<token>`), so such a token no longer reaches a
   report or a CI log in readable form.
-- SEC-296: a keycap emoji or a Turkish word with a dotless i no longer
+- A keycap emoji or a Turkish word with a dotless i no longer
   raises the hidden-characters signal; a dotless i that changes the claims
   read still does. Only a real keycap emoji (a 0-9, `#` or `*` base) is
   exempt: a variation selector after a letter still raises the signal
   even when a keycap mark follows.
-- SEC-297: a library name such as Node.js (unless the session wrote,
+- A library name such as Node.js (unless the session wrote,
   edited or tried to write a file of exactly that name) or a question is
   no longer read as a claim that a file was created, and a sentence with
   "neither", "nor" or "whether" drops only its file-created claim; a test,
@@ -338,7 +338,7 @@ donediff now reads more coding agents than Claude Code.
   makes no network call. Network and device paths are refused. No new file
   reader follows a symlink or Windows junction in an agent's folder, and no
   database reader opens a linked database or a database in a linked folder.
-- SEC-224, SEC-225, SEC-226, SEC-227 and SEC-248, listed under 0.4.2, are
+- The git fixes listed under 0.4.2 are
   also fixed in 0.5.0's code: git is started only from an absolute PATH entry
   that is not the current folder and does not lie inside the project or its
   work tree, never as a `.bat` or `.cmd`; a

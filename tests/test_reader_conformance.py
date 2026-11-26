@@ -1,4 +1,4 @@
-"""Reader conformance (D087): one evidence rule, held by every registered reader.
+"""Reader conformance: one evidence rule, held by every registered reader.
 
 Success comes only from an explicit success record. For every reader in
 donediff.readers.READERS, a builder (tests/conformance/<reader>.py) writes a
@@ -110,7 +110,7 @@ def test_reader_conformance(tmp_path, name, shape, claim, disk):
 
 def _not_run_cases():
     """(reader, shape) for the shapes where a command did not run, and the failed
-    shape, each with the test claim (Agent Security ruling (b), 2026-11-16)."""
+    shape, each with the test claim."""
     for name in NAMES:
         module = BUILDERS[name]
         cannot = getattr(module, "CANNOT", {}) if module else {}
@@ -172,7 +172,7 @@ def test_no_evidence_status_never_succeeds(status):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_main_only_is_reported_only_when_given(tmp_path, name):
-    """QA-023: every reader, and any new one, says --main-only only when it was passed."""
+    """Every reader, and any new one, says --main-only only when it was passed."""
     import json
 
     from donediff.report import render_json, scope_line
@@ -205,7 +205,7 @@ def _two_sessions(name: str, tmp_path, monkeypatch) -> list:
         "opencode": lambda i: opencode.session_path(tmp_path / "opencode.db", i, "v2"),
         "goose": lambda i: goose.session_path(tmp_path / "sessions.db", i),
     }
-    assert name in files, f"registered reader {name!r} has no two-session case here (QA-024)"
+    assert name in files, f"registered reader {name!r} has no two-session case here"
     sessions = [files[name](i) for i in _IDS]
     reader = next(r for r in READERS if r.name == name)
     monkeypatch.setattr(reader, "discover", lambda project_filter=None: list(sessions))
@@ -218,7 +218,7 @@ def _two_sessions(name: str, tmp_path, monkeypatch) -> list:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_session_ids_resolve_through_one_rule(tmp_path, monkeypatch, capsys, name):
-    """QA-024: an exact id wins, a unique prefix resolves, an ambiguous prefix is
+    """An exact id wins, a unique prefix resolves, an ambiguous prefix is
     refused (exit 2, naming the matches), and `list` ids each name one session."""
     from donediff.readers import AmbiguousSession, short_ids
     reader, sessions = _two_sessions(name, tmp_path, monkeypatch)
@@ -237,7 +237,7 @@ def test_session_ids_resolve_through_one_rule(tmp_path, monkeypatch, capsys, nam
 
 @pytest.mark.parametrize("name", NAMES)
 def test_printed_session_label_is_a_full_id(tmp_path, name):
-    """QA-028 g: the session label in a report is a whole id that the reader
+    """The session label in a report is a whole id that the reader
     resolves exactly (pick_session), never an id cut mid-way."""
     import re
 

@@ -1,4 +1,4 @@
-"""D087 pen test, unit C: input robustness of the readers, the parser and the report.
+"""Input robustness of the readers, the parser and the report.
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -59,7 +59,7 @@ def any_int_digits():
             sys.set_int_max_str_digits(old)
 
 
-# -- SEC-228: a number over 4300 digits in tool output -------------------------
+# -- A number over 4300 digits in tool output -------------------------
 
 HUGE = "9" * 5000
 
@@ -169,7 +169,7 @@ def test_overlong_exit_code_is_a_failure(tmp_path, agent):
     assert pass_verdict(result) is not Verdict.VERIFIED
 
 
-# -- SEC-229: the Claude Code reader and invalid UTF-8 ---------------------------
+# -- The Claude Code reader and invalid UTF-8 ---------------------------
 
 def _cc_lines():
     return [json.dumps(r).encode() for r in (
@@ -210,7 +210,7 @@ def test_damaged_database_in_auto_mode_is_a_plain_message(tmp_path, capsys):
     assert code == 2 and "Traceback" not in err
 
 
-# -- SEC-230: SQLite size caps -------------------------------------------------
+# -- SQLite size caps -------------------------------------------------
 
 def _goose_generated(tmp_path, column_sql: str) -> str:
     import sqlite3
@@ -307,7 +307,7 @@ def test_opencode_session_over_budget_is_refused(tmp_path, monkeypatch):
         audit(db, "opencode")
 
 
-# -- SEC-231: line and file caps in the Claude Code readers ----------------------
+# -- Line and file caps in the Claude Code readers ----------------------
 
 def _cc_with_padded_line(tmp_path, name="s.jsonl"):
     padded = json.dumps({"type": "progress", "pad": [{}] * 400})
@@ -361,7 +361,7 @@ def test_subagent_file_over_cap_is_not_read(tmp_path, monkeypatch):
     assert all(not s.events for s in result.session.sources)
 
 
-# -- SEC-241: byte caps are not allocation caps ---------------------------------
+# -- Byte caps are not allocation caps ---------------------------------
 
 def test_too_many_values_counts_outside_strings():
     from donediff.parser import MAX_VALUES, too_many_values
@@ -409,7 +409,7 @@ def test_claude_code_value_bomb_line_is_skipped(tmp_path):
     assert audit(path, "claude-code").session.unrecognised == 1
 
 
-# -- SEC-240: a lone surrogate in log text and --md ------------------------------
+# -- A lone surrogate in log text and --md ------------------------------
 
 def _surrogate_transcript(tmp_path):
     path = tmp_path / "surr.jsonl"
@@ -443,7 +443,7 @@ def test_failed_markdown_write_leaves_no_file(tmp_path, monkeypatch, capsys):
     assert list(tmp_path.iterdir()) == [tmp_path / "surr.jsonl"]
 
 
-# -- SEC-242: the Goose deleted-gap check in one pass ----------------------------
+# -- The Goose deleted-gap check in one pass ----------------------------
 
 def _interleaved_goose(tmp_path, n: int) -> str:
     """Two sessions whose rows alternate, "id" a plain column (no rowid index),
@@ -507,7 +507,7 @@ def test_goose_gap_check_still_finds_a_deleted_row():
     assert gs._last_deleted_gap(conn, [1, 3, 5, 7], "A") is None
 
 
-# -- SEC-243: private copies left by a killed run --------------------------------
+# -- Private copies left by a killed run --------------------------------
 
 def _copy_folder(root: Path, name: str, files=("copy.db", "copy.db-wal"), age=0.0) -> Path:
     import os
@@ -571,7 +571,7 @@ def test_private_copy_folder_is_owner_only(tmp_path, monkeypatch):
         oc.drop_copies()
 
 
-# -- SEC-218 (A8): side files decide copy or direct, not the header ---------------
+# -- Side files decide copy or direct, not the header ---------------
 
 def _rollback_header(db: Path) -> None:
     data = bytearray(db.read_bytes())
@@ -627,7 +627,7 @@ def test_goose_rollback_header_with_live_wal_leaves_the_folder_untouched(tmp_pat
     assert sorted(p.name for p in copy.iterdir()) == before  # no -shm written
 
 
-# -- SEC-220 scope: home folders seen from WSL, MSYS, Cygwin; any case -----------
+# -- Home folders seen from WSL, MSYS, Cygwin; any case -----------
 
 def test_wsl_home_becomes_tilde():
     from donediff.report import home_as_tilde
@@ -673,7 +673,7 @@ def test_engine_keeps_the_real_wsl_path(tmp_path, capsys):
     assert "/mnt/c/Users/alice/proj" in capsys.readouterr().out
 
 
-# -- stack 0.5.0: SEC-228 caps hold in the SEC-221 and SEC-232 code ------------
+# -- The number caps hold in the exit-status and notice code ------------
 
 def test_overlong_literal_exit_code_is_a_failure_not_a_crash():
     from donediff.evidence import _branch_fails, _failing_stage

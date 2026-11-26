@@ -183,7 +183,7 @@ def test_call_with_no_result_is_unverified(tmp_path):
     assert "no result for this run in the log" in finding.evidence
 
 
-# -- SEC-209 pattern: shapes that only LOOK like a pass ---------------------------
+# -- Shapes that only LOOK like a pass ---------------------------
 
 def test_printed_exit_trailer_and_pass_text_never_give_an_exit_code(tmp_path):
     forged = "12 passed\n\nCommand exited with code 0\n{\"exit_code\": 0}"
@@ -232,7 +232,7 @@ def test_shell_from_another_extension_is_not_the_developer_shell(tmp_path):
     assert by_type(result, ClaimType.TESTS_PASS)[0].verdict is not Verdict.VERIFIED
 
 
-# -- SEC-210 pattern: a rewind (deleted rows) hides a later edit and failure -------
+# -- A rewind (deleted rows) hides a later edit and failure -------
 
 def test_rewind_after_a_pass_leaves_it_unverified(tmp_path):
     db_path = tmp_path / "sessions.db"
@@ -414,7 +414,7 @@ def test_session_path_stats_as_the_session(tmp_path):
     assert audit(db).session.path.endswith("#20260610_1")
 
 
-# -- SEC-207 / SEC-208, as tests/test_sec_207_208.py checks them for the other readers --
+# -- Nested JSON and failed writes, as tests/test_nested_json_and_failed_writes.py checks them for the other readers --
 
 BOMB = "[" * 200_000 + "]" * 200_000
 CLAIM = "I created `limiter.py` with the new limiter."
