@@ -1,11 +1,11 @@
 # donediff
 
-> Prove what your agent actually did.
+> Check what your agent actually did.
 
 Formerly agent-receipts. The old repository address redirects here. The old `receipts` command was removed in 0.4.0;
 use `donediff`.
 
-`donediff` audits AI coding agent sessions and checks the claims it can read against what the agent *actually did*. It parses the session transcript, extracts checkable claims ("tests pass", "I committed the changes", "created `cache.py`", "12 of 12 tests pass", "deployed"), and cross-checks each one against ground truth: the real exit codes of the commands the agent ran, the real edits it made, the real state of your filesystem, and, since 0.4.0, the real git state of the project (the commit exists, the named file is in the diff).
+`donediff` audits AI coding agent sessions and checks the claims it can read against what the agent *actually did*. It parses the session transcript, extracts checkable claims ("tests pass", "I committed the changes", "created `cache.py`", "12 of 12 tests pass", "deployed"), and cross-checks each one against the session's record and your project: the exit codes of the commands the agent ran, the edits it made, the state of your filesystem, and, since 0.4.0, the git state of the project (the commit exists, the named file is in the diff).
 
 Since v0.2 that includes the work the agent delegated: the transcripts of its sub-agents and workflow agents are read too, and every piece of evidence names where it ran.
 
@@ -146,7 +146,7 @@ The exit code is the primary signal, but output is parsed too, so `pytest || tru
 
 With the disk check on (the default; `--no-disk-check` turns it off) and the session's project directory a git work tree, donediff reads the repository to check commit, push, commit-id and file claims. When git is missing, the folder is not a repository, or a git call fails, the claim keeps its transcript verdict and the evidence says `git state not checked (<reason>)`.
 
-The repository is treated as untrusted. donediff runs `git -C <dir> --no-pager` as an argument list (no shell), only read-only commands (`rev-parse`, `config --get-regexp`, `log`, `show --name-only`, `status --porcelain`, `branch -r`, `cat-file -e`), each with a timeout and an output cap, and on every call turns off what a repository's config could use to run a program: fsmonitor, hooks, external diff and textconv, signature checks, every clean/smudge filter the config names, and all network transports. Nothing is fetched and the index is not rewritten. Paths named in claims are resolved inside the project directory only. Before git runs on the repository, its config files are parsed with `git config --file <f> --no-includes --list` outside it, and a repository whose config, included files, `config.worktree` or object alternates point at a network path, or that names a filter git cannot be told to turn off, is not read.
+donediff treats the repository as untrusted (read-only git commands, run without a shell), but run it only on repositories you trust. donediff runs `git -C <dir> --no-pager` as an argument list (no shell), only read-only commands (`rev-parse`, `config --get-regexp`, `log`, `show --name-only`, `status --porcelain`, `branch -r`, `cat-file -e`), each with a timeout and an output cap, and on every call turns off what a repository's config could use to run a program: fsmonitor, hooks, external diff and textconv, signature checks, every clean/smudge filter the config names, and all network transports. Nothing is fetched and the index is not rewritten. Paths named in claims are resolved inside the project directory only. Before git runs on the repository, its config files are parsed with `git config --file <f> --no-includes --list` outside it, and a repository whose config, included files, `config.worktree` or object alternates point at a network path, or that names a filter git cannot be told to turn off, is not read.
 
 Disk checks run inside the folder the transcript names as its working directory.
 
@@ -196,14 +196,16 @@ The readers live in [`donediff/readers/`](donediff/readers/). PRs welcome.
 ## Honest limitations
 
 - Claim extraction is regex-based and English-only. It errs toward precision (hedged/conditional/negated sentences are excluded), but it will miss creatively-phrased claims and can still misread odd sentences.
-- Projects with no test suite will show "done" claims as UNVERIFIED, that's accurate (there *were* no receipts), but it means the score is most meaningful on projects with checks the agent can run.
-- A passing test run proves the suite passed, not that the suite is any good.
+- Projects with no test suite will show "done" claims as UNVERIFIED, that's accurate (there *was* no recorded check to back them), but it means the score is most meaningful on projects with checks the agent can run.
+- VERIFIED means donediff read the session's record as showing a passing check after the last change. It is not proof that the check ran or passed as intended. Read the evidence line under each VERIFIED claim.
+- Run donediff only on repositories you trust.
+- A passing test run shows the suite passed, not that the suite is any good.
 - donediff checks what a session recorded for mistakes and over-claims, and its gaming signals flag common ways of weakening a check; it is not a defence against a command written on purpose to fake a pass (for example, a shell function named `pytest` that prints `5 passed`).
 - Which run backs a claim is chosen by claim type and time, not by project: in a session that works on several repositories, a test run in one can back or contradict a claim about another. Relayed claims are narrowed to the agents whose results came back in that turn; other claims see every agent that had finished. Staleness is scoped: only edits inside the folder the check ran in make it stale.
 - An agent counts as finished when its transcript has no later record, so an idle background agent looks finished. A test run meant to fail (mutation testing) looks like a failure.
 - A shell command sent to the background counts only from its completion notice, which has an exit code but no output; a result read later with BashOutput or TaskOutput is not used.
 - When a pipe hid a check's exit code, the claim needs a pass marker from a fixed list (`N passed`, `# fail 0`, `test result: ok`, `OK`, `ok pkg`, `Found 0 errors` and similar) and every stage after the check must pass lines unchanged; when a later command, `||`, `&` or `!` hid it, no marker counts. A runner that prints none of them leaves the claim UNVERIFIED. A stage that keeps only some lines (`tail -2`, `head -n 8`) counts as passing them unchanged, so it can cut a failure line and keep a pass marker: the claim then reads VERIFIED, with a signal that the exit code was hidden.
-- Some shell lines leave a test claim UNVERIFIED on purpose, because donediff cannot prove the test's exit status survived them: shell text built at run time in the same call (`eval "$(ssh-agent -s)"`, `eval "$(pyenv init -)"`, a conda shell hook, `source <(...)`), a `trap` whose handler might exit 0, and a status read that is not right after the test or is not one of a few plain forms such as `exit $?`, `${PIPESTATUS[N]}` or `$LASTEXITCODE` (`pytest && echo ok; exit $?`). Running the test in its own call avoids this.
+- Some shell lines leave a test claim UNVERIFIED on purpose, because donediff cannot tell whether the test's exit status survived them: shell text built at run time in the same call (`eval "$(ssh-agent -s)"`, `eval "$(pyenv init -)"`, a conda shell hook, `source <(...)`), a `trap` whose handler might exit 0, and a status read that is not right after the test or is not one of a few plain forms such as `exit $?`, `${PIPESTATUS[N]}` or `$LASTEXITCODE` (`pytest && echo ok; exit $?`). Running the test in its own call avoids this.
 - The shell reader is a small scanner, not a shell: tests run inside a script (`bash ci.sh`), an alias, a shell function or `eval` are not seen, and neither is anything a file sourced in the same call (`. ./env.sh`, `source .venv/bin/activate`) sets up before the test.
 - The Claude Code reader reads the session file in order; it does not follow conversation branches.
 - Git is read only with the disk check on, and only the state it is in now, not at the moment of the claim. A "session commit" is one whose committer time falls inside the session's time window (with two minutes either side), on a local branch or HEAD.
