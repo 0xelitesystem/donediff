@@ -110,6 +110,21 @@ def _whole_number(low: int, high: int | None = None):
     return parse
 
 
+def expand_leading_tilde(value: str) -> str:
+    """A path argument with a leading "~", "~/" or "~\\" joined to the current
+    user's home, as bash and pwsh 7 do; Windows PowerShell 5.1 and cmd pass
+    it through as typed. A tilde anywhere else, a "~user" form, or a home
+    that cannot be found leaves the value as typed."""
+    if value != "~" and not value.startswith(("~/", "~\\")):
+        return value
+    home = os.path.expanduser("~")
+    if not home or home == "~":
+        return value
+    if value == "~":
+        return home
+    return home.rstrip("/\\") + value[1:]
+
+
 def _cannot_write(where: str, exc: OSError) -> int:
     reason = exc.strerror or exc.__class__.__name__
     try:
@@ -139,8 +154,10 @@ def _write_report(target: str, text: str) -> None:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
+    target = expand_leading_tilde(args.target)
+    md_path = expand_leading_tilde(args.md) if args.md else args.md
     try:
-        result = run_audit(args.target, args.project, check_disk=not args.no_disk_check,
+        result = run_audit(target, args.project, check_disk=not args.no_disk_check,
                            main_only=args.main_only, agent=args.agent)
     except (FileNotFoundError, UnreadableSession, AmbiguousSession, NotATranscript) as exc:
         print(f"donediff: {exc}", file=sys.stderr)
@@ -150,7 +167,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     # traceback and never exit 1, which means "below --fail-under".
     if args.md:
         try:
-            _write_report(args.md, render_markdown(result, full_paths=args.full_paths))
+            _write_report(md_path, render_markdown(result, full_paths=args.full_paths))
         except OSError as exc:
             return _cannot_write(args.md, exc)
     try:
