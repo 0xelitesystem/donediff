@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.1 (unreleased)
+
+### Fixed
+
+- `donediff audit ~/.claude/projects/<folder>/<session>.jsonl` now works in
+  Windows PowerShell 5.1 and cmd too: donediff expands a leading `~` in the
+  transcript path and in `--md FILE` itself, instead of relying on the shell.
+
+### Changed
+
+- Tests: the test values for the redaction checks are now built while the
+  tests run, so the test files no longer store strings that look like real
+  keys. Three fixture files that held such values are written during the test
+  run instead of being stored.
+
 ## 0.5.0
 
 donediff now reads more coding agents than Claude Code.
