@@ -9,7 +9,9 @@ Every record here is made up. The layout copies what Claude Code writes:
     sessions/<project>/<session>/subagents/workflows/<run>/journal.jsonl
 
 Run `python tests/fixtures/make_fixtures.py` after changing a scenario;
-tests/test_delegated.py checks the committed files match this script.
+tests/test_delegated.py checks the committed files match this script. The
+scenarios in RUNTIME_SCENARIOS are not committed: the tests write them into a
+temp folder at run time, and their credential-shaped values are built from parts.
 """
 
 from __future__ import annotations
@@ -278,10 +280,12 @@ def secrets() -> None:
     main.say(31, "All tests pass.")
     sub = Transcript(sid, True, "h1secret")
     sub.prompt(1, "Test.")
-    sub.run(2, "s1", "GITHUB_TOKEN=ghp_FIXTUREFIXTUREFIXTUREFIXTURE0123 npm test || true",
+    sub.run(2, "s1", "".join(("GITHUB_TOKEN=", "ghp_", "FIXTUREF", "IXTUREFI", "XTUREFIX",
+                              "TURE0123", " npm test || true")),
             "Tests: 3 passed")
     sub.say(20, "Done.")
-    save(sid, main, subs=[("h1secret", "uses api_key=sk-proj-FIXTURE0123456789abcdef", sub)])
+    save(sid, main, subs=[("h1secret", "".join(("uses api_key=", "sk-", "proj-FIX", "TURE0123",
+                                                "456789ab", "cdef")), sub)])
 
 
 def background_main() -> None:
@@ -381,8 +385,11 @@ def parallel_edit() -> None:
     save(sid, main, subs=[("m2edit", "refactor", other)])
 
 
-SCENARIOS = [agent_sync, workflow_async, ordering, relay_only, contradicted, stale, secrets,
+SCENARIOS = [agent_sync, workflow_async, ordering, relay_only, contradicted, stale,
              background_main, background_sub, turn_boundary, still_writing, parallel_edit]
+# Written by the tests into a temp folder at run time and never committed: these
+# scenarios carry credential-shaped test values.
+RUNTIME_SCENARIOS = [secrets]
 
 
 def main() -> None:

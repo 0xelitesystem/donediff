@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -45,6 +47,31 @@ def tool_result(tool_id: str, content: str, is_error: bool = False) -> dict:
 def write_jsonl(path, records: list[dict]) -> str:
     path.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
     return str(path)
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def make_fixtures_module():
+    """tests/fixtures/make_fixtures.py, the generator of the delegated-session fixtures."""
+    sys.path.insert(0, str(FIXTURES))
+    try:
+        import make_fixtures
+    finally:
+        sys.path.remove(str(FIXTURES))
+    return make_fixtures
+
+
+def write_runtime_sessions(project_dir: Path) -> None:
+    """Write the session fixtures that are never committed (make_fixtures.RUNTIME_SCENARIOS)."""
+    make_fixtures = make_fixtures_module()
+    saved = make_fixtures.ROOT
+    make_fixtures.ROOT = project_dir
+    try:
+        for scenario in make_fixtures.RUNTIME_SCENARIOS:
+            scenario()
+    finally:
+        make_fixtures.ROOT = saved
 
 
 @pytest.fixture

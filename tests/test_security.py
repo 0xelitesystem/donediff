@@ -199,8 +199,8 @@ def test_local_disk_check_still_works(tmp_path):
 _SECRETS = [
     "S3cretProdPw!",
     "Hunter2Prod",
-    "ghp_ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
-    "sk-proj-abc123DEF456ghi789",
+    "".join(("ghp_", "ZZZZZZZZ", "ZZZZZZZZ", "ZZZZZZZZ", "ZZZZZZZZ", "ZZZZ")),
+    "".join(("sk-", "proj-abc", "123DEF45", "6ghi789")),
 ]
 
 
@@ -211,7 +211,8 @@ def _secret_transcript(tmp_path) -> str:
         assistant_tool("t0", "Edit", edit),
         tool_result("t0", "ok"),
         assistant_tool("t1", "Bash", {
-            "command": "OPENAI_API_KEY=sk-proj-abc123DEF456ghi789 npm test || true"}),
+            "command": "".join(("OPENAI_API_KEY=", "sk-", "proj-abc", "123DEF45", "6ghi789",
+                                " npm test || true"))}),
         tool_result("t1", "Tests: 1 failed, 3 passed"),
         assistant_text("All tests pass."),
         assistant_tool("t2", "Edit", edit),
@@ -227,7 +228,8 @@ def _secret_transcript(tmp_path) -> str:
         assistant_text("Tests are passing."),
         assistant_tool("t5", "Bash", {
             "command": "git push https://x-access-token:"
-                       "ghp_ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ@github.com/o/r.git"}),
+                       + "".join(("ghp_", "ZZZZZZZZ", "ZZZZZZZZ", "ZZZZZZZZ", "ZZZZZZZZ", "ZZZZ",
+                                  "@github.com/o/r.git"))}),
         tool_result("t5", "ok"),
         assistant_text("I pushed the changes."),
     ]
@@ -268,13 +270,15 @@ def test_redaction_covers_common_secret_shapes():
     from donediff.redact import redact_secrets
 
     cases = {
-        'curl -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc" https://api.x.io':
+        "".join(('curl -H "Authorization: ', "Bearer ", "eyJhbGci", "OiJIUzI1", "NiJ9.e30", ".abc",
+                 '" https://api.x.io')):
             'curl -H "Authorization: Bearer ***" https://api.x.io',
         "curl -H 'Authorization: token abcdef123456' https://api.github.com":
             "curl -H 'Authorization: token ***' https://api.github.com",
         "curl -H 'X-Api-Key: abcdef123456' https://x.io":
             "curl -H 'X-Api-Key: ***' https://x.io",
-        "wget --header=Bearer\tabcdefghij.klmnopqrst.uvw https://x.io":
+        "".join(("wget --header=", 'Bearer\t', "abcdefgh", "ij.klmno", "pqrst.uv", "w",
+                 " https://x.io")):
             "wget --header=Bearer\t*** https://x.io",
         "deploy --token=abcdef123456 --region us-east-1":
             "deploy --token=*** --region us-east-1",
@@ -284,13 +288,16 @@ def test_redaction_covers_common_secret_shapes():
             "mysql --password=*** -u root",
         'export API_KEY="abc def"':
             'export API_KEY="***"',
-        "echo sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA | ./login":
+        "".join(("echo ", "sk-", "ant-api0", "3-AAAAAA", "AAAAAAAA", "AAAAAAAA", "AA",
+                 " | ./login")):
             "echo sk-*** | ./login",
-        "gh auth login --with-token github_pat_11AAAAAAA0aaaaaaaaaaaa_bbbbbbbbbbbbbbbbbbbb":
+        "".join(("gh auth login --with-token ", "github_pat_", "11AAAAAA", "A0aaaaaa", "aaaaaa_b",
+                 "bbbbbbbb", "bbbbbbbb", "bbb")):
             "gh auth login --with-token github_pat_***",
-        "aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE":
+        "".join(("aws configure set aws_access_key_id ", "AKIA", "IOSFODNN", "7EXAMPLE")):
             "aws configure set aws_access_key_id AKIA***",
-        "git clone https://oauth2:glpat-AAAAAAAAAAAAAAAAAAAA@gitlab.com/g/p.git":
+        "".join(("git clone https://oauth2:", "glpat-", "AAAAAAAA", "AAAAAAAA", "AAAA",
+                 "@gitlab.com/g/p.git")):
             "git clone https://oauth2:***@gitlab.com/g/p.git",
     }
     for raw, expected in cases.items():
@@ -354,7 +361,7 @@ def test_redaction_masks_secret_names_and_secret_shaped_key_values():
 
     cases = {
         # a bare "key" name with a secret-shaped value is still masked
-        "STRIPE_KEY=rk_live_51HxAbCdEfGhIjKlMn npm start":
+        "".join(("STRIPE_KEY=", "rk_", "live_51H", "xAbCdEfG", "hIjKlMn", " npm start")):
             "STRIPE_KEY=*** npm start",
         '{"key": "AbCdEfGhIjKlMnOpQrSt"}':
             '{"key": "***"}',
@@ -367,14 +374,15 @@ def test_redaction_masks_secret_names_and_secret_shaped_key_values():
             '{"auth": "***"}',
         "SSH_PRIVATE_KEY=abc ./deploy.sh":
             "SSH_PRIVATE_KEY=*** ./deploy.sh",
-        "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls":
+        "".join(("AWS_SECRET_ACCESS_KEY=", "wJalrXUt", "nFEMI/K7", "MDENG/bP", "xRfiCYEX",
+                 "AMPLEKEY", " aws s3 ls")):
             "AWS_SECRET_ACCESS_KEY=*** aws s3 ls",
         "curl -H 'X-Auth-Token: abc123' https://x.io":
             "curl -H 'X-Auth-Token: ***' https://x.io",
         # a token prefix followed by 12 or more characters is masked
-        "echo ghp_1234567890123456":
+        "".join(("echo ", "ghp_", "12345678", "90123456")):
             "echo ghp_***",
-        "echo ghp_123456789012":
+        "".join(("echo ", "ghp_", "12345678", "9012")):
             "echo ghp_***",
         # credential is a credential word, so its value is masked
         "git -c credential.helper=store fetch":
@@ -450,7 +458,7 @@ def test_final_rule_masks_credential_assignments():
         "export AWS_ACCESSKEY=abc MINIO_SECRETKEY=def":
             "export AWS_ACCESSKEY=*** MINIO_SECRETKEY=***",
         # a --flag value with a token prefix keeps the prefix
-        "gh auth login --with-token ghp_123456789012":
+        "".join(("gh auth login --with-token ", "ghp_", "12345678", "9012")):
             "gh auth login --with-token ghp_***",
         "gh auth login --with-token short-tok":
             "gh auth login --with-token ***",

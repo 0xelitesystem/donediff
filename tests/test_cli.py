@@ -1,7 +1,9 @@
 import json
+import shutil
 from pathlib import Path
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import (FIXTURES, assistant_text, assistant_tool, tool_result, write_jsonl,
+                      write_runtime_sessions)
 from donediff.cli import EXIT_NO_SCORE, main, run_audit
 
 
@@ -85,16 +87,19 @@ def test_help_names_the_score_and_exit_codes(capsys):
     assert "3  --fail-under was given and the session has no score" in out
 
 
-def _fixture_projects(monkeypatch):
+def _fixture_projects(monkeypatch, tmp_path):
+    """A temp copy of the committed sessions plus the ones written at run time."""
     from donediff import parser
-    sessions = Path(__file__).resolve().parent / "fixtures" / "sessions"
+    sessions = tmp_path / "sessions"
+    shutil.copytree(FIXTURES / "sessions", sessions)
+    write_runtime_sessions(sessions / "proj")
     monkeypatch.setattr(parser, "projects_dir", lambda: sessions)
 
 
-def test_an_ambiguous_id_prefix_is_refused(monkeypatch, capsys):
+def test_an_ambiguous_id_prefix_is_refused(monkeypatch, capsys, tmp_path):
     """`audit s1` matched s1-sync, s10-turn, s11-live and s12-pedit and
     silently audited one of them; it now names them and exits 2."""
-    _fixture_projects(monkeypatch)
+    _fixture_projects(monkeypatch, tmp_path)
     assert main(["audit", "s1", "--agent", "claude-code", "--no-disk-check"]) == 2
     err = capsys.readouterr().err
     assert "s1 matches 4 sessions: " in err
@@ -105,8 +110,8 @@ def test_an_ambiguous_id_prefix_is_refused(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["transcript"].endswith("s1-sync.jsonl")
 
 
-def test_list_ids_each_name_one_session(monkeypatch, capsys):
-    _fixture_projects(monkeypatch)
+def test_list_ids_each_name_one_session(monkeypatch, capsys, tmp_path):
+    _fixture_projects(monkeypatch, tmp_path)
     assert main(["list", "--agent", "claude-code", "--limit", "50"]) == 0
     ids = [line.split()[0] for line in capsys.readouterr().out.splitlines()[1:] if line.strip()]
     assert len(ids) == len(set(ids)) == 12
@@ -207,9 +212,9 @@ def test_limit_and_fail_under_are_checked(honest_transcript, capsys):
     assert main(["audit", honest_transcript, "--no-disk-check", "--fail-under", "0"]) == 0
 
 
-def test_list_names_the_filter_and_has_headings(monkeypatch, capsys):
+def test_list_names_the_filter_and_has_headings(monkeypatch, capsys, tmp_path):
     """--list names the filter and has headings."""
-    _fixture_projects(monkeypatch)
+    _fixture_projects(monkeypatch, tmp_path)
     assert main(["list", "--agent", "claude-code", "--project", "nosuch"]) == 2
     assert capsys.readouterr().err.strip() == (
         "no transcripts found under ~/.claude/projects matching --project nosuch")

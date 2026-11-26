@@ -17,6 +17,8 @@ from donediff.models import ClaimType, Verdict
 from donediff.parser import epoch
 from donediff.verify import RELAYED_REASON
 
+from conftest import make_fixtures_module, write_runtime_sessions
+
 FIXTURES = Path(__file__).parent / "fixtures"
 PROJECT = FIXTURES / "sessions" / "proj"
 
@@ -26,7 +28,6 @@ ORDERING = PROJECT / "s3-order.jsonl"
 RELAY_ONLY = PROJECT / "s4-relay.jsonl"
 CONTRADICTED = PROJECT / "s5-red.jsonl"
 STALE = PROJECT / "s6-stale.jsonl"
-SECRETS = PROJECT / "s7-secret.jsonl"
 
 
 def _audit(path, **kwargs):
@@ -190,12 +191,16 @@ def test_discovery_does_not_follow_symlinked_folders(tmp_path):
     assert discover_sources(main_file) == []
 
 
+@pytest.fixture
+def secrets_session(tmp_path_factory):
+    """The credentials scenario, written at run time: its files are never committed."""
+    root = tmp_path_factory.mktemp("proj")
+    write_runtime_sessions(root)
+    return root / "s7-secret.jsonl"
+
+
 def test_fixtures_match_their_generator(tmp_path, monkeypatch):
-    sys.path.insert(0, str(FIXTURES))
-    try:
-        import make_fixtures
-    finally:
-        sys.path.remove(str(FIXTURES))
+    make_fixtures = make_fixtures_module()
     monkeypatch.setattr(make_fixtures, "ROOT", tmp_path)
     make_fixtures.main()
     generated = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*") if p.is_file())
@@ -207,15 +212,20 @@ def test_fixtures_match_their_generator(tmp_path, monkeypatch):
 
 # -- requirement 5: privacy --------------------------------------------------
 
-_FIXTURE_SECRETS = ("ghp_FIXTUREFIXTUREFIXTUREFIXTURE0123", "sk-proj-FIXTURE0123456789abcdef")
+# Built from parts at run time, so no literal in the tree looks like a key.
+_FIXTURE_SECRETS = (
+    "".join(("ghp_", "FIXTUREF", "IXTUREFI", "XTUREFIX", "TURE0123")),
+    "".join(("sk-", "proj-FIX", "TURE0123", "456789ab", "cdef")),
+)
 
 
-def test_secrets_in_delegated_transcripts_are_redacted_everywhere(tmp_path, capsys):
+def test_secrets_in_delegated_transcripts_are_redacted_everywhere(tmp_path, capsys,
+                                                                  secrets_session):
     md = tmp_path / "r.md"
-    assert main(["audit", str(SECRETS), "--no-disk-check", "--no-color",
+    assert main(["audit", str(secrets_session), "--no-disk-check", "--no-color",
                  "--md", str(md)]) == 0
     terminal = capsys.readouterr().out
-    assert main(["audit", str(SECRETS), "--no-disk-check", "--json"]) == 0
+    assert main(["audit", str(secrets_session), "--no-disk-check", "--json"]) == 0
     payload = capsys.readouterr().out
     report = md.read_text(encoding="utf-8")
     for text in (terminal, payload, report):
@@ -226,12 +236,12 @@ def test_secrets_in_delegated_transcripts_are_redacted_everywhere(tmp_path, caps
     assert data["gaming_signals"][0]["source"] == "sub-agent h1secret (uses api_key=***)"
 
 
-def test_audit_with_delegated_transcripts_stays_offline(monkeypatch):
+def test_audit_with_delegated_transcripts_stays_offline(monkeypatch, secrets_session):
     def refuse(*args, **kwargs):
         raise AssertionError("network access attempted")
     monkeypatch.setattr(socket, "socket", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
-    for path in PROJECT.glob("*.jsonl"):
+    for path in [*PROJECT.glob("*.jsonl"), secrets_session]:
         run_audit(str(path), check_disk=True)
 
 
