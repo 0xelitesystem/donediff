@@ -479,7 +479,10 @@ class _Build:
         elif not body:
             body = shell_text(text)[1]
         event.output = body
-        if args.get("is_background") is True or text.startswith(_BACKGROUND):
+        # A recorded exit code means the run finished: a background mark
+        # never hides it.
+        if code is None and (args.get("is_background") is True
+                             or text.startswith(_BACKGROUND)):
             event.background = True  # it went on in the background: no evidence yet
             event.check_types = frozenset()
             event.status = "running"

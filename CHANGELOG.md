@@ -7,6 +7,10 @@
 - `donediff audit ~/.claude/projects/<folder>/<session>.jsonl` now works in
   Windows PowerShell 5.1 and cmd too: donediff expands a leading `~` in the
   transcript path and in `--md FILE` itself, instead of relying on the shell.
+- A failed command can no longer be read as a pass by printing text that looks
+  like a "sent to the background" note: a run counts as backgrounded only from
+  the field the agent itself records, never from printed output, and a later
+  completion notice never turns a run already recorded as failed into a pass.
 
 ### Changed
 

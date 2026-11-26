@@ -22,6 +22,10 @@ Format notes (observed against Claude Code 2.x transcripts):
   That is not a result. The command counts as evidence only once its
   <task-notification> arrives (as a user message, an attachment or a
   queue-operation record), with the exit code and time from that notice.
+  Only the backgroundTaskId field marks such a launch: the result's text
+  can hold the command's own output, so words in it never set a run aside
+  or give a task id. A result Claude Code already recorded as failed stays
+  failed, whatever a later notice says.
 """
 
 from __future__ import annotations
@@ -165,9 +169,6 @@ _TAG_RE = {tag: re.compile(rf"<{tag}>([^<]{{1,200}})</{tag}>")
            for tag in ("task-id", "tool-use-id", "status")}
 _DONE_STATUSES = ("completed", "failed", "killed", "error", "stopped", "cancelled")
 _SHELL_TOOLS = tuple(n for n, a in CLAUDE_CODE_ACTIONS.items() if a == SHELL)
-_BACKGROUND_TEXT = re.compile(
-    r"^\s*Command running in background|moved to the background", re.IGNORECASE)
-_BACKGROUND_ID = re.compile(r"\bID:?\s*([0-9A-Za-z_-]{3,64})")
 _NOTICE_EXIT = re.compile(r"exit code (\d+)", re.IGNORECASE)
 # Claude Code's own words for a tool use that never ran or was cut off before
 # a result (is_error true, no stdout/stderr record): the user rejected it at
@@ -196,16 +197,22 @@ def not_run_status(block: dict, text: str, tool_use_result) -> str | None:
                  if head.startswith(start) and len(head) <= len(start) + 2000), None)
 
 
-def background_id(tool_use_result, text: str) -> str | None:
-    """The task id when a shell result only says the command went to the background."""
+def background_id(tool_use_result) -> str | None:
+    """The task id when Claude Code recorded that a shell command went to the
+    background: its own toolUseResult.backgroundTaskId field, and nothing
+    else. The result's text is never read for it, since a command can print
+    words that look like Claude Code's note, with a made-up id."""
     if isinstance(tool_use_result, dict):
         bid = tool_use_result.get("backgroundTaskId")
         if isinstance(bid, str) and bid:
             return bid
-    if _BACKGROUND_TEXT.search(text[:300]):
-        match = _BACKGROUND_ID.search(text[:300])
-        return match.group(1) if match else "?"
     return None
+
+
+def recorded_failure(event: Event) -> bool:
+    """True when the run's own result already says it failed: an error flag
+    or a non-zero exit code. No completion notice overturns that."""
+    return event.is_error or event.exit_code not in (None, 0)
 
 
 def notice_text(record: dict) -> str | None:
@@ -252,7 +259,12 @@ def background_done(text: str) -> tuple[list[str], int] | None:
 
 
 def complete_background(event: Event, code: int, when: float, timestamp: str) -> None:
-    """Turn a background launch into a finished run, from its completion notice."""
+    """Turn a background launch into a finished run, from its completion notice.
+
+    A run already recorded as failed stays failed: the notice may only add
+    a failure, never turn one into exit 0."""
+    if code == 0 and recorded_failure(event):
+        code = event.exit_code if event.exit_code not in (None, 0) else 1
     event.result_seen = True
     event.exit_code = code
     event.is_error = code != 0
@@ -459,8 +471,8 @@ def parse_transcript(path: str | Path) -> Session:
                     event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
                     if event.check_types:
                         event.passed_counts = passed_counts(event.output)
-                    if event.tool_name in _SHELL_TOOLS:
-                        bid = background_id(tool_use_result, event.output)
+                    if event.tool_name in _SHELL_TOOLS and not recorded_failure(event):
+                        bid = background_id(tool_use_result)
                         if bid is not None:
                             # Not a result yet: no evidence until its notice.
                             event.background = True
@@ -468,10 +480,9 @@ def parse_transcript(path: str | Path) -> Session:
                             launch = (event, event.check_types)
                             event.check_types = frozenset()
                             background[event.tool_id] = launch
+                            background[bid] = launch
                             shell_ids.add(event.tool_id)
-                            if bid != "?":
-                                background[bid] = launch
-                                shell_ids.add(bid)
+                            shell_ids.add(bid)
                     if event.tool_name in _DELEGATING_TOOLS:
                         _note_launch(session, event, tool_use_result, delegated,
                                      index, line_no)

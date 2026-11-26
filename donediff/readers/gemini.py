@@ -554,7 +554,9 @@ class _Build:
             event.exit_code = code
             event.is_error = True
             event.status = "failed"
-        elif status == "success" and body.startswith(_BACKGROUND):
+        elif status == "success" and unwrap(text).startswith(_BACKGROUND):
+            # Gemini's own whole result, never the command's printed output
+            # (which sits after "Output: ").
             event.background = True  # it went on in the background: no evidence yet
             event.check_types = frozenset()
             event.status = "running"

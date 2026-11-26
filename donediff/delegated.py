@@ -42,6 +42,7 @@ from .models import CLAUDE_CODE_ACTIONS, FILE_ACTIONS, SHELL, Event, EventKind, 
 from .parser import (
     MAX_FILE, MAX_LINE, background_done, background_id, complete_background, epoch,
     exit_code_of, kept_input, lines, loads, not_run_status, notice_text, over_edit_budget,
+    recorded_failure,
 )
 from .redact import redact_secrets
 
@@ -279,16 +280,18 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                         event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output))
                         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
                         event.passed_counts = passed_counts(event.output)
-                        bid = (background_id(tool_use_result, event.output)
-                               if event.tool_name in _SHELL_TOOLS else None)
+                        # Only Claude Code's own field marks a background run,
+                        # and a result it recorded as failed stays a failure.
+                        bid = (background_id(tool_use_result)
+                               if event.tool_name in _SHELL_TOOLS
+                               and not recorded_failure(event) else None)
                     event.output = ""
                     if bid is not None:
                         # Only launched: it counts once its notice is seen.
                         event.background = True
                         event.exit_code = None
                         background[event.tool_id] = event
-                        if bid != "?":
-                            background[bid] = event
+                        background[bid] = event
                         continue
                     event.timestamp = str(record.get("timestamp", ""))
                     if seconds is not None:
