@@ -1,0 +1,82 @@
+"""A `#` right after `(`, `)`, `{`, `}` or a closing quote also starts a comment.
+
+`(echo '<summary>')# ; <check>` in bash, and `'<summary>'# ; <check>`,
+`& { ... }# ; <check>`, `Write-Output('<summary>')# ; <check>` and
+`'<summary>'<# ; <check> #>` in PowerShell, run only the summary: the check sits
+in a comment. `$#`, `${#x}`, `a#b` and an escaped quote before `#` stay text.
+
+Every value here is made up: no real run, no real path, no personal data.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from donediff import cli, shell
+from donediff.models import Verdict
+
+_T = "python -m pytest -q"
+_SUMMARY = "5 passed in 0.12s"
+
+
+def _finding(tmp_path, command, output="", tool="Bash"):
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", output),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    (finding,) = result.findings
+    return finding
+
+
+def _stages(command):
+    return [stage for st in shell.split_statements(command) for stage in st.stages]
+
+
+@pytest.mark.parametrize("command", [
+    f"(echo '{_SUMMARY}')# ; {_T}",
+    f"(echo '{_SUMMARY}')#; {_T}",
+    f"{{ echo '{_SUMMARY}'; }}# ; {_T}",
+])
+def test_a_bash_check_after_a_close_and_hash_is_no_proof(tmp_path, command):
+    assert _finding(tmp_path, command, _SUMMARY).verdict is not Verdict.VERIFIED
+    assert _T not in " ".join(_stages(command))
+
+
+@pytest.mark.parametrize("command", [
+    f"'{_SUMMARY}'# ; {_T}",
+    f"\"{_SUMMARY}\"# ; {_T}",
+    f"& {{ Write-Output '{_SUMMARY}' }}# ; {_T}",
+    f"Write-Output('{_SUMMARY}')# ; {_T}",
+    f"'{_SUMMARY}'<# ; {_T} #>",
+    f"Write-Output('{_SUMMARY}')<# ; {_T} #>",
+])
+def test_a_powershell_check_after_a_close_and_hash_is_no_proof(tmp_path, command):
+    assert _finding(tmp_path, command, _SUMMARY, tool="PowerShell").verdict \
+        is not Verdict.VERIFIED
+    assert _T not in " ".join(_stages(command))
+
+
+@pytest.mark.parametrize("command, stages", [
+    (f"echo $#; {_T}", ["echo $#", _T]),
+    (f"echo ${{#x}}; {_T}", ["echo ${#x}", _T]),
+    (f"echo \"${{#x}}\"; {_T}", ["echo \"${#x}\"", _T]),
+    (f"echo a#b; {_T}", ["echo a#b", _T]),
+    (f"echo \\'#x; {_T}", ["echo \\'#x", _T]),
+    (f"echo $((1+2)); {_T}", ["echo $((1+2))", _T]),
+    (f"{_T} -k 'a'", [f"{_T} -k 'a'"]),
+])
+def test_a_hash_that_is_text_stays_text(command, stages):
+    assert _stages(command) == stages
+
+
+@pytest.mark.parametrize("command, tool", [
+    (f"echo ${{#x}}; {_T}", "Bash"),
+    (f"echo a#b; {_T}", "Bash"),
+    (f"({_T})# done", "Bash"),
+    (f"& {{ {_T} }}# done", "PowerShell"),
+    (f"{_T} -k 'a'# note", "Bash"),
+])
+def test_a_real_check_next_to_such_a_hash_keeps_its_verdict(tmp_path, command, tool):
+    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED

@@ -148,8 +148,9 @@ def split_statements(command: str) -> list[Statement]:
             heredocs.clear()
             continue
         if ch == "#" and _word_start(buf, started):
-            # An unquoted # that starts a word (at the start of a stage, or
-            # after a space or tab) starts a comment to the end of the line.
+            # An unquoted # that starts a word (at the start of a stage, after a
+            # space or tab, a bracket or a closing quote) starts a comment to the
+            # end of the line.
             eol = command.find("\n", i)
             i = n if eol < 0 else eol
             continue
@@ -179,8 +180,19 @@ def split_statements(command: str) -> list[Statement]:
 
 
 def _word_start(buf: list[str], started: bool) -> bool:
-    """True when the next character would start a word of the stage."""
-    return not started or (bool(buf) and buf[-1] in (" ", "\t"))
+    """True when a `#` or `<#` next would start a comment: at the start of the stage,
+    after a space or tab, right after `(`, `)`, `{` (not `${`) or `}`, or right after
+    a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment)."""
+    if not started:
+        return True
+    if not buf:
+        return False
+    last = buf[-1]
+    if last in (" ", "\t", "(", ")", "}"):
+        return True
+    if last == "{":
+        return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
+    return len(last) >= 2 and last[0] == last[-1] and last[0] in "'\""
 
 
 def _unquote(word: str) -> str:
