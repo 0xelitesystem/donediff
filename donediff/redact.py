@@ -91,9 +91,11 @@ _SCHEME_VALUE = re.compile(_SCHEME + r"[ \t]+[^\s$]\S*", re.IGNORECASE)
 # Tokens recognisable by prefix, masked only with 12 or more token
 # characters after the prefix, so a branch like feature/sk-login stays
 # readable. The prefix is kept so the reader still sees what kind of
-# credential it was.
+# credential it was. A token also starts right after an underscore, a
+# JSON-escaped \n, \r or \t, or a URL-encoded = (%3D), where \b alone
+# sees no word boundary.
 _TOKEN_PREFIX = re.compile(
-    r"\b(sk_live_|sk_test_|sk-|rk_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abprse]-|xapp-"
+    r"(?:\b|(?<=_)|(?<=\\[nrt])|(?<=%3[Dd]))(sk_live_|sk_test_|sk-|rk_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abprse]-|xapp-"
     r"|AIza|AKIA|ASIA|ya29\.|SG\.)[A-Za-z0-9_\-]{12,}(?:\.[A-Za-z0-9_\-]{12,})?"
 )
 # npm_ and hf_ also start ordinary names (npm_config_cache), so they count
