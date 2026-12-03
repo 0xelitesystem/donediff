@@ -349,6 +349,17 @@ class Timeline:
         edits.sort(key=lambda pair: pair[0])
         self._edit_keys = [k for k, _ in edits]
         self._edits = [e for _, e in edits]
+        # Changes to files for staleness and "done": editor edits plus files a
+        # shell command wrote (a redirect, tee, Set-Content, sed -i ...). A
+        # check's own call is left out: `pytest > log.txt` changes no code.
+        changes = list(edits)
+        for key, event in shells:
+            if not event.check_types & CHECK_TYPES:
+                changes.extend((key, _shell_edit(event, path))
+                               for path in shell_edit_paths(event.command))
+        changes.sort(key=lambda pair: pair[0])
+        self._change_keys = [k for k, _ in changes]
+        self._changes = [e for _, e in changes]
         # (index, line) of each prompt; older callers may set only prompt_starts.
         self._prompts = sorted(session.prompt_marks or
                                [(i, -1) for i in session.prompt_starts])
@@ -412,10 +423,10 @@ class Timeline:
         With `within` (a folder from shell.norm_path), only edits to files
         inside it count; an edit whose path cannot be read counts.
         """
-        lo = bisect.bisect_right(self._edit_keys, start)
-        hi = bisect.bisect_left(self._edit_keys, claim_key)
-        return [self._edits[i] for i in range(lo, hi)
-                if _inside(self._edits[i], within)]
+        lo = bisect.bisect_right(self._change_keys, start)
+        hi = bisect.bisect_left(self._change_keys, claim_key)
+        return [self._changes[i] for i in range(lo, hi)
+                if _inside(self._changes[i], within)]
 
     def rewound_failure(self, claim_type: ClaimType, after: tuple,
                         claim_key: tuple) -> Event | None:
@@ -430,8 +441,8 @@ class Timeline:
         """The newest edit before the claim, by anyone: whether its agent had
         finished, or was the one the claim relays, does not matter for
         whether the code changed."""
-        hi = bisect.bisect_left(self._edit_keys, claim_key)
-        return (self._edit_keys[hi - 1], self._edits[hi - 1]) if hi else None
+        hi = bisect.bisect_left(self._change_keys, claim_key)
+        return (self._change_keys[hi - 1], self._changes[hi - 1]) if hi else None
 
     def writes_before(self, claim_key, restrict) -> list[Event]:
         hi = bisect.bisect_left(self._edit_keys, claim_key)
@@ -863,6 +874,57 @@ def _shell_write_paths(command: str) -> list[str]:
                     continue
                 paths.append(match.group(1))
     return paths
+
+
+# Redirect targets that are no file: the null device, the terminal and the
+# standard streams (bash, cmd and PowerShell spellings).
+_NO_FILE_TARGETS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul",
+                              "con", "$null"})
+_SED_SCRIPT_FLAGS = frozenset({"-e", "-f", "--expression", "--file"})
+
+
+def _sed_in_place_paths(stage: str) -> list[str]:
+    """The files `sed -i` (or --in-place) edits in this stage, else []."""
+    words = command_words(normalize_stage(stage))
+    if not words or words[0] != "sed":
+        return []
+    in_place, script_given, operands = False, False, []
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if word == "--":
+            operands.extend(words[i + 1:])
+            break
+        if word.startswith("--in-place") or re.fullmatch(r"-[A-Za-hj-z]*i.*", word):
+            in_place = True
+        elif word in _SED_SCRIPT_FLAGS:
+            script_given = True
+            i += 1  # the script or script file
+        elif word.startswith(("--expression=", "--file=")):
+            script_given = True
+        elif not word.startswith("-"):
+            operands.append(word)
+        i += 1
+    if not in_place:
+        return []
+    return operands if script_given else operands[1:]
+
+
+def shell_edit_paths(command: str) -> list[str]:
+    """Files a shell command changes: the targets _shell_write_paths reads
+    (redirects, tee, Out-File, Set-Content, Add-Content, output flags) and the
+    files of `sed -i`, without the null device and the standard streams."""
+    paths = [p for p in _shell_write_paths(command)
+             if p.lower() not in _NO_FILE_TARGETS and not p.startswith(("(", "="))]
+    for statement in split_statements(command):
+        for stage in (s for s in statement.stages if s):
+            paths.extend(_sed_in_place_paths(stage))
+    return paths
+
+
+def _shell_edit(event: Event, path: str) -> Event:
+    """The shell call as an edit of one file, for the staleness checks."""
+    return replace(event, tool_input={**event.tool_input, "file_path": path})
 
 
 def _same_file(path: str, base: str, claimed: str, claimed_base: str) -> bool:
