@@ -370,13 +370,49 @@ def _long_path(path: Path) -> Path | None:
     return None
 
 
+_LINK_STREAM = "work tree has a folder link whose target names a stream or attribute"
+
+
+def _stream_named(path: Path) -> bool:
+    """A Windows path with a `:` after the drive: an NTFS stream or attribute name
+    (`.git::$INDEX_ALLOCATION` opens the folder `.git`)."""
+    return os.name == "nt" and ":" in os.path.splitdrive(str(path))[1]
+
+
+def _file_id(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return (st.st_dev, st.st_ino) if st.st_ino else None
+
+
+def _reaches_git_by_identity(real: Path, git_roots: list[Path]) -> bool:
+    """`real` or a folder above it is, by file identity, a git dir or the `.git` folder
+    of its own parent, however the path spells it (stream names, short names, case)."""
+    git_ids = {i for i in map(_file_id, git_roots) if i is not None}
+    for folder in (real, *real.parents):
+        if folder.parent == folder:
+            break
+        here = _file_id(folder)
+        if here is None:
+            continue
+        if here in git_ids or here == _file_id(folder.parent / ".git"):
+            return True
+    return False
+
+
 def _refuse_link_target(real: Path, top_real: Path | None, git_roots: list[Path]) -> None:
     """A folder link git may walk into must lead inside the work tree and into no `.git`
     folder: the walk below never enters one, so a pointer found through it is unchecked.
-    The target is compared with short names spelled out (a link may name `.git` GIT~1);
-    `top_real` and `git_roots` come in with theirs already spelled out where possible."""
-    if _inside(real, git_roots):
+    The target is compared with short names spelled out (a link may name `.git` GIT~1),
+    and by file identity with the git dirs and any `.git` folder above it; a target
+    that names a stream or attribute is refused. `top_real` and `git_roots` come in
+    with their short names already spelled out where possible."""
+    if _inside(real, git_roots) or _reaches_git_by_identity(real, git_roots):
         raise GitError(_LINK_DOTGIT)
+    if _stream_named(real):
+        raise GitError(_LINK_STREAM)
     long_real = _long_path(real)
     if long_real is None:
         raise GitError(_LINK_SHORT)
