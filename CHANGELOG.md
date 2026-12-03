@@ -16,6 +16,7 @@
 - A "done" or "fixed" claim is now judged by the last test, build or type check run after the last edit, not the first: a pass followed by a failure reads CONTRADICTED, and a failure fixed by a later passing run reads VERIFIED.
 - Files a shell command writes now count as edits for staleness and for "done" claims, the same as editor-tool edits: a redirect, `tee`, `Out-File`, `Set-Content`, `Add-Content`, an output flag or `sed -i` after a passing check makes a claim with no re-run STALE. Writes to the null device or a standard stream, and a check's own log file, do not count.
 - `--fail-under N` can no longer pass on an average while a claim is false: any CONTRADICTED claim now fails the gate (exit 1, with a one-line reason on stderr), whatever the score and whatever N is. donediff has no notion of a critical claim, so every claim counts; UNVERIFIED and STALE claims still count only through the score, and the score itself is unchanged.
+- The git check also refuses a folder link or junction in the work tree that leads to a folder outside the repository (Git for Windows walks into a junction during `git status` and would open a `.git` pointer it finds there); links that stay inside the repository, such as pnpm's `node_modules` junctions, still work.
 
 ### Changed
 

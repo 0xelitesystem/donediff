@@ -340,7 +340,8 @@ def _refuse_nested_git(top: Path, roots: list[Path], read_config) -> None:
     `git status --untracked-files=all --ignored=matching` checks untracked folders
     (and ignored folders whose parent it walks) for a nested repository, and a `.git`
     file there makes git open the folder it names. The walk lists folders only: it
-    follows no link or junction, does not enter `.git` folders, opens no pointer's
+    follows no link or junction (one that leads to a folder outside the repository is
+    refused, since git walks into it), does not enter `.git` folders, opens no pointer's
     target before it is checked, and stops past MAX_TREE_ENTRIES (refused: fail closed).
     """
     pending = [top]
@@ -364,6 +365,13 @@ def _refuse_nested_git(top: Path, roots: list[Path], read_config) -> None:
                     _refuse_nested_dotgit(Path(entry.path), roots, read_config)
                 continue
             if _entry_is_link(entry):
+                # Git for Windows walks into a junction during status and reads a .git
+                # it finds there. Never walked here: refused if it leads outside.
+                real = links_spliced(Path(entry.path), junctions=True)
+                if real is None or is_remote_path(real):
+                    raise GitError(_NESTED_REMOTE)
+                if not _inside(real, roots) and os.path.isdir(real):
+                    raise GitError("work tree has a folder link that leads outside the repository")
                 continue
             try:
                 if entry.is_dir(follow_symlinks=False):
