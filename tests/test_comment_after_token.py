@@ -76,6 +76,7 @@ def test_the_same_shapes_hide_the_check_in_bash_too(tmp_path, command):
     (f"{_T} -k 5passed#", [f"{_T} -k 5passed#"]),
     (f"echo 5passed#x; {_T}", ["echo 5passed#x", _T]),
     (f"echo a1#; {_T}", ["echo a1#", _T]),
+    (f"{_T}; exit $?#x", [_T, "exit $?#x"]),
 ])
 def test_a_hash_inside_a_plain_argument_stays_text(command, stages):
     assert _stages(command) == stages

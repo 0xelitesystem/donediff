@@ -191,7 +191,8 @@ _NUMBER_LITERAL = re.compile(
     r"[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|\.[0-9]+)"
     r"(?:[lLdDuUnN]|[uU][lLsSyY])?(?:[kKmMgGtTpP][bB])?")
 _NUMBER_CHARS = frozenset("0123456789abcdefABCDEFxXlLuUnNsSyYkKmMgGtTpP.+-")
-_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:?")
+# Characters of a variable name ($s, $env:s); `$?` is no name: `exit $?#x` stays one word.
+_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:")
 
 
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
