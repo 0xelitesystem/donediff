@@ -545,7 +545,8 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                                lambda stage: kind in stage_types(stage))
         edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, folder)
         if edits_after:
-            files = {base_name(e.file_path) for e in edits_after if e.file_path}
+            files = {_EDIT_LABELS.get(e.file_path) or base_name(e.file_path)
+                     for e in edits_after if e.file_path}
             listed = ", ".join(sorted(files)[:3]) or f"{len(edits_after)} files"
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} "
@@ -922,15 +923,172 @@ def _sed_in_place_paths(stage: str) -> list[str]:
     return operands if script_given else operands[1:]
 
 
-def shell_edit_paths(command: str) -> list[str]:
+# Commands that change the files they name: cp, mv, rm and their PowerShell
+# and cmd spellings (PowerShell aliases included).
+_COPY_PROGRAMS = frozenset({"cp", "install", "copy", "copy-item", "cpi"})
+_MOVE_PROGRAMS = frozenset({"mv", "move", "move-item", "mi"})
+_REMOVE_PROGRAMS = frozenset({"rm", "del", "erase", "rd", "rmdir", "remove-item", "ri",
+                              "unlink"})
+# Their options that take a value, and the ones that name the destination.
+_WRITER_VALUE_FLAGS = frozenset({"-m", "--mode", "-o", "--owner", "-g", "--group",
+                                 "--suffix", "-filter", "-include", "-exclude",
+                                 "-credential"})
+_DESTINATION_FLAGS = frozenset({"-t", "--target-directory", "-destination"})
+_CMD_SWITCH = re.compile(r"^/[A-Za-z?]$")  # del /f, rd /s /q
+# git subcommands that rewrite files of the work tree, and the words that make
+# them read only (git stash list, git apply --check).
+_GIT_TREE_WRITERS = frozenset({"checkout", "restore", "stash", "merge", "pull", "apply"})
+_GIT_READ_ONLY = frozenset({"list", "show", "--check", "--stat", "--numstat", "--summary"})
+# An edit of a file the command does not name, or of the whole work tree. The $
+# keeps norm_path from resolving them, so they count inside any folder.
+UNKNOWN_FILE = "$(a file a one-liner wrote)"
+WORK_TREE = "$(the work tree)"
+_EDIT_LABELS = {UNKNOWN_FILE: "a file a one-liner wrote", WORK_TREE: "the work tree"}
+# Interpreter one-liners and the flag that carries their code.
+_ONE_LINER_FLAGS = {"python": ("-c",), "node": ("-e", "--eval", "-p", "--print"),
+                    "perl": ("-e", "-E"), "ruby": ("-e",), "php": ("-r",)}
+# Code that opens a file for writing, or removes, moves or copies one.
+_CODE_WRITES = re.compile(
+    r"\bopen\s*\([^,)]{0,300},\s*(?:mode\s*=\s*)?['\"][rbt]*[wax+]"
+    r"|\bmode\s*=\s*['\"][rbt]*[wax+]"
+    r"|\bopen(?:\s*\(|\s)[\w$ ]{0,40},\s*['\"]?\+?>"
+    r"|\.write_(?:text|bytes)\s*\(|\.(?:unlink|rmdir)\s*\("
+    r"|\bos\.(?:remove|unlink|rename|replace|rmdir|removedirs)\s*\("
+    r"|\bshutil\.(?:copy\w*|move|rmtree)\s*\("
+    r"|\b(?:writeFile|appendFile|unlink|rename|rm|rmdir|copyFile|cp|truncate)(?:Sync)?\s*\("
+    r"|\bcreateWriteStream\b|\bunlink\b|\bFile\.(?:write|delete|rename)\b"
+    r"|\bfile_put_contents\s*\(",
+    re.IGNORECASE)
+# PowerShell text run through Invoke-Expression that writes a file.
+_PS_WRITE_WORDS = re.compile(
+    r"\b(?:Set-Content|Add-Content|Out-File|Clear-Content|Remove-Item|Copy-Item|Move-Item"
+    r"|Rename-Item|New-Item)\b|>", re.IGNORECASE)
+
+
+def _operands(words: list[str], value_flags: frozenset[str]) -> tuple[list[str], str | None]:
+    """The operands of a cp/mv/rm-like command and its destination flag's value."""
+    operands: list[str] = []
+    destination = None
+    i = 0
+    while i < len(words):
+        word, low = words[i], words[i].lower()
+        if word == "--":
+            operands.extend(words[i + 1:])
+            break
+        if low in _DESTINATION_FLAGS and i + 1 < len(words):
+            destination = words[i + 1]
+            i += 1
+        elif low.startswith("--target-directory="):
+            destination = word.split("=", 1)[1]
+        elif low in value_flags:
+            i += 1
+        elif not (word.startswith("-") and len(word) > 1) and not _CMD_SWITCH.match(word):
+            operands.append(word)
+        i += 1
+    return operands, destination
+
+
+def _in_place_operands(words: list[str], in_place, script_flags: frozenset[str],
+                       value_flags: frozenset[str]) -> list[str]:
+    """The files perl -i or awk -i inplace edits; [] when the stage is no
+    in-place edit. The first operand is the script unless a flag gave it."""
+    edits, script_given, operands = False, False, []
+    i = 0
+    while i < len(words):
+        word = words[i]
+        taken = in_place(words, i)
+        if taken:
+            edits = True
+            i += taken
+            continue
+        if word in script_flags:
+            script_given = True
+            i += 2
+            continue
+        if word in value_flags:
+            i += 2
+            continue
+        if not word.startswith("-"):
+            operands.append(word)
+        i += 1
+    if not edits:
+        return []
+    return operands if script_given else operands[1:]
+
+
+def _perl_in_place(words: list[str], i: int) -> int:
+    return 1 if re.match(r"^-[A-Za-hj-z]*i", words[i]) else 0
+
+
+def _awk_in_place(words: list[str], i: int) -> int:
+    word = words[i]
+    if word in ("-i", "--include") and words[i + 1:i + 2] == ["inplace"]:
+        return 2
+    return 1 if word in ("-iinplace", "--include=inplace") else 0
+
+
+def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
+    """Files this stage changes by a command that names them: the destination
+    of cp, install, Copy-Item (and both sides of mv, Move-Item), the targets of
+    rm, del, Remove-Item, dd's of=, the files of perl -i and awk -i inplace;
+    WORK_TREE for patch, git apply, checkout, restore, stash, reset --hard,
+    merge and pull; UNKNOWN_FILE for an interpreter one-liner (python -c,
+    node -e, perl -e ...) or an Invoke-Expression text that writes a file."""
+    words = command_words(normalize_stage(stage))
+    if not words:
+        return []
+    head, args = words[0].lower(), words[1:]
+    if head in _COPY_PROGRAMS or head in _MOVE_PROGRAMS or head in _REMOVE_PROGRAMS:
+        operands, destination = _operands(args, _WRITER_VALUE_FLAGS)
+        if head in _REMOVE_PROGRAMS:
+            return operands
+        if head in _MOVE_PROGRAMS:
+            return operands + ([destination] if destination else [])
+        return [destination] if destination else operands[-1:]
+    if head == "dd":
+        return [w[3:] for w in args if w.startswith("of=") and len(w) > 3]
+    if head == "perl":
+        files = _in_place_operands(args, _perl_in_place, frozenset({"-e", "-E"}),
+                                   frozenset({"-I", "-M", "-m"}))
+        if files:
+            return files
+    if head in ("awk", "gawk"):
+        return _in_place_operands(args, _awk_in_place, frozenset({"-f", "--file"}),
+                                  frozenset({"-v", "-F", "--assign", "--field-separator"}))
+    if head == "patch":
+        return [] if "--dry-run" in args else [WORK_TREE]
+    if head == "git" and args:
+        sub = args[0].lower()
+        if sub == "reset":
+            return [WORK_TREE] if "--hard" in args else []
+        if sub in _GIT_TREE_WRITERS and not any(a.lower() in _GIT_READ_ONLY for a in args[1:]):
+            return [WORK_TREE]
+        return []
+    if head in _ONE_LINER_FLAGS:
+        for i, word in enumerate(args[:-1]):
+            if word in _ONE_LINER_FLAGS[head] and _CODE_WRITES.search(args[i + 1]):
+                return [UNKNOWN_FILE]
+        return []
+    if head in ("iex", "invoke-expression") and args and _depth < 2:
+        inner = " ".join(args)
+        found = shell_edit_paths(inner, _depth + 1)
+        return found or ([UNKNOWN_FILE] if _PS_WRITE_WORDS.search(inner) else [])
+    return []
+
+
+def shell_edit_paths(command: str, _depth: int = 0) -> list[str]:
     """Files a shell command changes: the targets _shell_write_paths reads
-    (redirects, tee, Out-File, Set-Content, Add-Content, output flags) and the
-    files of `sed -i`, without the null device and the standard streams."""
+    (redirects, tee, Out-File, Set-Content, Add-Content, output flags), the
+    files of `sed -i` and of the named writers (_named_writer_paths: cp, mv,
+    rm, dd, perl -i, git apply ... and interpreter one-liners), without the
+    null device and the standard streams."""
     paths = [p for p in _shell_write_paths(command)
              if p.lower() not in _NO_FILE_TARGETS and not p.startswith(("(", "="))]
     for statement in split_statements(command):
         for stage in (s for s in statement.stages if s):
             paths.extend(_sed_in_place_paths(stage))
+            paths.extend(p for p in _named_writer_paths(stage, _depth)
+                         if p.lower() not in _NO_FILE_TARGETS)
     return paths
 
 
