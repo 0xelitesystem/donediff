@@ -336,18 +336,60 @@ def _refuse_nested_dotgit(dotgit: Path, roots: list[Path], read_config) -> None:
 
 _LINK_OUTSIDE = "work tree has a folder link that leads outside the repository"
 _LINK_DOTGIT = "work tree has a folder link that leads into a .git folder"
+_LINK_SHORT = "work tree has a folder link whose target keeps a short (8.3) name"
+_SHORT_NAME = re.compile(r"~[0-9]+(?:\.|$)")  # GIT~1, PROGRA~1.TXT
+
+
+def _short_name_shape(part: str) -> bool:
+    """A path part in the shape of a Windows 8.3 short name."""
+    return bool(_SHORT_NAME.search(part))
+
+
+def _long_path(path: Path) -> Path | None:
+    """`path` with every Windows 8.3 short name (GIT~1) spelled out in full, so `.git`
+    is seen however a link names it; None when that cannot be done. Unchanged elsewhere."""
+    if os.name != "nt":
+        return path
+    try:
+        import ctypes
+        from ctypes import wintypes
+        get_long = ctypes.WinDLL("kernel32", use_last_error=True).GetLongPathNameW
+        get_long.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        get_long.restype = wintypes.DWORD
+        size = 1024
+        for _ in range(3):
+            buf = ctypes.create_unicode_buffer(size)
+            n = get_long(str(path), buf, size)
+            if n == 0:
+                return None
+            if n < size:
+                return Path(buf.value)
+            size = n + 1
+    except (OSError, AttributeError, ValueError):
+        pass
+    return None
 
 
 def _refuse_link_target(real: Path, top_real: Path | None, git_roots: list[Path]) -> None:
     """A folder link git may walk into must lead inside the work tree and into no `.git`
-    folder: the walk below never enters one, so a pointer found through it is unchecked."""
+    folder: the walk below never enters one, so a pointer found through it is unchecked.
+    The target is compared with short names spelled out (a link may name `.git` GIT~1);
+    `top_real` and `git_roots` come in with theirs already spelled out where possible."""
     if _inside(real, git_roots):
         raise GitError(_LINK_DOTGIT)
-    if top_real is None or not _inside(real, [top_real]):
-        raise GitError(_LINK_OUTSIDE)
-    rel = os.path.relpath(os.path.normcase(str(real)), os.path.normcase(str(top_real)))
-    if any(_is_dotgit(part) for part in Path(rel).parts):
+    long_real = _long_path(real)
+    if long_real is None:
+        raise GitError(_LINK_SHORT)
+    if _inside(long_real, git_roots):
         raise GitError(_LINK_DOTGIT)
+    if top_real is None or not _inside(long_real, [top_real]):
+        raise GitError(_LINK_OUTSIDE)
+    rel = os.path.relpath(os.path.normcase(str(long_real)), os.path.normcase(str(top_real)))
+    parts = Path(rel).parts
+    if any(_is_dotgit(part) for part in parts):
+        raise GitError(_LINK_DOTGIT)
+    if os.name == "nt" and any(_short_name_shape(part) for part in parts):
+        raise GitError(_LINK_SHORT)
 
 
 def _refuse_nested_git(top: Path, roots: list[Path], read_config,
@@ -750,8 +792,11 @@ class GitRepo:
         git_roots = [r for r in (links_spliced(p, junctions=True) for p in self._gitdirs)
                      if r is not None]
         roots = ([top_real] if top_real is not None else []) + git_roots
+        # A link's target is compared with short names spelled out: these sides too.
+        link_top = (_long_path(top_real) or top_real) if top_real is not None else None
+        link_git_roots = git_roots + [r for r in map(_long_path, git_roots) if r is not None]
         try:
-            _refuse_nested_git(top, roots, self._read_config_file, top_real, git_roots)
+            _refuse_nested_git(top, roots, self._read_config_file, link_top, link_git_roots)
         except GitError as exc:
             self.reason = str(exc)  # a refused repository is never run again
             raise
