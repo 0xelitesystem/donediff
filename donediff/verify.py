@@ -357,13 +357,18 @@ class Timeline:
         self._edit_keys = [k for k, _ in edits]
         self._edits = [e for _, e in edits]
         # Changes to files for staleness and "done": editor edits plus files a
-        # shell command wrote (a redirect, tee, Set-Content, sed -i ...). A
-        # check's own call is left out: `pytest > log.txt` changes no code.
+        # shell command wrote (a redirect, tee, Set-Content, sed -i ...). In a
+        # check's own call only writes after its last check statement count,
+        # keyed just after the run: `pytest > log.txt` changes no code, but
+        # `pytest && echo x > app.py` changes app.py after the tests passed.
         changes = list(edits)
         for key, event in shells:
             if not event.check_types & CHECK_TYPES:
                 changes.extend((key, _shell_edit(event, path))
                                for path in shell_edit_paths(event.command))
+            else:
+                changes.extend((key + (1,), _shell_edit(event, path))
+                               for path in shell_edit_paths(_after_last_check(event.command)))
         changes.sort(key=lambda pair: pair[0])
         self._change_keys = [k for k, _ in changes]
         self._changes = [e for _, e in changes]
@@ -927,6 +932,18 @@ def shell_edit_paths(command: str) -> list[str]:
         for stage in (s for s in statement.stages if s):
             paths.extend(_sed_in_place_paths(stage))
     return paths
+
+
+def _after_last_check(command: str) -> str:
+    """The text of `command` after the statement that holds its last check
+    stage (and that statement's operator); '' when no stage is a check.
+    Writes up to and including that statement (a check's own log file, a
+    `| tee` of its output, a fix before the run) change nothing after it."""
+    last = None
+    for statement in split_statements(command):
+        if any(stage_types(s) & CHECK_TYPES for s in statement.stages if s):
+            last = statement
+    return "" if last is None else command[last.end + len(last.op):]
 
 
 def _shell_edit(event: Event, path: str) -> Event:
