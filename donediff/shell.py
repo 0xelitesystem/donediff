@@ -73,14 +73,17 @@ def split_statements(command: str) -> list[Statement]:
     buf: list[str] = []
     heredocs: list[tuple[str, bool]] = []
     started = False  # the current stage has a non-blank character
+    last_blank = -1  # index in buf of the last space or tab between words, -1 for none
+    args = False  # a word stands before last_blank: the current word is an argument
     stmt_start = 0
     i, n = 0, len(command)
 
     def end_stage() -> None:
-        nonlocal started
+        nonlocal started, last_blank, args
         stages.append("".join(buf).strip())
         buf.clear()
         started = False
+        last_blank, args = -1, False
 
     def end_statement(op: str, at: int) -> None:
         nonlocal stages, stmt_start
@@ -93,7 +96,8 @@ def split_statements(command: str) -> list[Statement]:
 
     while i < n:
         ch = command[i]
-        if ch == "<" and command.startswith("<#", i) and _word_start(buf, started):
+        if ch == "<" and command.startswith("<#", i) \
+                and _word_start(buf, started, last_blank, args):
             # A PowerShell block comment <# ... #> is skipped whole.
             close = command.find("#>", i + 2)
             i = n if close < 0 else close + 2
@@ -147,10 +151,9 @@ def split_statements(command: str) -> list[Statement]:
                         break
             heredocs.clear()
             continue
-        if ch == "#" and _word_start(buf, started):
-            # An unquoted # that starts a word (at the start of a stage, after a
-            # space or tab, a bracket or a closing quote) starts a comment to the
-            # end of the line.
+        if ch == "#" and _word_start(buf, started, last_blank, args):
+            # An unquoted # that starts a word or follows the end of a token (see
+            # _word_start) starts a comment to the end of the line.
             eol = command.find("\n", i)
             i = n if eol < 0 else eol
             continue
@@ -171,6 +174,10 @@ def split_statements(command: str) -> list[Statement]:
             end_statement("&", i)
             i += 1
             continue
+        if ch in " \t":
+            if started:
+                args = True
+            last_blank = len(buf)
         buf.append(ch)
         if not ch.isspace():
             started = True
@@ -179,20 +186,52 @@ def split_statements(command: str) -> list[Statement]:
     return statements
 
 
-def _word_start(buf: list[str], started: bool) -> bool:
+# PowerShell number literals: 1, 1.5e3, 0x1F, 10kb, 7L, 2.5d.
+_NUMBER_LITERAL = re.compile(
+    r"[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|\.[0-9]+)"
+    r"(?:[lLdDuUnN]|[uU][lLsSyY])?(?:[kKmMgGtTpP][bB])?")
+_NUMBER_CHARS = frozenset("0123456789abcdefABCDEFxXlLuUnNsSyYkKmMgGtTpP.+-")
+_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:?")
+
+
+def _word_start(buf: list[str], started: bool, last_blank: int = -1,
+                args: bool = False) -> bool:
     """True when a `#` or `<#` next would start a comment: at the start of the stage,
     after a space or tab, right after `(`, `)`, `{` (not `${`) or `}`, or right after
-    a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment)."""
+    a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment).
+
+    PowerShell also ends a token at `]`, after a `$name` and after a number literal,
+    and the shell is not known here, so this fails closed: a `#` right after any of
+    those starts a comment, and so does a `#` inside the first word of a stage. Only a
+    `#` inside a plain argument word that began after a space or tab stays text
+    (`-k a#b`, `5passed#`, `${#x}`, `$#`). `last_blank` is the index in `buf` of the
+    last space or tab between words, `args` whether a word stands before it. Each
+    look back stops at a `#` or at the start of the word, so a line stays linear."""
     if not started:
         return True
     if not buf:
         return False
     last = buf[-1]
-    if last in (" ", "\t", "(", ")", "}"):
+    if last in (" ", "\t", "(", ")", "}", "]"):
         return True
     if last == "{":
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
-    return len(last) >= 2 and last[0] == last[-1] and last[0] in "'\""
+    if len(last) >= 2 and last[0] == last[-1] and last[0] in "'\"":
+        return True
+    if last_blank < 0 or not args:
+        return True  # inside the first word of a stage: fail closed
+    begin = last_blank + 1  # the current word is buf[begin:]
+    j = len(buf) - 1
+    while j >= begin and buf[j] in _NAME_CHARS:
+        j -= 1
+    if j < len(buf) - 1 and j >= begin and buf[j] == "$":
+        return True  # $name# or $env:name#
+    j = len(buf) - 1
+    while j >= begin and buf[j] in _NUMBER_CHARS:
+        j -= 1
+    if j < begin:
+        return bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
+    return False
 
 
 def _unquote(word: str) -> str:
