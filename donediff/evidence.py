@@ -1002,6 +1002,25 @@ _FUNC_BODY_DEF = re.compile(
 _BODY_ENDS = re.compile(r"(?<![\w$.-])(?:exit|return|exec|break|logout)(?![\w-])",
                         re.IGNORECASE)
 _BODY_WORD = re.compile(r"[^\s(){};|&]+")
+# Words that run text as code: bash eval, source, a shell given -c; PowerShell iex,
+# Invoke-Expression, Invoke-Command, [scriptblock]::Create and the like. When a call
+# has one, its quoted text may run, so an exit word in quotes counts too.
+_TEXT_RUNNERS = re.compile(
+    r"(?<![\w$.-])(?:eval|source|bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|icm|"
+    r"invoke-command|start-job)(?![\w-])", re.IGNORECASE)
+
+
+def _exit_word_in(stage: str, blank: str, runs_text: bool) -> str:
+    """The first word in `stage` that may end the call when its code runs (an exit,
+    return, break, logout or exec word, or [Environment]::Exit), wherever it sits:
+    in a block, a function body or a script block, and in quoted text when the call
+    runs text as code. "" when there is none."""
+    text = stage if runs_text else blank
+    match = _BODY_ENDS.search(text)
+    env = _PS_ENV_EXIT.search(text)
+    if env and (match is None or env.start() < match.start()):
+        return "[Environment]::Exit"
+    return match.group().lower() if match else ""
 
 
 def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
@@ -1047,7 +1066,8 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     ForEach-Object block), behind `&&` or `||` (a group that follows one
     counts too), or after an exit or return earlier in the same call (or an
     `exec <command>`, or a `break` or `continue` outside any loop or block,
-    which ends a PowerShell script). Returns
+    which ends a PowerShell script; fail closed, any exit, return, break, logout
+    or exec word earlier in the call counts, see _exit_word_in). Returns
     the reason for the first such stage when no check stage is free of all
     three (a call that also runs the check plainly has run it), else None.
     This is a linear scan, not a shell: a check it cannot place counts as
@@ -1063,6 +1083,8 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     exited = ""
     reason = None
     ending, bodies = _ending_functions(command)
+    unquoted = _QUOTED_TEXT.sub(" ", command)
+    runs_text = bool(_TEXT_RUNNERS.search(unquoted) or _PS_GENERATED.search(unquoted))
     for pos, statement in enumerate(statements):
         prev_op = statements[pos - 1].op if pos else ""
         behind = prev_op in ("&&", "||")
@@ -1136,6 +1158,11 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                             exited = "[Environment]::Exit"
                         elif words and words[0].lower() in ending:
                             exited = words[0]
+                if not exited:
+                    # Fail closed: the exit may be reached in ways not followed here
+                    # (eval f, $x, & $f, $f.Invoke(), Invoke-Command, the function:
+                    # drive), so any such word before the check counts.
+                    exited = _exit_word_in(stage, blank, runs_text)
     return reason
 
 

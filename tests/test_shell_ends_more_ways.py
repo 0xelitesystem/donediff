@@ -4,8 +4,9 @@ PowerShell `[Environment]::Exit(0)` ends the process at once, and a function the
 same call defines with an exit, return, exec or break in its body, called before
 the check, may end the call there: `f() { exit 0; }; f; <check>` never runs the
 check. A check after either counts as run only when its output shows a summary no
-other command in the call could have printed. A function that is only defined,
-or called after the check, changes nothing.
+other command in the call could have printed. A function called after the check
+changes nothing; one only defined before it now counts too (see
+test_any_exit_word_before_check.py: any exit word before the check fails closed).
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -71,8 +72,6 @@ def test_the_shell_ending_first_is_seen(command):
 
 @pytest.mark.parametrize("command, tool", [
     (f"f() {{ echo hi; }}; f; {_T}", "Bash"),
-    (f"f() {{ exit 0; }}; {_T}", "Bash"),
-    (f"g() {{ exit 0; }}; f() {{ echo hi; }}; f; {_T}", "Bash"),
     (f"echo '[Environment]::Exit(0)'; {_T}", "Bash"),
     (f"function f {{ Write-Output hi }}; f; {_T}", "PowerShell"),
     (f"Write-Output 'f() {{ exit 0; }}; f'; {_T}", "PowerShell"),
