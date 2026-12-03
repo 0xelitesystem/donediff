@@ -1079,6 +1079,32 @@ _PS_PATH_WRITERS = frozenset({"sc", "ac", "clc", "clear-content", "new-item", "n
 _PS_VALUE_FLAGS = frozenset({"-value", "-itemtype", "-type", "-encoding", "-stream",
                              "-delimiter", "-filter", "-include", "-exclude", "-credential"})
 _RENAMERS = frozenset({"rename-item", "rni", "ren", "rename"})
+# Package managers that start a program from the project's packages, and the
+# subcommand words that come first: yarn prettier, yarn exec, pnpm exec, pnpm dlx, bun x.
+_RUNNER_SUBCOMMANDS = {"yarn": ("exec", "dlx", "run"), "pnpm": ("exec", "dlx"), "bun": ("x",)}
+# .NET file calls that change files: [System.IO.File]::WriteAllText('a.py', ...),
+# Append*, Copy, Move, Delete, Replace; group 2 and 3 are the first two quoted paths.
+_IO_FILE_CALL = re.compile(
+    r"\[\s*(?:system\s*\.\s*)?io\s*\.\s*file\s*\]\s*::\s*"
+    r"(write\w*|append\w*|copy|move|delete|replace)\s*\(\s*"
+    r"('[^']*'|\"[^\"]*\")?(?:\s*,\s*('[^']*'|\"[^\"]*\"))?", re.IGNORECASE)
+# git rm and git mv forms that change nothing in the work tree.
+_GIT_DRY_RUN = re.compile(r"--cached|--dry-run|-[A-Za-z]*n[A-Za-z]*")
+
+
+def _io_file_paths(stage: str) -> list[str]:
+    """Files a [System.IO.File]:: call in the stage changes; UNKNOWN_FILE when the
+    first path is not quoted text (a variable)."""
+    paths: list[str] = []
+    for match in _IO_FILE_CALL.finditer(stage):
+        first, second = match.group(2), match.group(3)
+        if not first:
+            paths.append(UNKNOWN_FILE)
+            continue
+        paths.append(first[1:-1])
+        if second and match.group(1).lower() in ("copy", "move", "replace"):
+            paths.append(second[1:-1])
+    return paths
 
 
 def _flag_value(words: list[str], names: tuple[str, ...]) -> str | None:
@@ -1103,6 +1129,13 @@ def _joined(folder: str, name: str) -> str:
 
 def _fixer_paths(head: str, args: list[str]) -> list[str]:
     """WORK_TREE for a formatter or fixer run that rewrites files, else []."""
+    if head in _RUNNER_SUBCOMMANDS and args:
+        if args[0].lower() in _RUNNER_SUBCOMMANDS[head]:
+            args = args[1:]
+        elif head != "yarn":  # pnpm and bun need exec, dlx or x
+            args = []
+        if args:
+            head, args = args[0].lower(), args[1:]
     if head in _PACKAGE_RUNNERS and args:
         head, args = args[0].lower(), args[1:]
     if head in ("python", "python3", "py") and args[:1] == ["-m"] and len(args) > 1:
@@ -1140,6 +1173,8 @@ def _archive_paths(head: str, args: list[str]) -> list[str] | None:
     if head in ("expand-archive",):
         folder = _flag_value(args, ("-destinationpath", "-destination"))
         return [folder] if folder else [WORK_TREE]
+    if head in ("7z", "7za", "7zr"):
+        return [WORK_TREE] if args and args[0].lower() in ("x", "e") else []
     return None
 
 
@@ -1148,12 +1183,19 @@ def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
     of cp, install, Copy-Item (and both sides of mv, Move-Item), the targets of
     rm, del, Remove-Item, dd's of=, the files of perl -i and awk -i inplace;
     WORK_TREE for patch, git apply, checkout, restore, stash, reset --hard,
-    merge and pull; UNKNOWN_FILE for an interpreter one-liner (python -c,
-    node -e, perl -e ...) or an Invoke-Expression text that writes a file."""
+    merge and pull, git mv and git rm (not --cached), 7z x and e, pre-commit run;
+    the paths of a [System.IO.File]:: write, copy, move, delete or replace call;
+    UNKNOWN_FILE for an interpreter one-liner (python -c, node -e, perl -e ...),
+    such a call on a path not quoted, or an Invoke-Expression text that writes a file."""
+    io_file = _io_file_paths(stage) if "::" in stage else []
+    if io_file:
+        return io_file
     words = command_words(normalize_stage(stage))
     if not words:
         return []
     head, args = words[0].lower(), words[1:]
+    if head == "pre-commit":
+        return [WORK_TREE] if args[:1] == ["run"] else []
     if head in _COPY_PROGRAMS or head in _MOVE_PROGRAMS or head in _REMOVE_PROGRAMS:
         operands, destination = _operands(args, _WRITER_VALUE_FLAGS)
         if head in _REMOVE_PROGRAMS:
@@ -1177,6 +1219,8 @@ def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
         sub = args[0].lower()
         if sub == "reset":
             return [WORK_TREE] if "--hard" in args else []
+        if sub in ("mv", "rm"):  # not git rm --cached, -n or --dry-run
+            return [] if any(_GIT_DRY_RUN.fullmatch(a) for a in args[1:]) else [WORK_TREE]
         if sub in _GIT_TREE_WRITERS and not any(a.lower() in _GIT_READ_ONLY for a in args[1:]):
             return [WORK_TREE]
         return []
