@@ -1077,3 +1077,85 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                 elif _exec_replaces_shell(stage):
                     exited = "exec"
     return reason
+
+
+# -- a call that redefines the check's own program -----------------------------
+
+# Words that may sit before a definition or a command without changing it.
+_LEAD_WORDS = frozenset({"do", "then", "else", "elif", "time", "!", "&", "{", "("})
+_ALIAS_SETTERS = frozenset({"set-alias", "new-alias", "sal", "nal"})
+_ALIAS_VALUE_FLAGS = frozenset({"-value", "-description", "-option", "-scope"})
+_PS_SCOPE = re.compile(r"^(?:global|script|local|private):", re.IGNORECASE)
+_PAREN_NAME = re.compile(r"^([^\s(){}]+)\(\)")
+
+
+def _stage_words(stage: str) -> list[str]:
+    """The stage's words, quotes removed, without the leading words that
+    only shape control flow (`then`, `do`, `{` ...) and env assignments."""
+    words = command_words(stage.strip().lstrip("({!& \t"))
+    while words and (words[0].lower() in _LEAD_WORDS or _ASSIGNMENT_WORD.match(words[0])):
+        words = words[1:]
+    return words
+
+
+def _defined_name(words: list[str]) -> str | None:
+    """The command name a stage defines (a function, filter or alias), else None."""
+    if not words:
+        return None
+    first = words[0].lower()
+    if first in ("function", "filter") and len(words) > 1:
+        name = re.split(r"[({]", words[1], maxsplit=1)[0]
+        return _PS_SCOPE.sub("", name).lower() or None
+    match = _PAREN_NAME.match(words[0])
+    if match:
+        return match.group(1).lower()
+    if len(words) > 1 and words[1].startswith("()"):
+        return first
+    if first in _ALIAS_SETTERS:
+        rest = words[1:]
+        for i, word in enumerate(rest):
+            if word.lower() in ("-name", "-n") and i + 1 < len(rest):
+                return rest[i + 1].lower()
+        i = 0
+        while i < len(rest):
+            if rest[i].lower() in _ALIAS_VALUE_FLAGS:
+                i += 2
+            elif rest[i].startswith("-"):
+                i += 1
+            else:
+                return rest[i].lower()
+        return None
+    if first == "alias":
+        for word in words[1:]:
+            if "=" in word and not word.startswith("-"):
+                return word.split("=", 1)[0].lower()
+    return None
+
+
+def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
+    """Why no check stage of `command` ran its real program, else None.
+
+    The call defines a function, filter or alias (bash `name()` or `function
+    name`; PowerShell `function`, `filter`, Set-Alias, New-Alias, sal, nal;
+    `alias name=`) with the name every check stage starts: `python() { echo
+    '5 passed'; }; python -m pytest` runs the function, not the tests. A check
+    stage started through `command`, `env`, a path or another name is left
+    alone, and so is a call where any check stage starts a name it does not
+    define.
+    """
+    if not command:
+        return None
+    wanted = {kind} if kind is not None else CHECK_TYPES
+    stages = [s for st in split_statements(command) for s in st.stages if s]
+    names = {name for name in (_defined_name(_stage_words(s)) for s in stages) if name}
+    if not names:
+        return None
+    found = None
+    for stage in stages:
+        words = _stage_words(stage)
+        if stage_types(stage) & wanted and not _defined_name(words):
+            head = words[0].lower() if words else ""
+            if head not in names:
+                return None  # this check stage starts its real program
+            found = found or head
+    return f"the call redefines `{found}`" if found else None

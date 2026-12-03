@@ -21,6 +21,7 @@
 - Names such as `EAST_ASIA_PACIFIC_REGION` stay readable in reports: after an underscore, `AKIA` and `ASIA` are masked only in an AWS key id's real shape (the prefix and 16 capitals or digits).
 - A check hidden behind a comment no longer counts as run: an unquoted `#` that starts a word (at the start of a command or after a space or tab) now starts a comment to the end of the line, as in the shell, so in `echo '5 passed' # ; pytest` only the echo runs. A PowerShell `<# ... #>` block is skipped whole; `$#`, `${#x}` and `a#b` stay text.
 - A check after `exec <command>` (the shell becomes that command, so nothing after it runs) or after a PowerShell `break` or `continue` outside any loop, switch or trap (which ends the script) is now treated like a check after `exit`: it counts as run only when its output shows a result summary no other command in the call could have printed. `exec` with only redirections, such as `exec 2>&1`, and a `break` inside a loop keep the shell going and change nothing.
+- A check whose program the same call redefines is no longer read as a passing run: when the call defines a function, filter or alias with the name the check starts (bash `python() { ... }` or `function python`, PowerShell `function`, `filter`, `Set-Alias`, `New-Alias`, `sal` or `nal`, or `alias python=`), the function ran, not the check, and the claim is UNVERIFIED whatever the output shows.
 
 ### Changed
 

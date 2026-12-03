@@ -46,8 +46,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    CHECK_TYPES, commit_subjects, masked_exit, masking, skipped_check, stage_types,
-    zero_exit_trap,
+    CHECK_TYPES, commit_subjects, masked_exit, masking, redefined_check, skipped_check,
+    stage_types, zero_exit_trap,
 )
 from .gitstate import GitError, GitRepo
 from .models import (
@@ -280,9 +280,16 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
 
     A summary counts (a pass marker, a passed count or a failure marker) unless
     another statement in the call could print one: anything but the quiet
-    shapes of _quiet_statement."""
+    shapes of _quiet_statement.
+
+    A check stage whose program the same call redefines (a function or
+    alias, evidence.redefined_check) never ran, whatever the output shows."""
     if kind is not None and kind not in CHECK_TYPES:
         return None  # a deploy, commit or push is judged as before
+    redefined = redefined_check(run.command, kind) if run.command else None
+    if redefined:
+        # The function or alias ran, not the check: its output proves nothing.
+        return f"{redefined}, so the check itself never ran"
     why = skipped_check(run.command, kind) if run.command else None
     if why is None:
         return None
