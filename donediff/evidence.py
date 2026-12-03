@@ -989,6 +989,55 @@ def _first_word(text: str) -> str:
     return match.group().lower() if match else ""
 
 
+MAX_FUNCTIONS = 50  # function definitions followed per call; past that, all may end it
+# PowerShell [Environment]::Exit(n) ends the process wherever it stands.
+_PS_ENV_EXIT = re.compile(r"\[\s*(?:system\s*\.\s*)?environment\s*\]\s*::\s*exit\s*\(",
+                          re.IGNORECASE)
+# A function definition with a { } body: bash `name() {`, `function name {`,
+# `function name() {`; PowerShell `function name {`, `function name($x) {`, `filter name {`.
+_FUNC_BODY_DEF = re.compile(
+    r"(?:^|(?<=[\s;&|(){}]))(?:(?:function|filter)\s+([^\s(){};|&]+)\s*(?:\([^()]*\)\s*)?"
+    r"|([A-Za-z_][\w.:-]*)\s*\(\s*\)\s*)\{", re.IGNORECASE)
+# Words in a function body that may end the call when the function runs.
+_BODY_ENDS = re.compile(r"(?<![\w$.-])(?:exit|return|exec|break|logout)(?![\w-])",
+                        re.IGNORECASE)
+_BODY_WORD = re.compile(r"[^\s(){};|&]+")
+
+
+def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
+    """The names (lowercased) of the functions `command` defines whose body may
+    end the call: an exit, return, exec, break or [Environment]::Exit in it, or a
+    call to such a function; and the span of every function body."""
+    blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), command)
+    closer: dict[int, int] = {}  # each { to just past its }, in one pass
+    opened: list[int] = []
+    for i, ch in enumerate(blank):
+        if ch == "{":
+            opened.append(i)
+        elif ch == "}" and opened:
+            closer[opened.pop()] = i + 1
+    bodies: dict[str, list[str]] = {}
+    spans: list[tuple[int, int]] = []
+    for match in _FUNC_BODY_DEF.finditer(blank):
+        name = _PS_SCOPE.sub("", match.group(1) or match.group(2)).lower()
+        end = closer.get(match.end() - 1, len(blank))
+        spans.append((match.end(), end))
+        bodies.setdefault(name, []).append(blank[match.end():end])
+    if len(spans) > MAX_FUNCTIONS:
+        return set(bodies), spans  # too many to follow: any of them may end the call
+    ending = {name for name, texts in bodies.items()
+              if any(_BODY_ENDS.search(t) or _PS_ENV_EXIT.search(t) for t in texts)}
+    grew = True
+    while grew:
+        grew = False
+        for name, texts in bodies.items():
+            if name not in ending and any(w.lower() in ending for t in texts
+                                          for w in _BODY_WORD.findall(t)):
+                ending.add(name)
+                grew = True
+    return ending, spans
+
+
 def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     """How the shell may have skipped every check stage of `command`, else None.
 
@@ -1013,9 +1062,11 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     header = False  # the last stage was a PowerShell block header with its { on the next line
     exited = ""
     reason = None
+    ending, bodies = _ending_functions(command)
     for pos, statement in enumerate(statements):
         prev_op = statements[pos - 1].op if pos else ""
         behind = prev_op in ("&&", "||")
+        in_body = any(start <= statement.start < end for start, end in bodies)
         for k, stage in enumerate(s for s in statement.stages if s):
             blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
             match = _FIRST_WORD.search(blank.lstrip(" \t!"))
@@ -1076,6 +1127,15 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                     exited = norm.split()[0].lower()
                 elif _exec_replaces_shell(stage):
                     exited = "exec"
+                elif not in_body:
+                    # [Environment]::Exit(0), or a call to a function of this call
+                    # that may end it (`f() { exit 0; }; f`); a definition is no call.
+                    words = _stage_words(stage)
+                    if not _defined_name(words):
+                        if _PS_ENV_EXIT.search(blank):
+                            exited = "[Environment]::Exit"
+                        elif words and words[0].lower() in ending:
+                            exited = words[0]
     return reason
 
 

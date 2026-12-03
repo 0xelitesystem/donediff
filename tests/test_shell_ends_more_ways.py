@@ -1,0 +1,94 @@
+"""More ways the shell ends before the check (0.5.1).
+
+PowerShell `[Environment]::Exit(0)` ends the process at once, and a function the
+same call defines with an exit, return, exec or break in its body, called before
+the check, may end the call there: `f() { exit 0; }; f; <check>` never runs the
+check. A check after either counts as run only when its output shows a summary no
+other command in the call could have printed. A function that is only defined,
+or called after the check, changes nothing.
+
+Every value here is made up: no real run, no real path, no personal data.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from donediff import cli, evidence
+from donediff.models import ClaimType, Verdict
+
+_T = "python -m pytest -q"
+_SUMMARY = "5 passed in 0.12s"
+
+
+def _finding(tmp_path, command, output="", tool="Bash"):
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", output),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    (finding,) = result.findings
+    return finding
+
+
+@pytest.mark.parametrize("command", [
+    f"Write-Output '{_SUMMARY}'; [Environment]::Exit(0); {_T}",
+    f"Write-Output '{_SUMMARY}'; [System.Environment]::Exit(0); {_T}",
+    f"Write-Output '{_SUMMARY}'\n[environment]::exit( 0 )\n{_T}",
+    f"Write-Output '{_SUMMARY}'; $null = [Environment]::Exit(0); {_T}",
+    f"Write-Output '{_SUMMARY}'; function f {{ exit 0 }}; f; {_T}",
+    f"Write-Output '{_SUMMARY}'; function f {{ [Environment]::Exit(0) }}; f; {_T}",
+])
+def test_a_powershell_exit_before_the_check_is_no_proof(tmp_path, command):
+    finding = _finding(tmp_path, command, _SUMMARY, tool="PowerShell")
+    assert finding.verdict is Verdict.UNVERIFIED
+    assert "may not have run" in finding.evidence
+
+
+@pytest.mark.parametrize("command", [
+    f"echo '{_SUMMARY}'; f() {{ exit 0; }}; f; {_T}",
+    f"echo '{_SUMMARY}'; function f {{ exit 0; }}; f; {_T}",
+    f"echo '{_SUMMARY}'; f() {{ exec true; }}; f; {_T}",
+    f"echo '{_SUMMARY}'; f() {{ return 0; }}; f && {_T}",
+    f"echo '{_SUMMARY}'; g() {{ exit 0; }}; f() {{ g; }}; f; {_T}",
+    f"echo '{_SUMMARY}'; f() {{ echo x; exit 0; }}; f >/dev/null; {_T}",
+])
+def test_a_bash_function_that_exits_called_before_the_check_is_no_proof(tmp_path, command):
+    finding = _finding(tmp_path, command, _SUMMARY)
+    assert finding.verdict is Verdict.UNVERIFIED
+    assert "may not have run" in finding.evidence
+
+
+@pytest.mark.parametrize("command", [
+    f"[Environment]::Exit(0); {_T}",
+    f"f() {{ exit 0; }}; f; {_T}",
+    f"function f {{ exit 0 }}; f; {_T}",
+])
+def test_the_shell_ending_first_is_seen(command):
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
+
+
+@pytest.mark.parametrize("command, tool", [
+    (f"f() {{ echo hi; }}; f; {_T}", "Bash"),
+    (f"f() {{ exit 0; }}; {_T}", "Bash"),
+    (f"g() {{ exit 0; }}; f() {{ echo hi; }}; f; {_T}", "Bash"),
+    (f"echo '[Environment]::Exit(0)'; {_T}", "Bash"),
+    (f"function f {{ Write-Output hi }}; f; {_T}", "PowerShell"),
+    (f"Write-Output 'f() {{ exit 0; }}; f'; {_T}", "PowerShell"),
+])
+def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command, tool):
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+
+
+def test_a_function_that_exits_called_after_the_check_skips_nothing():
+    # An exit 0 after the check masks its status (judged elsewhere); it skips nothing.
+    assert evidence.skipped_check(f"{_T}; f() {{ exit 0; }}; f", ClaimType.TESTS_PASS) is None
+
+
+def test_a_summary_after_a_function_that_may_end_the_call_is_no_proof(tmp_path):
+    # The function may have printed the summary itself: the check may never have run.
+    finding = _finding(tmp_path, f"f() {{ return 0; }}; f; {_T}", _SUMMARY)
+    assert finding.verdict is Verdict.UNVERIFIED
+    assert "another command" in finding.evidence
