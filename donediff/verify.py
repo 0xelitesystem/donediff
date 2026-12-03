@@ -371,6 +371,10 @@ class Timeline:
             else:
                 changes.extend((key + (1,), _shell_edit(event, path))
                                for path in shell_edit_paths(_after_last_check(event.command)))
+                # A check that fixes as it runs (ruff check --fix, eslint --fix)
+                # changed files after every earlier run, not after its own.
+                changes.extend((key[:-1] + (key[-1] - 0.5,), _shell_edit(event, path))
+                               for path in fixer_edit_paths(event.command))
         changes.sort(key=lambda pair: pair[0])
         self._change_keys = [k for k, _ in changes]
         self._changes = [e for _, e in changes]
@@ -939,8 +943,10 @@ _DESTINATION_FLAGS = frozenset({"-t", "--target-directory", "-destination"})
 _CMD_SWITCH = re.compile(r"^/[A-Za-z?]$")  # del /f, rd /s /q
 # git subcommands that rewrite files of the work tree, and the words that make
 # them read only (git stash list, git apply --check).
-_GIT_TREE_WRITERS = frozenset({"checkout", "restore", "stash", "merge", "pull", "apply"})
-_GIT_READ_ONLY = frozenset({"list", "show", "--check", "--stat", "--numstat", "--summary"})
+_GIT_TREE_WRITERS = frozenset({"checkout", "restore", "stash", "merge", "pull", "apply",
+                               "switch", "rebase", "cherry-pick", "revert", "am"})
+_GIT_READ_ONLY = frozenset({"list", "show", "--check", "--stat", "--numstat", "--summary",
+                            "--help", "-h", "--show-current-patch"})
 # An edit of a file the command does not name, or of the whole work tree. The $
 # keeps norm_path from resolving them, so they count inside any folder.
 UNKNOWN_FILE = "$(a file a one-liner wrote)"
@@ -1029,6 +1035,96 @@ def _awk_in_place(words: list[str], i: int) -> int:
     return 1 if word in ("-iinplace", "--include=inplace") else 0
 
 
+# Formatters and fixers that rewrite files: the flags that make them write, or
+# (for the ones that write by default) the flags that keep them read only.
+_FIXER_WRITE_FLAGS = {
+    "prettier": ("--write", "-w"), "eslint": ("--fix",), "gofmt": ("-w",),
+    "autopep8": ("-i", "--in-place"), "clang-format": ("-i",), "stylelint": ("--fix",),
+    "standard": ("--fix",), "ruff": ("--fix",),
+    "biome": ("--write", "--apply", "--fix", "--apply-unsafe"),
+}
+_FORMATTER_READ_ONLY = {
+    "black": ("--check", "--diff"), "isort": ("--check", "--check-only", "-c", "--diff"),
+    "rustfmt": ("--check",), "yapf": ("--diff", "-d"),
+}
+# Subcommands that format in place unless told to check: ruff format, cargo fmt,
+# cargo fix, cargo clippy --fix, go fmt, go fix, dotnet format, terraform fmt.
+_FORMAT_SUBCOMMANDS = {
+    ("ruff", "format"): ("--check", "--diff"), ("cargo", "fmt"): ("--check",),
+    ("cargo", "fix"): (), ("go", "fmt"): (), ("go", "fix"): (),
+    ("dotnet", "format"): ("--verify-no-changes",), ("terraform", "fmt"): ("-check",),
+}
+_PACKAGE_RUNNERS = frozenset({"npx", "bunx", "pnpx"})
+# PowerShell writers that take the path first: Set-Content, Add-Content and
+# Clear-Content aliases, New-Item, and their options that take a value.
+_PS_PATH_WRITERS = frozenset({"sc", "ac", "clc", "clear-content", "new-item", "ni"})
+_PS_VALUE_FLAGS = frozenset({"-value", "-itemtype", "-type", "-encoding", "-stream",
+                             "-delimiter", "-filter", "-include", "-exclude", "-credential"})
+_RENAMERS = frozenset({"rename-item", "rni", "ren", "rename"})
+
+
+def _flag_value(words: list[str], names: tuple[str, ...]) -> str | None:
+    """The value of the first option named in `names` (`-d out`, `--directory=out`)."""
+    for i, word in enumerate(words):
+        low = word.lower()
+        if low in names and i + 1 < len(words):
+            return words[i + 1]
+        for name in names:
+            if name.startswith("--") and low.startswith(name + "="):
+                return word.split("=", 1)[1]
+    return None
+
+
+def _joined(folder: str, name: str) -> str:
+    """`name` inside `folder`, with the folder's own separator."""
+    if not folder or folder in (".", "./"):
+        return name
+    sep = "\\" if "\\" in folder and "/" not in folder else "/"
+    return folder.rstrip("\\/") + sep + name
+
+
+def _fixer_paths(head: str, args: list[str]) -> list[str]:
+    """WORK_TREE for a formatter or fixer run that rewrites files, else []."""
+    if head in _PACKAGE_RUNNERS and args:
+        head, args = args[0].lower(), args[1:]
+    if head in ("python", "python3", "py") and args[:1] == ["-m"] and len(args) > 1:
+        head, args = args[1].lower(), args[2:]
+    flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
+    if head in _FIXER_WRITE_FLAGS:
+        if flags & set(_FIXER_WRITE_FLAGS[head]):
+            return [WORK_TREE]
+    if head in _FORMATTER_READ_ONLY:
+        return [] if flags & set(_FORMATTER_READ_ONLY[head]) else [WORK_TREE]
+    if args and (head, args[0].lower()) in _FORMAT_SUBCOMMANDS:
+        read_only = _FORMAT_SUBCOMMANDS[(head, args[0].lower())]
+        return [] if flags & set(read_only) else [WORK_TREE]
+    return []
+
+
+def _archive_paths(head: str, args: list[str]) -> list[str] | None:
+    """Where tar -x, unzip or Expand-Archive extracts to ([] for a listing or
+    test), else None for no extractor."""
+    if head in ("tar", "bsdtar"):
+        first = args[0] if args else ""
+        extract = any(a in ("--extract", "--get") for a in args) or (
+            first and not first.startswith("--") and "x" in first.lstrip("-")) or any(
+            re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in args)
+        if not extract:
+            return []
+        folder = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "-C"), None) \
+            or _flag_value(args, ("--directory",))
+        return [folder] if folder else [WORK_TREE]
+    if head == "unzip":
+        if any(a in ("-l", "-t", "-v", "-z", "-Z", "-p") for a in args):
+            return []
+        folder = _flag_value(args, ("-d",))
+        return [folder] if folder else [WORK_TREE]
+    if head in ("expand-archive",):
+        folder = _flag_value(args, ("-destinationpath", "-destination"))
+        return [folder] if folder else [WORK_TREE]
+    return None
+
+
 def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
     """Files this stage changes by a command that names them: the destination
     of cp, install, Copy-Item (and both sides of mv, Move-Item), the targets of
@@ -1066,6 +1162,49 @@ def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
         if sub in _GIT_TREE_WRITERS and not any(a.lower() in _GIT_READ_ONLY for a in args[1:]):
             return [WORK_TREE]
         return []
+    extracted = _archive_paths(head, args)
+    if extracted is not None:
+        return extracted
+    if head == "rsync":
+        if "--dry-run" in args or any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args):
+            return []
+        operands, _ = _operands(args, frozenset({"-e", "--rsh", "-f", "--filter",
+                                                 "--exclude", "--include", "--temp-dir"}))
+        return operands[-1:]
+    if head == "ln":
+        operands, destination = _operands(args, frozenset())
+        if destination:
+            return [destination]
+        if len(operands) == 1:  # the link is made in the current folder
+            return [re.split(r"[\\/]", operands[0].rstrip("\\/"))[-1]]
+        return operands[-1:]
+    if head == "truncate":
+        operands, _ = _operands(args, frozenset({"-s", "--size", "-r", "--reference"}))
+        return operands
+    if head in _RENAMERS:
+        path = _flag_value(args, ("-path", "-literalpath", "-lp"))
+        new = _flag_value(args, ("-newname",))
+        operands, _ = _operands(args, frozenset({"-path", "-literalpath", "-lp", "-newname",
+                                                 "-credential"}))
+        path = path or (operands[0] if operands else None)
+        new = new or (operands[1] if len(operands) > 1 else None)
+        if not path:
+            return []
+        stripped = path.rstrip("\\/")
+        folder = stripped[:max(stripped.rfind("/"), stripped.rfind("\\"), 0)]
+        return [path] + ([_joined(folder, new)] if new else [])
+    if head in _PS_PATH_WRITERS:
+        path = _flag_value(args, ("-path", "-literalpath", "-lp"))
+        name = _flag_value(args, ("-name",))
+        operands, _ = _operands(args, _PS_VALUE_FLAGS | {"-path", "-literalpath", "-lp",
+                                                         "-name"})
+        path = path or (operands[0] if operands and not name else None)
+        if name:
+            return [_joined(path or "", name)]
+        return [path] if path else []
+    fixed = _fixer_paths(head, args)
+    if fixed:
+        return fixed
     if head in _ONE_LINER_FLAGS:
         for i, word in enumerate(args[:-1]):
             if word in _ONE_LINER_FLAGS[head] and _CODE_WRITES.search(args[i + 1]):
@@ -1092,6 +1231,17 @@ def shell_edit_paths(command: str, _depth: int = 0) -> list[str]:
             paths.extend(p for p in _named_writer_paths(stage, _depth)
                          if p.lower() not in _NO_FILE_TARGETS)
     return paths
+
+
+def fixer_edit_paths(command: str) -> list[str]:
+    """WORK_TREE when a stage of `command` is a formatter or fixer that rewrites
+    files (ruff check --fix, eslint --fix, black ...), else []."""
+    for statement in split_statements(command):
+        for stage in (s for s in statement.stages if s):
+            words = command_words(normalize_stage(stage))
+            if words and _fixer_paths(words[0].lower(), words[1:]):
+                return [WORK_TREE]
+    return []
 
 
 def _after_last_check(command: str) -> str:
