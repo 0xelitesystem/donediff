@@ -891,8 +891,26 @@ def _shell_write_paths(command: str) -> list[str]:
             for match in _SHELL_WRITE.finditer(text):
                 if match.group().lstrip().startswith("-o") and prog not in _OUTPUT_FLAG_PROGRAMS:
                     continue
-                paths.append(match.group(1))
+                target = match.group(1)
+                if match.group()[match.start(1) - match.start() - 1:][:1] not in ("'", '"'):
+                    target = _without_closers(target)  # `(echo x > a.py)` writes a.py
+                paths.append(target)
     return paths
+
+
+def _without_closers(target: str) -> str:
+    """An unquoted target without the `)` or `}` that closes a group around it;
+    a bracket the target opens itself (`${OUT}`, `$(mktemp)`) stays."""
+    opened = {")": target.count("("), "}": target.count("{")}
+    closed = {")": target.count(")"), "}": target.count("}")}
+    end = len(target)
+    while end and target[end - 1] in ")}":
+        ch = target[end - 1]
+        if opened[ch] >= closed[ch]:
+            break
+        closed[ch] -= 1
+        end -= 1
+    return target[:end]
 
 
 # Redirect targets that are no file: the null device, the terminal and the
