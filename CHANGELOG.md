@@ -19,6 +19,7 @@
 - The git check also refuses a folder link or junction in the work tree that leads to a folder outside the repository (Git for Windows walks into a junction during `git status` and would open a `.git` pointer it finds there); links that stay inside the repository, such as pnpm's `node_modules` junctions, still work.
 - A folder link or junction that leads into a `.git` folder (the repository's own or a nested one) is refused too: the nested `.git` check never enters a `.git` folder, so a pointer reached through such a link was never checked while git walked the link during `git status`.
 - Names such as `EAST_ASIA_PACIFIC_REGION` stay readable in reports: after an underscore, `AKIA` and `ASIA` are masked only in an AWS key id's real shape (the prefix and 16 capitals or digits).
+- A check hidden behind a comment no longer counts as run: an unquoted `#` that starts a word (at the start of a command or after a space or tab) now starts a comment to the end of the line, as in the shell, so in `echo '5 passed' # ; pytest` only the echo runs. A PowerShell `<# ... #>` block is skipped whole; `$#`, `${#x}` and `a#b` stay text.
 
 ### Changed
 

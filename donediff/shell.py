@@ -93,6 +93,11 @@ def split_statements(command: str) -> list[Statement]:
 
     while i < n:
         ch = command[i]
+        if ch == "<" and command.startswith("<#", i) and _word_start(buf, started):
+            # A PowerShell block comment <# ... #> is skipped whole.
+            close = command.find("#>", i + 2)
+            i = n if close < 0 else close + 2
+            continue
         if ch in "\\'\"@<":
             started = True
         if ch == "\\" and i + 1 < n:
@@ -142,8 +147,9 @@ def split_statements(command: str) -> list[Statement]:
                         break
             heredocs.clear()
             continue
-        if ch == "#" and not started:
-            # A comment at the start of a stage runs to the end of the line.
+        if ch == "#" and _word_start(buf, started):
+            # An unquoted # that starts a word (at the start of a stage, or
+            # after a space or tab) starts a comment to the end of the line.
             eol = command.find("\n", i)
             i = n if eol < 0 else eol
             continue
@@ -170,6 +176,11 @@ def split_statements(command: str) -> list[Statement]:
         i += 1
     end_statement("", n)
     return statements
+
+
+def _word_start(buf: list[str], started: bool) -> bool:
+    """True when the next character would start a word of the stage."""
+    return not started or (bool(buf) and buf[-1] in (" ", "\t"))
 
 
 def _unquote(word: str) -> str:
