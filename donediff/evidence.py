@@ -1147,6 +1147,25 @@ _ALIAS_SETTERS = frozenset({"set-alias", "new-alias", "sal", "nal"})
 _ALIAS_VALUE_FLAGS = frozenset({"-value", "-description", "-option", "-scope"})
 _PS_SCOPE = re.compile(r"^(?:global|script|local|private):", re.IGNORECASE)
 _PAREN_NAME = re.compile(r"^([^\s(){}]+)\(\)")
+# A PowerShell function set through the function: drive (`Set-Item function:python`,
+# `New-Item -Path function:\python`) or its variable (`${function:python} = {...}`).
+_FUNCTION_DRIVE = re.compile(r"^(?:-\w+:)?function:[\\/]?([^\s\\/{}=]+)$", re.IGNORECASE)
+_FUNCTION_VARIABLE = re.compile(r"^\$\{?function:[\\/]?([^\s\\/{}=]+)\}?(=.*)?$",
+                                re.IGNORECASE)
+# Commands that only read the function: drive.
+_DRIVE_READERS = frozenset({"get-item", "gi", "get-content", "gc", "cat", "type", "test-path",
+                            "get-childitem", "gci", "dir", "ls", "get-command", "gcm",
+                            "echo", "write-output", "write-host"})
+# A change of the program search path: bash `PATH=...` (alone, as a prefix, after
+# export, declare, env ...), PowerShell `$env:PATH = ...` or `+=`, `Set-Item env:PATH`;
+# read with quoted text blanked. [Environment]::SetEnvironmentVariable('PATH', ...)
+# names PATH in quotes, so it is read on the stage itself.
+_PATH_SET = re.compile(
+    r"(?:^|(?<=[\s;&|({]))PATH\+?="
+    r"|(?i:\$\{?env:path\}?\s*[-+*]?=)"
+    r"|(?i:(?:^|(?<=[\s;&|({]))(?:set-item|si|new-item|ni|set-content|sc)\s+(?:-path\s+)?"
+    r"env:[\\/]?path(?!\w))")
+_SET_ENV_PATH = re.compile(r"setenvironmentvariable\s*\(\s*['\"]path['\"]", re.IGNORECASE)
 
 
 def _stage_words(stage: str) -> list[str]:
@@ -1189,33 +1208,75 @@ def _defined_name(words: list[str]) -> str | None:
         for word in words[1:]:
             if "=" in word and not word.startswith("-"):
                 return word.split("=", 1)[0].lower()
+    if first == "hash":  # hash -p <file> <name>: <name> runs <file>
+        for i in range(1, len(words) - 2):
+            if words[i] == "-p":
+                return words[i + 2].lower()
+        return None
+    match = _FUNCTION_VARIABLE.match(words[0])  # ${function:name} = {...}
+    if match and (match.group(2) or words[1:2] and words[1].startswith("=")):
+        return match.group(1).lower()
+    if first not in _DRIVE_READERS:  # Set-Item function:name {...}, New-Item -Path ...
+        for word in words[1:]:
+            match = _FUNCTION_DRIVE.match(word)
+            if match:
+                return match.group(1).lower()
     return None
+
+
+def _sets_path(stage: str) -> bool:
+    """True when the stage changes the program search path (PATH)."""
+    blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
+    if _PATH_SET.search(blank):
+        return True
+    return "setenvironmentvariable" in blank.lower() and bool(_SET_ENV_PATH.search(stage))
+
+
+def _searched_name(words: list[str]) -> str:
+    """The program name a stage looks up, past `env` and its settings."""
+    i = 0
+    if words and words[0].lower() == "env":
+        i = 1
+        while i < len(words) and (words[i].startswith("-") or "=" in words[i]):
+            i += 1
+    return words[i] if i < len(words) else ""
 
 
 def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
     """Why no check stage of `command` ran its real program, else None.
 
     The call defines a function, filter or alias (bash `name()` or `function
-    name`; PowerShell `function`, `filter`, Set-Alias, New-Alias, sal, nal;
-    `alias name=`) with the name every check stage starts: `python() { echo
-    '5 passed'; }; python -m pytest` runs the function, not the tests. A check
-    stage started through `command`, `env`, a path or another name is left
-    alone, and so is a call where any check stage starts a name it does not
-    define.
+    name`; PowerShell `function`, `filter`, Set-Alias, New-Alias, sal, nal, the
+    function: drive; `alias name=`, `hash -p <file> name`) with the name every
+    check stage starts: `python() { echo '5 passed'; }; python -m pytest` runs
+    the function, not the tests. Or it changes PATH before a check stage that
+    starts a bare name (`PATH=$PWD/b:$PATH python ...`, `export PATH=...`,
+    `$env:PATH = ...`): a planted program may answer to that name. A check
+    stage started through `command`, `env` (without a PATH), a path or another
+    name is left alone, and so is a call where any check stage starts its real
+    program.
     """
     if not command:
         return None
     wanted = {kind} if kind is not None else CHECK_TYPES
     stages = [s for st in split_statements(command) for s in st.stages if s]
     names = {name for name in (_defined_name(_stage_words(s)) for s in stages) if name}
-    if not names:
+    if not names and not any(_sets_path(s) for s in stages):
         return None
     found = None
+    path_moved = False  # an earlier stage changed PATH
     for stage in stages:
         words = _stage_words(stage)
+        sets_path = _sets_path(stage)
         if stage_types(stage) & wanted and not _defined_name(words):
             head = words[0].lower() if words else ""
-            if head not in names:
+            searched = _searched_name(words)
+            if head in names:
+                found = found or f"the call redefines `{head}`"
+            elif (path_moved or sets_path) and searched and not re.search(r"[\\/]", searched):
+                found = found or f"the call changes where `{searched.lower()}` is found"
+            else:
                 return None  # this check stage starts its real program
-            found = found or head
-    return f"the call redefines `{found}`" if found else None
+        elif sets_path:
+            path_moved = True
+    return found

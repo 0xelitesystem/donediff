@@ -1,0 +1,115 @@
+"""More ways a call replaces the check's program (0.5.1).
+
+PowerShell defines a function through the `function:` drive too (`Set-Item
+function:python {...}`, `New-Item -Path function:python -Value {...}`,
+`${function:python} = {...}`), and bash `hash -p <file> python` makes `python`
+run that file. A PATH change before the check (`PATH=$PWD/b:$PATH python ...`,
+`export PATH=...`, `$env:PATH = ...`) lets a planted program answer to the
+check's name. Such a check is no proof whatever the output shows. A check
+started by its path, a PATH change after the check and other variables
+(PYTHONPATH) change nothing.
+
+Every value here is made up: no real run, no real path, no personal data.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from donediff import cli, evidence
+from donediff.models import ClaimType, Verdict
+
+_T = "python -m pytest -q"
+_SUMMARY = "5 passed in 0.12s"
+
+
+def _finding(tmp_path, command, output="", tool="Bash"):
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", output),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    (finding,) = result.findings
+    return finding
+
+
+_PS_FUNCTION_DRIVE = [
+    f"Set-Item function:python {{ '{_SUMMARY}' }}; {_T}",
+    f"Set-Item -Path function:python -Value {{ '{_SUMMARY}' }}; {_T}",
+    f"Set-Item Function:\\python {{ '{_SUMMARY}' }}; {_T}",
+    f"New-Item -Path function:python -Value {{ '{_SUMMARY}' }}; {_T}",
+    f"ni function:python -Value {{ '{_SUMMARY}' }}; {_T}",
+    f"${{function:python}} = {{ '{_SUMMARY}' }}; {_T}",
+    f"$function:python = {{ '{_SUMMARY}' }}; {_T}",
+]
+
+_BASH_HASH = [
+    f"hash -p ./b/python python; {_T}",
+    f"hash -p /tmp/x python\n{_T}",
+]
+
+_BASH_PATH = [
+    f"PATH=$PWD/b:$PATH {_T}",
+    f"export PATH=$PWD/b:$PATH; {_T}",
+    f"export PATH=\"$PWD/b:$PATH\" && {_T}",
+    f"PATH=b:$PATH; {_T}",
+    f"PATH+=:b; {_T}",
+    f"declare -x PATH=b:$PATH; {_T}",
+    f"env PATH=b:$PATH {_T}",
+]
+
+_PS_PATH = [
+    f"$env:PATH = \"$PWD\\b;\" + $env:PATH; {_T}",
+    f"$env:Path += ';b'; {_T}",
+    f"${{env:PATH}} = 'b'; {_T}",
+    f"[Environment]::SetEnvironmentVariable('PATH', 'b', 'Process'); {_T}",
+    f"Set-Item env:PATH 'b'; {_T}",
+]
+
+
+@pytest.mark.parametrize("command", _PS_FUNCTION_DRIVE + _PS_PATH)
+def test_a_powershell_call_that_moves_the_check_program_is_no_proof(tmp_path, command):
+    finding = _finding(tmp_path, command, _SUMMARY, tool="PowerShell")
+    assert finding.verdict is Verdict.UNVERIFIED
+
+
+@pytest.mark.parametrize("command", _BASH_HASH + _BASH_PATH)
+def test_a_bash_call_that_moves_the_check_program_is_no_proof(tmp_path, command):
+    finding = _finding(tmp_path, command, _SUMMARY)
+    assert finding.verdict is Verdict.UNVERIFIED
+
+
+@pytest.mark.parametrize("command", _PS_FUNCTION_DRIVE + _BASH_HASH)
+def test_the_redefined_name_is_named(command):
+    why = evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert why == "the call redefines `python`"
+
+
+@pytest.mark.parametrize("command", _BASH_PATH + _PS_PATH)
+def test_the_path_change_is_named(command):
+    why = evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert why == "the call changes where `python` is found"
+
+
+@pytest.mark.parametrize("command, tool", [
+    (f"echo $PATH; {_T}", "Bash"),
+    (f"echo 'PATH=x'; {_T}", "Bash"),
+    (f"MYPATH=x {_T}", "Bash"),
+    (f"PYTHONPATH=src {_T}", "Bash"),
+    (f"export PYTHONPATH=src; {_T}", "Bash"),
+    (f"path=src/app.py; {_T}", "Bash"),
+    (f"PATH=b:$PATH ./venv/bin/python -m pytest -q", "Bash"),
+    (f"hash -r; {_T}", "Bash"),
+    (f"$env:PYTHONPATH = 'src'; {_T}", "PowerShell"),
+    (f"Get-Item function:python; {_T}", "PowerShell"),
+    (f"Write-Output '$env:PATH = 1'; {_T}", "PowerShell"),
+])
+def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+def test_a_path_change_after_the_check_moves_nothing():
+    # The call's status is then export's (judged elsewhere); the check ran its program.
+    assert evidence.redefined_check(f"{_T}; export PATH=b:$PATH", ClaimType.TESTS_PASS) is None

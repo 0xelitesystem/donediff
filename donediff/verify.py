@@ -289,6 +289,8 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
     redefined = redefined_check(run.command, kind) if run.command else None
     if redefined:
         # The function or alias ran, not the check: its output proves nothing.
+        if redefined.startswith("the call changes where"):
+            return f"{redefined}, so another program may have answered for the check"
         return f"{redefined}, so the check itself never ran"
     why = skipped_check(run.command, kind) if run.command else None
     if why is None:
