@@ -85,6 +85,10 @@ def test_an_exit_word_only_defined_still_counts(command):
     (f"Write-Output 'return here'; {_T}", "PowerShell"),
     (f"{_T} --exitfirst", "Bash"),
     (f"{_T} tests/test_exit_code.py", "Bash"),
+    (f"exec 2>&1; {_T}", "Bash"),
+    (f"echo break; {_T}", "Bash"),
+    (f"for x in a b; do break; done; {_T}", "Bash"),
+    (f"foreach ($x in 1,2) {{ break }}; {_T}", "PowerShell"),
 ])
 def test_a_check_with_no_exit_word_before_it_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
@@ -102,7 +106,10 @@ def test_an_exit_word_after_the_check_skips_nothing(command):
     "eval '" + "x" * 32000 + "'",
     "f() { " + "{ " * 16000,
     "echo " + "'a' " * 8000 + "; eval",
-], ids=["words", "eval-long", "braces", "quotes"])
+    "echo x" + ",exit" * 6000,
+    "x" + "{exit}" * 5000,
+    "echo " + "logout " * 5000,
+], ids=["words", "eval-long", "braces", "quotes", "commas", "blocks", "logouts"])
 def test_long_input_stays_fast(text):
     start = time.perf_counter()
     evidence.skipped_check(text + "; " + _T, ClaimType.TESTS_PASS)

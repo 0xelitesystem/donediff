@@ -1012,17 +1012,61 @@ _TEXT_RUNNERS = re.compile(
     r"invoke-command|start-job)(?![\w-])", re.IGNORECASE)
 
 
-def _exit_word_in(stage: str, blank: str, runs_text: bool) -> str:
+# Block words whose { } a `break` leaves without ending the call.
+_LOOP_BLOCK_WORDS = frozenset({"foreach", "for", "while", "do", "until", "switch",
+                               "foreach-object", "%", "trap"})
+_ASSIGN_PREFIX = re.compile(r"[$]?[A-Za-z_][\w:]*\+?=")
+_EXIT_OR_BRACE = re.compile(_BODY_ENDS.pattern + r"|" + _PS_ENV_EXIT.pattern + r"|[{}]",
+                            re.IGNORECASE)
+
+
+def _exit_word_in(stage: str, blank: str, runs_text: bool, nested: bool) -> str:
     """The first word in `stage` that may end the call when its code runs (an exit,
-    return, break, logout or exec word, or [Environment]::Exit), wherever it sits:
-    in a block, a function body or a script block, and in quoted text when the call
-    runs text as code. "" when there is none."""
+    return, break, logout or exec word, or [Environment]::Exit) in a place the reader
+    does not follow: inside a { } block, a function body or a script block (or any
+    word when a group or compound command is already open), in an assignment value
+    (`x=exit`), in a stage that runs text as code (eval, iex, a shell given -c), and in
+    quoted text when the call runs text as code. A `break` inside a loop, switch or
+    trap block leaves only that block. A plain command word at the top is judged by the
+    exact rules of skipped_check, and an argument word (`echo break`) never runs.
+    "" when there is none. One pass over the stage."""
     text = stage if runs_text else blank
-    match = _BODY_ENDS.search(text)
-    env = _PS_ENV_EXIT.search(text)
-    if env and (match is None or env.start() < match.start()):
-        return "[Environment]::Exit"
-    return match.group().lower() if match else ""
+    words = _stage_words(stage)
+    first = words[0].lower() if words else ""
+    runs_here = bool(_TEXT_RUNNERS.fullmatch(first) or first in ("iex", "invoke-expression")
+                     or _PS_GENERATED.search(blank))
+    opened: list[bool] = []  # open { in this stage: does it belong to a loop block?
+    clause_start = 0
+    word_start, seen = 0, 0  # start of the word around the last match, scanned up to `seen`
+    lead = len(blank) - len(blank.lstrip(" \t({!&"))  # where the command word starts
+    for match in _EXIT_OR_BRACE.finditer(text):
+        at, found = match.start(), match.group()
+        if found in "{}" and blank[at] == found:
+            if found == "{":
+                opened.append(_first_word(blank[clause_start:at]) in _LOOP_BLOCK_WORDS)
+                clause_start = at + 1
+            elif opened:
+                opened.pop()
+                clause_start = at + 1
+            continue
+        if found in "{}":
+            continue  # a brace inside quoted text
+        if _PS_ENV_EXIT.match(found):
+            return "[Environment]::Exit"
+        word = found.lower()
+        quoted = blank[at] != text[at]
+        for i in range(seen, at):
+            if blank[i] in " \t":
+                word_start = i + 1
+        seen = at
+        if not (runs_here or quoted or opened or nested
+                or _ASSIGN_PREFIX.match(blank, word_start, at)
+                or (word == "logout" and at == lead)):
+            continue
+        if word == "break" and (nested or (opened and opened[-1])):
+            continue
+        return word
+    return ""
 
 
 def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
@@ -1164,7 +1208,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                     # Fail closed: the exit may be reached in ways not followed here
                     # (eval f, $x, & $f, $f.Invoke(), Invoke-Command, the function:
                     # drive), so any such word before the check counts.
-                    exited = _exit_word_in(stage, blank, runs_text)
+                    exited = _exit_word_in(stage, blank, runs_text, nested)
     return reason
 
 
