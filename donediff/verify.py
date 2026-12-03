@@ -770,7 +770,7 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
     for claim_type in (ClaimType.TESTS_PASS, ClaimType.BUILD_OK, ClaimType.TYPECHECK_OK):
         runs = timeline.runs_before(claim_type, ctx.key, ctx.restrict, after=edit_key)
         if runs:
-            run = runs[-1]  # the first check after the final edit
+            run = runs[0]  # the last check after the final edit (runs are newest first)
             if evidence_of_success(run)[1] == NO_RESULT:
                 return _found(claim, ctx, Verdict.UNVERIFIED, _no_result(run), run)
             if _command_failed(run):

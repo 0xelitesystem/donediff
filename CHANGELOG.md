@@ -13,6 +13,7 @@
   completion notice never turns a run already recorded as failed into a pass.
 - The git check no longer runs `git status` when a `.git` in a sub folder of the work tree points outside the repository or at a network or device path (git would open that path while looking for nested repositories), or when the work tree has more than 200,000 entries to look through; the report says "git state not checked" with the reason, and submodules pointing into the repository's own `.git/modules` still work.
 - A test, build, lint or type check the shell may never have started no longer counts as a passing run. When the check sits inside an `if`, `elif`, `else`, `while`, `until`, `for` or `case` (or a PowerShell `if`, `foreach`, `while` or `ForEach-Object` block), follows `&&` or `||`, or comes after an `exit` or `return` in the same call, it counts as run only when its output shows a result summary that no other command in the call could have printed; otherwise the claim is UNVERIFIED.
+- A "done" or "fixed" claim is now judged by the last test, build or type check run after the last edit, not the first: a pass followed by a failure reads CONTRADICTED, and a failure fixed by a later passing run reads VERIFIED.
 
 ### Changed
 
