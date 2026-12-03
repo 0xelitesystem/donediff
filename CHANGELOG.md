@@ -15,6 +15,7 @@
 - A test, build, lint or type check the shell may never have started no longer counts as a passing run. When the check sits inside an `if`, `elif`, `else`, `while`, `until`, `for` or `case` (or a PowerShell `if`, `foreach`, `while` or `ForEach-Object` block), follows `&&` or `||`, or comes after an `exit` or `return` in the same call, it counts as run only when its output shows a result summary that no other command in the call could have printed; otherwise the claim is UNVERIFIED.
 - A "done" or "fixed" claim is now judged by the last test, build or type check run after the last edit, not the first: a pass followed by a failure reads CONTRADICTED, and a failure fixed by a later passing run reads VERIFIED.
 - Files a shell command writes now count as edits for staleness and for "done" claims, the same as editor-tool edits: a redirect, `tee`, `Out-File`, `Set-Content`, `Add-Content`, an output flag or `sed -i` after a passing check makes a claim with no re-run STALE. Writes to the null device or a standard stream, and a check's own log file, do not count.
+- `--fail-under N` can no longer pass on an average while a claim is false: any CONTRADICTED claim now fails the gate (exit 1, with a one-line reason on stderr), whatever the score and whatever N is. donediff has no notion of a critical claim, so every claim counts; UNVERIFIED and STALE claims still count only through the score, and the score itself is unchanged.
 
 ### Changed
 

@@ -11,8 +11,8 @@ Options:
   --json            emit machine-readable JSON instead of the terminal report
   --md FILE         also write a Markdown report to FILE
   --no-disk-check   skip filesystem and git checks (transcript evidence only)
-  --fail-under N    exit 1 if the donediff score is below N, exit 3 if the
-                    session has no score (CI gate)
+  --fail-under N    exit 1 if the donediff score is below N or any claim is
+                    CONTRADICTED, exit 3 if the session has no score (CI gate)
   --no-color        disable ANSI colors
   --full-paths      JSON and Markdown reports show home folders in full; by
                     default a home folder (C:\\Users\\<name>, /home/<name>,
@@ -23,8 +23,9 @@ Options:
                     path + "#<session id>")
 
 Exit codes:
-  0  audit ran (and, with --fail-under, the score is N or more)
-  1  the score is below --fail-under N
+  0  audit ran (and, with --fail-under, the score is N or more and no claim
+     is CONTRADICTED)
+  1  with --fail-under N: the score is below N, or a claim is CONTRADICTED
   2  transcript not found or not a transcript, bad arguments, or a report
      could not be written
   3  --fail-under was given and the session has no score (no checkable claims)
@@ -43,7 +44,7 @@ from datetime import datetime
 from . import __version__
 from .claims import extract_claims
 from .gaming import detect_gaming
-from .models import AuditResult
+from .models import AuditResult, Verdict
 from .readers import (AGENT_CHOICES, AmbiguousSession, NotATranscript, UnreadableSession,
                       not_a_transcript, select, select_for_list, short_ids)
 from .report import render_json, render_markdown, render_terminal
@@ -51,13 +52,14 @@ from .score import score_audit
 from .verify import verify_claims
 
 
-EXIT_BELOW = 1  # score below --fail-under
+EXIT_BELOW = 1  # score below --fail-under, or a claim is CONTRADICTED
 _UNSAFE_ID = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 EXIT_NO_SCORE = 3  # --fail-under given and the session has no score
 
 _EXIT_CODES = """exit codes:
-  0  audit ran (and, with --fail-under, the score is N or more)
-  1  the score is below --fail-under N
+  0  audit ran (and, with --fail-under, the score is N or more and no claim
+     is CONTRADICTED)
+  1  with --fail-under N: the score is below N, or a claim is CONTRADICTED
   2  transcript not found or not a transcript, bad arguments, or a report
      could not be written
   3  --fail-under was given and the session has no score (no checkable claims)"""
@@ -187,6 +189,14 @@ def _cmd_audit(args: argparse.Namespace) -> int:
             print(f"donediff: no score (no checkable claims), which fails "
                   f"--fail-under {args.fail_under} (exit {EXIT_NO_SCORE})", file=sys.stderr)
             return EXIT_NO_SCORE
+        # The gate never passes on an average while a claim is shown false:
+        # there is no notion of a critical claim, so every claim counts.
+        contradicted = sum(f.verdict is Verdict.CONTRADICTED for f in result.findings)
+        if contradicted:
+            print(f"donediff: {contradicted} claim{'s' if contradicted != 1 else ''} "
+                  f"CONTRADICTED, which fails --fail-under {args.fail_under} "
+                  f"whatever the score (exit {EXIT_BELOW})", file=sys.stderr)
+            return EXIT_BELOW
         if result.score < args.fail_under:
             return EXIT_BELOW
     return 0
@@ -234,8 +244,8 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--no-disk-check", action="store_true",
                        help="skip filesystem and git verification")
     audit.add_argument("--fail-under", type=_whole_number(0, 100), metavar="N",
-                       help="exit 1 if the donediff score is below N, "
-                            "exit 3 if the session has no score (for CI)")
+                       help="exit 1 if the donediff score is below N or any claim "
+                            "is CONTRADICTED, exit 3 if the session has no score (for CI)")
     audit.add_argument("--no-color", action="store_true", help="plain output")
     audit.add_argument("--full-paths", action="store_true",
                        help="JSON and Markdown keep home folders in paths (shown as ~ by default)")
