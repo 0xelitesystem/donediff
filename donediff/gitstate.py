@@ -334,15 +334,34 @@ def _refuse_nested_dotgit(dotgit: Path, roots: list[Path], read_config) -> None:
         raise GitError(f"nested .git: {reason}") from None
 
 
-def _refuse_nested_git(top: Path, roots: list[Path], read_config) -> None:
+_LINK_OUTSIDE = "work tree has a folder link that leads outside the repository"
+_LINK_DOTGIT = "work tree has a folder link that leads into a .git folder"
+
+
+def _refuse_link_target(real: Path, top_real: Path | None, git_roots: list[Path]) -> None:
+    """A folder link git may walk into must lead inside the work tree and into no `.git`
+    folder: the walk below never enters one, so a pointer found through it is unchecked."""
+    if _inside(real, git_roots):
+        raise GitError(_LINK_DOTGIT)
+    if top_real is None or not _inside(real, [top_real]):
+        raise GitError(_LINK_OUTSIDE)
+    rel = os.path.relpath(os.path.normcase(str(real)), os.path.normcase(str(top_real)))
+    if any(_is_dotgit(part) for part in Path(rel).parts):
+        raise GitError(_LINK_DOTGIT)
+
+
+def _refuse_nested_git(top: Path, roots: list[Path], read_config,
+                       top_real: Path | None, git_roots: list[Path]) -> None:
     """Check every `.git` file or folder below the top of the work tree, before status.
 
     `git status --untracked-files=all --ignored=matching` checks untracked folders
     (and ignored folders whose parent it walks) for a nested repository, and a `.git`
     file there makes git open the folder it names. The walk lists folders only: it
-    follows no link or junction (one that leads to a folder outside the repository is
-    refused, since git walks into it), does not enter `.git` folders, opens no pointer's
-    target before it is checked, and stops past MAX_TREE_ENTRIES (refused: fail closed).
+    follows no link or junction (one that leads to a folder outside the work tree or
+    into a `.git` folder is refused, since git walks into it), does not enter `.git`
+    folders, opens no pointer's target before it is checked, and stops past
+    MAX_TREE_ENTRIES (refused: fail closed). `top_real` and `git_roots` are the work
+    tree top and the git dirs with links spliced in; `roots` is both together.
     """
     pending = [top]
     seen = 0
@@ -366,12 +385,12 @@ def _refuse_nested_git(top: Path, roots: list[Path], read_config) -> None:
                 continue
             if _entry_is_link(entry):
                 # Git for Windows walks into a junction during status and reads a .git
-                # it finds there. Never walked here: refused if it leads outside.
+                # it finds there. Never walked here: refused unless it stays in the tree.
                 real = links_spliced(Path(entry.path), junctions=True)
                 if real is None or is_remote_path(real):
                     raise GitError(_NESTED_REMOTE)
-                if not _inside(real, roots) and os.path.isdir(real):
-                    raise GitError("work tree has a folder link that leads outside the repository")
+                if os.path.isdir(real):
+                    _refuse_link_target(real, top_real, git_roots)
                 continue
             try:
                 if entry.is_dir(follow_symlinks=False):
@@ -727,10 +746,12 @@ class GitRepo:
         if self.reason or not self.toplevel:
             raise GitError(self.reason or "not a git work tree")
         top = Path(self.toplevel)
-        roots = [r for r in (links_spliced(p, junctions=True) for p in (top, *self._gitdirs))
-                 if r is not None]
+        top_real = links_spliced(top, junctions=True)
+        git_roots = [r for r in (links_spliced(p, junctions=True) for p in self._gitdirs)
+                     if r is not None]
+        roots = ([top_real] if top_real is not None else []) + git_roots
         try:
-            _refuse_nested_git(top, roots, self._read_config_file)
+            _refuse_nested_git(top, roots, self._read_config_file, top_real, git_roots)
         except GitError as exc:
             self.reason = str(exc)  # a refused repository is never run again
             raise
