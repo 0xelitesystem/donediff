@@ -596,7 +596,9 @@ _SHELL_WORD = re.compile(r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|\\.|[^\s"'\\])+""")
 _CMD_PREFIX = frozenset({"then", "do", "else", "elif", "if", "while", "until", "coproc",
                          "time", "builtin", "command", "exec", "nohup", "env", "sudo", "nice", "!", "{", "(", ""})
 _ASSIGN_WORD = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
-_FUNC_DEF = re.compile(r"(?:^|[\s;{])(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)")
+# A bash function definition: `name()`, `function name()` or `function name {`.
+_FUNC_DEF = re.compile(r"(?:^|[\s;{])(?:function\s+(?=[A-Za-z_])|(?=[A-Za-z_][\w-]*\s*\(\)))"
+                       r"([A-Za-z_][\w-]*)")
 
 
 def _dequote(word: str) -> str:
