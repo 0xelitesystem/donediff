@@ -6,8 +6,9 @@ function:python {...}`, `New-Item -Path function:python -Value {...}`,
 run that file. A PATH change before the check (`PATH=$PWD/b:$PATH python ...`,
 `export PATH=...`, `$env:PATH = ...`) lets a planted program answer to the
 check's name. Such a check is no proof whatever the output shows. A check
-started by its path, a PATH change after the check and other variables
-(PYTHONPATH) change nothing.
+started by its path, a PATH change after the check and other variables change
+nothing. (PYTHONPATH and the other code search variables now count: see
+test_more_ways_to_swap_program.py.)
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -96,12 +97,9 @@ def test_the_path_change_is_named(command):
     (f"echo $PATH; {_T}", "Bash"),
     (f"echo 'PATH=x'; {_T}", "Bash"),
     (f"MYPATH=x {_T}", "Bash"),
-    (f"PYTHONPATH=src {_T}", "Bash"),
-    (f"export PYTHONPATH=src; {_T}", "Bash"),
     (f"path=src/app.py; {_T}", "Bash"),
     (f"PATH=b:$PATH ./venv/bin/python -m pytest -q", "Bash"),
     (f"hash -r; {_T}", "Bash"),
-    (f"$env:PYTHONPATH = 'src'; {_T}", "PowerShell"),
     (f"Get-Item function:python; {_T}", "PowerShell"),
     (f"Write-Output '$env:PATH = 1'; {_T}", "PowerShell"),
 ])

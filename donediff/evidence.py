@@ -1193,6 +1193,50 @@ _PATH_SET = re.compile(
     r"|(?i:(?:^|(?<=[\s;&|({]))(?:set-item|si|new-item|ni|set-content|sc)\s+(?:-path\s+)?"
     r"env:[\\/]?path(?!\w))")
 _SET_ENV_PATH = re.compile(r"setenvironmentvariable\s*\(\s*['\"]path['\"]", re.IGNORECASE)
+# PowerShell commands that write an item: with env:PATH anywhere in the stage
+# (`Set-Item -Value <dir> -Path env:PATH`), they change PATH whatever the flag order.
+_ENV_ITEM_WRITERS = frozenset({"set-item", "si", "new-item", "ni", "set-content", "sc",
+                               "add-content", "ac", "copy-item", "cpi", "copy", "cp",
+                               "move-item", "mi", "move", "mv", "rename-item", "rni", "ren"})
+_ENV_ITEM = re.compile(r"(?<![\w$])env:[\\/]?([A-Za-z_][A-Za-z0-9_]*)(?!\w)", re.IGNORECASE)
+# Bash builtins that assign a variable named among their arguments (`printf -v PATH`,
+# `read -r PATH`, `declare -n ref=PATH`, the declare and typeset family).
+_VAR_WRITERS = frozenset({"printf", "read", "declare", "typeset", "local", "readonly",
+                          "export", "mapfile", "readarray", "getopts"})
+# bash keeps hashed program locations in BASH_CMDS: `BASH_CMDS[python]=<file>`.
+_BASH_CMDS = re.compile(r"(?<![\w${])BASH_CMDS(?![\w])")
+# PowerShell hooks that may answer for any command name.
+_LOOKUP_HOOK = re.compile(r"(?:pre|post)commandlookupaction|commandnotfoundaction",
+                          re.IGNORECASE)
+# PowerShell commands that rename, copy or move an item (a function into a new name).
+_ITEM_RENAMERS = frozenset({"rename-item", "rni", "ren"})
+_ITEM_COPIERS = frozenset({"copy-item", "cpi", "copy", "cp", "move-item", "mi", "move", "mv"})
+# Variables that tell an interpreter where to find its code, by interpreter, and the
+# programs (first word of the normalized check) that interpreter runs.
+_MODULE_VARS = {
+    "pythonpath": "python", "pythonhome": "python",
+    "node_path": "node", "node_options": "node",
+    "rubylib": "ruby", "rubyopt": "ruby",
+    "perl5lib": "perl", "perl5opt": "perl",
+}
+_FAMILY_PROGRAMS = {
+    "python": re.compile(r"python[0-9.]*|py|pytest|py\.test|tox|nox|mypy|coverage|uv|uvx|"
+                         r"poetry|pdm|hatch|pipenv|rye|flake8|pylint|black|behave|nose2?"),
+    "node": re.compile(r"node|nodejs|npm|npx|pnpm|pnpx|yarn|bun|bunx|jest|vitest|mocha|tsc|"
+                       r"eslint|pyright|ava|nx|turbo|playwright|tap|c8|nyc"),
+    "ruby": re.compile(r"ruby|rspec|rake|bundle|bundler|rails|minitest"),
+    "perl": re.compile(r"perl|prove"),
+}
+_MODULE_VAR_SET = re.compile(
+    r"(?:^|(?<=[\s;&|({]))(" + "|".join(_MODULE_VARS) + r")\+?="
+    r"|\$\{?env:(" + "|".join(_MODULE_VARS) + r")\}?\s*[-+*]?=", re.IGNORECASE)
+_SET_ENV_MODULE = re.compile(
+    r"setenvironmentvariable\s*\(\s*['\"](" + "|".join(_MODULE_VARS) + r")['\"]",
+    re.IGNORECASE)
+# Code that eval or iex runs: a function, filter or alias defined in it may replace
+# any program.
+_TEXT_DEFINES = re.compile(r"\(\s*\)\s*\{|(?<![\w-])(?:function|filter|alias|set-alias|"
+                           r"new-alias|sal|nal)(?![\w-])|function:", re.IGNORECASE)
 
 
 def _stage_words(stage: str) -> list[str]:
@@ -1242,21 +1286,108 @@ def _defined_name(words: list[str]) -> str | None:
         return None
     match = _FUNCTION_VARIABLE.match(words[0])  # ${function:name} = {...}
     if match and (match.group(2) or words[1:2] and words[1].startswith("=")):
-        return match.group(1).lower()
+        return _PS_SCOPE.sub("", match.group(1)).lower() or None
+    if first in _ITEM_RENAMERS or first in _ITEM_COPIERS:
+        return _item_target_function(first, words[1:])
     if first not in _DRIVE_READERS:  # Set-Item function:name {...}, New-Item -Path ...
         for word in words[1:]:
             match = _FUNCTION_DRIVE.match(word)
             if match:
-                return match.group(1).lower()
+                return _PS_SCOPE.sub("", match.group(1)).lower() or None
     return None
+
+
+def _item_target_function(first: str, rest: list[str]) -> str | None:
+    """The function name `Rename-Item function:f python` or `Copy-Item function:f
+    function:python` (Move-Item too) makes; None when no function: item is moved in."""
+    if not any(_FUNCTION_DRIVE.match(w) for w in rest):
+        return None
+    flag = "-newname" if first in _ITEM_RENAMERS else "-destination"
+    target = None
+    for i, word in enumerate(rest):
+        if word.lower() == flag and i + 1 < len(rest):
+            target = rest[i + 1]
+            break
+    if target is None:
+        plain = [w for w in rest if not w.startswith("-")]
+        target = plain[-1] if len(plain) > 1 else None
+    if target is None:
+        return None
+    match = _FUNCTION_DRIVE.match(target)
+    if match:
+        target = match.group(1)
+    elif first in _ITEM_COPIERS:
+        return None  # copied out to a file, not into a function
+    return _PS_SCOPE.sub("", target).lower() or None
 
 
 def _sets_path(stage: str) -> bool:
     """True when the stage changes the program search path (PATH)."""
     blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
-    if _PATH_SET.search(blank):
+    if _PATH_SET.search(blank) or _BASH_CMDS.search(blank):
+        return True
+    if "path" in _written_vars(stage, blank):
         return True
     return "setenvironmentvariable" in blank.lower() and bool(_SET_ENV_PATH.search(stage))
+
+
+def _written_vars(stage: str, blank: str) -> set[str]:
+    """Names (lowercased) of the variables the stage writes through a PowerShell item
+    command on env: (any flag order) or a bash builtin that assigns the variables
+    named in its arguments (`printf -v PATH`, `read -r PATH`, `declare -n r=PATH`)."""
+    words = _stage_words(stage)
+    first = words[0].lower() if words else ""
+    if first in _ENV_ITEM_WRITERS:
+        return {m.group(1).lower() for m in _ENV_ITEM.finditer(blank)}
+    if first not in _VAR_WRITERS:
+        return set()
+    found: list[str] = []
+    rest = words[1:]
+    for i, word in enumerate(rest):
+        if first == "printf":  # only -v NAME or -vNAME assigns
+            if word == "-v" and i + 1 < len(rest):
+                found.append(rest[i + 1])
+            elif word.startswith("-v"):
+                found.append(word[2:])
+        elif word.startswith("-"):
+            continue
+        elif "=" in word:  # NAME=value, or a nameref r=NAME
+            found.extend(word.split("=", 1))
+        elif first not in ("declare", "typeset", "local", "readonly", "export"):
+            found.append(word)  # read, mapfile, readarray, getopts name their targets
+    return {n.lower() for n in found if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n)}
+
+
+def _moved_families(stage: str) -> set[str]:
+    """The interpreters (python, node, ruby, perl) whose code search variable the stage
+    sets (PYTHONPATH, NODE_OPTIONS ...), as a prefix, alone, exported or through env:."""
+    blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
+    found = {_MODULE_VARS[(m.group(1) or m.group(2)).lower()]
+             for m in _MODULE_VAR_SET.finditer(blank)}
+    found |= {_MODULE_VARS[v] for v in _written_vars(stage, blank) if v in _MODULE_VARS}
+    if "setenvironmentvariable" in blank.lower():
+        found |= {_MODULE_VARS[m.group(1).lower()] for m in _SET_ENV_MODULE.finditer(stage)}
+    return found
+
+
+def _check_family(stage: str) -> str:
+    """The interpreter that runs the check stage's program, else ""."""
+    words = normalize_stage(stage).split()
+    head = words[0].lower() if words else ""
+    for family, programs in _FAMILY_PROGRAMS.items():
+        if programs.fullmatch(head):
+            return family
+    return ""
+
+
+def _eval_defines(stage: str, blank: str) -> bool:
+    """True when the stage runs text as code (eval, iex, Invoke-Expression,
+    [scriptblock]::Create) and that text may define a function, filter or alias."""
+    words = _stage_words(stage)
+    first = words[0].lower() if words else ""
+    if first != "eval" and not _PS_GENERATED.search(blank):
+        return False
+    return bool(_TEXT_DEFINES.search(stage))
 
 
 def _searched_name(words: list[str]) -> str:
@@ -1278,7 +1409,12 @@ def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
     check stage starts: `python() { echo '5 passed'; }; python -m pytest` runs
     the function, not the tests. Or it changes PATH before a check stage that
     starts a bare name (`PATH=$PWD/b:$PATH python ...`, `export PATH=...`,
-    `$env:PATH = ...`): a planted program may answer to that name. A check
+    `$env:PATH = ...`, env:PATH in any Set-Item, `printf -v PATH`, `read PATH`,
+    a BASH_CMDS entry): a planted program may answer to that name. Fail closed
+    too on a command lookup hook anywhere (PreCommandLookupAction ...), a function
+    defined in eval or iex text before the check, and an interpreter's code search
+    variable (PYTHONPATH, NODE_OPTIONS ...) set before or on a check that
+    interpreter runs. A check
     stage started through `command`, `env` (without a PATH), a path or another
     name is left alone, and so is a call where any check stage starts its real
     program.
@@ -1288,22 +1424,36 @@ def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
     wanted = {kind} if kind is not None else CHECK_TYPES
     stages = [s for st in split_statements(command) for s in st.stages if s]
     names = {name for name in (_defined_name(_stage_words(s)) for s in stages) if name}
-    if not names and not any(_sets_path(s) for s in stages):
-        return None
+    hook = bool(_LOOKUP_HOOK.search(command))  # a lookup hook anywhere answers for all
     found = None
     path_moved = False  # an earlier stage changed PATH
+    eval_defined = False  # an earlier stage ran text as code that defines a function
+    families: set[str] = set()  # interpreters whose code search variable was set
     for stage in stages:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
+        blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
+        moved = _moved_families(stage)
         if stage_types(stage) & wanted and not _defined_name(words):
             head = words[0].lower() if words else ""
             searched = _searched_name(words)
+            family = _check_family(stage)
             if head in names:
                 found = found or f"the call redefines `{head}`"
+            elif hook:
+                found = found or (f"the call changes where `{head}` is found "
+                                  "(a command lookup hook)")
+            elif eval_defined:
+                found = found or (f"the call changes where `{head}` is found "
+                                  "(a function defined in eval or iex text)")
             elif (path_moved or sets_path) and searched and not re.search(r"[\\/]", searched):
                 found = found or f"the call changes where `{searched.lower()}` is found"
+            elif family and family in (families | moved):
+                found = found or f"the call changes where `{family}` finds its code"
             else:
                 return None  # this check stage starts its real program
-        elif sets_path:
-            path_moved = True
+        else:
+            path_moved = path_moved or sets_path
+            eval_defined = eval_defined or _eval_defines(stage, blank)
+        families |= moved
     return found
