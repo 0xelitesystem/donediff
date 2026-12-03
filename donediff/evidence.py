@@ -950,6 +950,38 @@ _SH_CLOSERS = frozenset({"fi", "done", "esac"})
 _PS_BLOCK_WORDS = frozenset({"if", "elseif", "else", "foreach", "for", "while", "do", "until",
                              "switch", "foreach-object", "%"})
 _FIRST_WORD = re.compile(r"[^\s(){};]+")
+# PowerShell `break` or `continue` outside any loop, switch or trap ends the script.
+_LOOP_EXIT = re.compile(r"^(?:break|continue)(?:\s+\S+)?[\s;)}]*$", re.IGNORECASE)
+# Words that may sit before `exec` in a stage; `exec` itself is a prefix word.
+_EXEC_LEADS = frozenset({"do", "then", "else", "elif", "time", "!", "command", "builtin"})
+_ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# A redirection word: `2>&1`, `>log`, `&>>log`, `3<in`, `{fd}>x`; group 1 is
+# its target when written in the same word.
+_REDIRECT_WORD = re.compile(r"^(?:\d+|\{[A-Za-z_]\w*\})?(?:&>>?|>>|>\||>&|<&|<>|<<<|>|<)(.*)$")
+
+
+def _exec_replaces_shell(stage: str) -> bool:
+    """True for `exec <command>`: the shell becomes that command and nothing
+    after it in the call runs. `exec` with only redirections (`exec >log
+    2>&1`) keeps the shell going."""
+    words = command_words(stage.strip().lstrip("({!& \t"))
+    while words and (words[0].lower() in _EXEC_LEADS or _ASSIGNMENT_WORD.match(words[0])):
+        words = words[1:]
+    if not words or words[0] != "exec":
+        return False
+    i = 1
+    while i < len(words):
+        word = words[i]
+        redirect = _REDIRECT_WORD.match(word)
+        if redirect:
+            i += 1 if redirect.group(1) else 2
+        elif word == "--":
+            return i + 1 < len(words)
+        elif re.fullmatch(r"-[acl]+", word):
+            i += 2 if "a" in word else 1  # -a takes the name to start the command as
+        else:
+            return True
+    return False
 
 
 def _first_word(text: str) -> str:
@@ -964,7 +996,9 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     sits inside control flow (bash if/elif/else, while, until, for, select,
     case; a PowerShell if, elseif, else, foreach, for, while, do, switch or
     ForEach-Object block), behind `&&` or `||` (a group that follows one
-    counts too), or after an exit or return earlier in the same call. Returns
+    counts too), or after an exit or return earlier in the same call (or an
+    `exec <command>`, or a `break` or `continue` outside any loop or block,
+    which ends a PowerShell script). Returns
     the reason for the first such stage when no check stage is free of all
     three (a call that also runs the check plainly has run it), else None.
     This is a linear scan, not a shell: a check it cannot place counts as
@@ -989,6 +1023,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
             rest = blank.lstrip(" \t!")[match.end():].lstrip() if match else ""
             if word in _SH_CLOSERS and sh_depth:
                 sh_depth.pop()
+            nested = bool(sh_depth or stack)  # a loop, switch, trap or group is open
             # The ( and { groups this stage opens and closes, in order: a check
             # inside one that may not run is seen even when the stage closes it.
             in_block = any(entry == "skip" for _, entry in stack)
@@ -1036,6 +1071,9 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                 sh_depth.append(word)
             header = word in _PS_BLOCK_WORDS and "{" not in blank
             norm = normalize_stage(stage).rstrip(" ;)}")
-            if not exited and _EXIT_WORD.match(norm):
-                exited = norm.split()[0].lower()
+            if not exited:
+                if _EXIT_WORD.match(norm) or (not nested and _LOOP_EXIT.match(norm)):
+                    exited = norm.split()[0].lower()
+                elif _exec_replaces_shell(stage):
+                    exited = "exec"
     return reason
