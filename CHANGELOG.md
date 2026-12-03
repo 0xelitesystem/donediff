@@ -11,6 +11,7 @@
   like a "sent to the background" note: a run counts as backgrounded only from
   the field the agent itself records, never from printed output, and a later
   completion notice never turns a run already recorded as failed into a pass.
+- The git check no longer runs `git status` when a `.git` in a sub folder of the work tree points outside the repository or at a network or device path (git would open that path while looking for nested repositories), or when the work tree has more than 200,000 entries to look through; the report says "git state not checked" with the reason, and submodules pointing into the repository's own `.git/modules` still work.
 
 ### Changed
 

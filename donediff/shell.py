@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -416,16 +417,27 @@ def _remote_form(path) -> bool:
     return any(text == top or text.startswith(top + "/") for top in _AUTOMOUNT)
 
 
-def _links_reach_network(path: Path) -> bool:
-    """A link on the way to `path` (or a link it leads to) names a remote path.
+def is_junction(path) -> bool:
+    """A Windows directory junction (a mount point reparse point); False elsewhere."""
+    if os.name != "nt":
+        return False
+    try:
+        return os.lstat(path).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def links_spliced(path, junctions: bool = False) -> Path | None:
+    """`path` made absolute with every link on the way replaced by its target.
 
     Walks the path one part at a time with lstat and readlink only, splicing
     each link's target in, so no link is followed before its target is read.
-    A link that cannot be read, or too many links, counts as remote.
+    None when a link names a remote path, cannot be read, or there are too
+    many. With `junctions`, Windows junctions count as links too.
     """
     pending = list(Path(os.path.abspath(path)).parts)
     if not pending:
-        return False
+        return Path(os.path.abspath(path))
     current = Path(pending.pop(0))
     hops = 0
     while pending:
@@ -437,24 +449,32 @@ def _links_reach_network(path: Path) -> bool:
             continue
         step = current / part
         try:
-            if not os.path.islink(step):
+            if not (os.path.islink(step) or (junctions and is_junction(step))):
                 current = step
                 continue
             target = os.readlink(step)
         except (OSError, ValueError):
-            return True
+            return None
         # Windows returns a local target as \\?\C:\...; \\?\UNC\host\... stays remote.
         if target[:4] in ("\\\\?\\", "\\??\\") and _LOCAL_DRIVE.match(target[4:]):
             target = target[4:]
         hops += 1
         if hops > MAX_LINK_HOPS or _remote_form(target):
-            return True
+            return None
         target_path = Path(target) if os.path.isabs(target) else current / target
         if _remote_form(target_path):
-            return True
+            return None
         parts = list(target_path.parts)
         current, pending = Path(parts[0]), parts[1:] + pending
-    return False
+    return current
+
+
+def _links_reach_network(path: Path) -> bool:
+    """A link on the way to `path` (or a link it leads to) names a remote path.
+
+    A link that cannot be read, or too many links, counts as remote.
+    """
+    return links_spliced(path) is None
 
 
 def confined(path, root) -> Path | None:

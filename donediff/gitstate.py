@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .shell import confined, is_remote_path
+from .shell import confined, is_junction, is_remote_path, links_spliced
 
 TIMEOUT = 10.0  # seconds per git call
 OUTPUT_CAP = 4 * 1024 * 1024  # bytes read from one call; more is an error
@@ -107,6 +108,7 @@ def _read_small(path: Path) -> str:
 
 MAX_CONFIG_FILES = 10  # config files read per git directory, includes counted
 MAX_ALTERNATE_DEPTH = 5  # git follows nested alternates this deep
+MAX_TREE_ENTRIES = 200_000  # work-tree entries looked at for a nested .git before status
 
 
 def _local_target(path: Path) -> Path:
@@ -146,7 +148,7 @@ def _looks_like_git_dir(folder: Path) -> bool:
         return False
 
 
-def _refuse_network_repository(project: Path, read_config) -> None:
+def _refuse_network_repository(project: Path, read_config) -> list[Path]:
     """Refuse a repository whose files point git at a network or device path.
 
     A `.git` file (`gitdir: //host/share`), a worktree's `commondir`, an
@@ -158,6 +160,7 @@ def _refuse_network_repository(project: Path, read_config) -> None:
     (`read_config`: `git config --file <f> --no-includes --list`, run
     outside the repository), so every way git spells a value is seen;
     includes are followed here. Git is not run on the repository on a hit.
+    Returns the repository's git directories (none when there is no `.git`).
     """
     dotgit = None
     for d in (project, *project.parents):
@@ -171,21 +174,43 @@ def _refuse_network_repository(project: Path, read_config) -> None:
         if _looks_like_git_dir(d):
             raise GitError("project folder is inside a bare repository")
     if dotgit is None:
-        return  # git will say it is not a work tree
+        return []  # git will say it is not a work tree
+    gitdirs = _git_dirs(dotgit, _place_local)
+    _refuse_network_git_dirs(gitdirs, read_config)
+    return gitdirs
+
+
+def _place_local(base: Path, raw: str) -> Path:
+    """A pointer value from a file in `base`, refused when it names a network path."""
+    return _local_target(base / _windows_path(raw))
+
+
+def _git_dirs(dotgit: Path, place) -> list[Path]:
+    """The git directory a `.git` entry names, then its `commondir` if it has one.
+
+    Each pointer value is checked as text, then placed by `place(folder, value)`,
+    which refuses it, before anything in the folder it names is read. [] when a
+    `.git` file names no git directory.
+    """
     gitdirs = [_local_target(dotgit)]
     if dotgit.is_file():
         match = re.match(r"gitdir:\s*(.+)", _read_small(dotgit).strip())
         if not match:
-            return
+            return []
         target = match.group(1).strip()
         if is_remote_path(target):
             raise GitError("network or device path")
-        gitdirs = [_local_target(dotgit.parent / _windows_path(target))]
+        gitdirs = [place(dotgit.parent, target)]
     common = _read_small(_local_target(gitdirs[0] / "commondir")).strip()
     if common:
         if is_remote_path(common):
             raise GitError("network or device path")
-        gitdirs.append(_local_target(gitdirs[0] / _windows_path(common)))
+        gitdirs.append(place(gitdirs[0], common))
+    return gitdirs
+
+
+def _refuse_network_git_dirs(gitdirs: list[Path], read_config) -> None:
+    """The alternates and config checks of `_refuse_network_repository`."""
     for gitdir in gitdirs:
         _refuse_network_alternates(gitdir / "objects")
         # config.worktree is read whatever extensions.worktreeConfig says: reading costs nothing.
@@ -232,6 +257,119 @@ def _refuse_network_alternates(objects: Path) -> None:
             if depth + 1 > MAX_ALTERNATE_DEPTH:
                 raise GitError("repository alternates nest too deep")
             queue.append((_local_target(directory / _windows_path(entry)), chain))
+
+
+_NESTED_REMOTE = "nested .git points at a network or device path"
+_NESTED_OUTSIDE = "nested .git points outside the repository"
+_DRIVE_RELATIVE = re.compile(r"[A-Za-z]:(?![\\/])")  # C:name, relative to drive C's folder
+
+
+def _is_dotgit(name: str) -> bool:
+    """A `.git` entry name as git finds it (case-insensitive, Windows trims dots and spaces)."""
+    if os.name == "nt":
+        name = name.rstrip(" .")
+    return name.lower() == ".git"
+
+
+def _entry_is_link(entry: os.DirEntry) -> bool:
+    """A symlink or Windows junction, from the directory listing (no extra call on Windows)."""
+    try:
+        if entry.is_symlink():
+            return True
+        return os.name == "nt" and \
+            entry.stat(follow_symlinks=False).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except (OSError, AttributeError):
+        return True  # cannot tell: not walked into
+
+
+def _inside(path: Path, roots: list[Path]) -> bool:
+    text = os.path.normcase(str(path))
+    for root in roots:
+        base = os.path.normcase(str(root)).rstrip("\\/")
+        if text == base or text.startswith(base + os.sep):
+            return True
+    return False
+
+
+def _nested_place(roots: list[Path]):
+    """`place` for a nested `.git`: the folder a pointer names must be local and inside
+    the repository, read as text and resolved lexically, links spliced in by readlink
+    (never followed), in both the way git reads it and the tool's /c/ form."""
+    def place(base: Path, raw: str) -> Path:
+        if _DRIVE_RELATIVE.match(raw):
+            raise GitError(_NESTED_OUTSIDE)
+        placed = None
+        for form in dict.fromkeys((_windows_path(raw), raw)):
+            try:
+                lexical = Path(os.path.abspath(os.path.join(base, form)))
+            except (ValueError, OSError):
+                raise GitError(_NESTED_OUTSIDE) from None
+            if is_remote_path(lexical):
+                raise GitError(_NESTED_REMOTE)
+            if not _inside(lexical, roots):
+                raise GitError(_NESTED_OUTSIDE)
+            real = links_spliced(lexical, junctions=True)
+            if real is None or is_remote_path(real):
+                raise GitError(_NESTED_REMOTE)
+            if not _inside(real, roots):
+                raise GitError(_NESTED_OUTSIDE)
+            placed = placed or real
+        return placed
+    return place
+
+
+def _refuse_nested_dotgit(dotgit: Path, roots: list[Path], read_config) -> None:
+    """The repository's own pointer checks, run on a `.git` below the top of the work tree,
+    plus: what it names must lie inside the repository (a submodule's .git/modules does)."""
+    if os.path.islink(dotgit) or is_junction(dotgit):
+        raise GitError("nested .git is a link")
+    try:
+        _refuse_network_git_dirs(_git_dirs(dotgit, _nested_place(roots)), read_config)
+    except GitError as exc:
+        reason = str(exc)
+        if reason in (_NESTED_REMOTE, _NESTED_OUTSIDE):
+            raise
+        if "network or device path" in reason:
+            raise GitError(_NESTED_REMOTE) from None
+        raise GitError(f"nested .git: {reason}") from None
+
+
+def _refuse_nested_git(top: Path, roots: list[Path], read_config) -> None:
+    """Check every `.git` file or folder below the top of the work tree, before status.
+
+    `git status --untracked-files=all --ignored=matching` checks untracked folders
+    (and ignored folders whose parent it walks) for a nested repository, and a `.git`
+    file there makes git open the folder it names. The walk lists folders only: it
+    follows no link or junction, does not enter `.git` folders, opens no pointer's
+    target before it is checked, and stops past MAX_TREE_ENTRIES (refused: fail closed).
+    """
+    pending = [top]
+    seen = 0
+    while pending:
+        folder = pending.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except OSError:
+            # Git may still open folder/.git by name in a folder it cannot list.
+            if folder != top and os.path.lexists(folder / ".git"):
+                _refuse_nested_dotgit(folder / ".git", roots, read_config)
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > MAX_TREE_ENTRIES:
+                raise GitError("work tree has too many files to check for nested .git")
+            if _is_dotgit(entry.name):
+                if folder != top:  # the top one is the repository's own, checked at open
+                    _refuse_nested_dotgit(Path(entry.path), roots, read_config)
+                continue
+            if _entry_is_link(entry):
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+            except OSError:
+                continue
 
 
 def find_git(avoid: tuple[str, ...] = ()) -> str:
@@ -390,6 +528,7 @@ class GitRepo:
         self._filters: list[str] = []
         self._config_hooks: list[str] = []
         self._has_head = False
+        self._gitdirs: list[Path] = []
         self._commits: dict[tuple[int, int], list[Commit]] = {}
         self._files: dict[str, set[str]] = {}
         self._status: tuple[set[str], list[str]] | None = None
@@ -431,7 +570,8 @@ class GitRepo:
             raise GitError("git not found")
         self._hooks = tempfile.TemporaryDirectory(prefix="donediff-nohooks-",
                                                   ignore_cleanup_errors=True)
-        _refuse_network_repository(Path(self.project), self._read_config_file)
+        self._gitdirs = _refuse_network_repository(Path(self.project),
+                                                   self._read_config_file) or []
         code, out = self._run(["rev-parse", "--is-inside-work-tree", "--show-toplevel"],
                               check=False)
         # Split on "\n" only: str.splitlines() also splits on U+2028, x1c-x1e, x85 and
@@ -548,9 +688,11 @@ class GitRepo:
     def status(self) -> tuple[set[str], list[str]]:
         """(changed paths, ignored paths) in the working tree and index.
 
-        Ignored folders end in "/". Submodules are not entered.
+        Ignored folders end in "/". Submodules are not entered. Every nested
+        `.git` is checked first; on a refusal status is never run, by any call.
         """
         if self._status is None:
+            self._refuse_nested()
             _, out = self._run(["status", "--porcelain=v1", "-z", "--untracked-files=all",
                                 "--ignored=matching", "--ignore-submodules=all"])
             changed: set[str] = set()
@@ -572,6 +714,18 @@ class GitRepo:
                     i += 1
             self._status = (changed, ignored)
         return self._status
+
+    def _refuse_nested(self) -> None:
+        if self.reason or not self.toplevel:
+            raise GitError(self.reason or "not a git work tree")
+        top = Path(self.toplevel)
+        roots = [r for r in (links_spliced(p, junctions=True) for p in (top, *self._gitdirs))
+                 if r is not None]
+        try:
+            _refuse_nested_git(top, roots, self._read_config_file)
+        except GitError as exc:
+            self.reason = str(exc)  # a refused repository is never run again
+            raise
 
     def remote_refs(self) -> list[str]:
         if self._remote_refs is None:
