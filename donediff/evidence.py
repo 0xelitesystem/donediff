@@ -939,3 +939,103 @@ def masked_exit(command: str) -> str | None:
     `|| true` ...), or None when the call's status is the check's own."""
     found = masking(command)
     return found[0][1] if found else None
+
+
+# -- a check the shell may never have started --------------------------------
+
+# Bash words that open and close a compound command.
+_SH_OPENERS = frozenset({"if", "while", "until", "for", "select", "case"})
+_SH_CLOSERS = frozenset({"fi", "done", "esac"})
+# PowerShell words whose { } block may run zero times (or not at all).
+_PS_BLOCK_WORDS = frozenset({"if", "elseif", "else", "foreach", "for", "while", "do", "until",
+                             "switch", "foreach-object", "%"})
+_FIRST_WORD = re.compile(r"[^\s(){};]+")
+
+
+def _first_word(text: str) -> str:
+    match = _FIRST_WORD.search(text)
+    return match.group().lower() if match else ""
+
+
+def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
+    """How the shell may have skipped every check stage of `command`, else None.
+
+    A check stage (of type `kind`, or any check type) may not run when it
+    sits inside control flow (bash if/elif/else, while, until, for, select,
+    case; a PowerShell if, elseif, else, foreach, for, while, do, switch or
+    ForEach-Object block), behind `&&` or `||` (a group that follows one
+    counts too), or after an exit or return earlier in the same call. Returns
+    the reason for the first such stage when no check stage is free of all
+    three (a call that also runs the check plainly has run it), else None.
+    This is a linear scan, not a shell: a check it cannot place counts as
+    possibly skipped only for the shapes above.
+    """
+    if not command:
+        return None
+    wanted = {kind} if kind is not None else CHECK_TYPES
+    statements = [st for st in split_statements(command) if any(st.stages)]
+    sh_depth: list[str] = []  # open bash compound commands, by opening word
+    stack: list[tuple[str, str]] = []  # open ( and { groups: "skip" may not run, "plain" runs
+    header = False  # the last stage was a PowerShell block header with its { on the next line
+    exited = ""
+    reason = None
+    for pos, statement in enumerate(statements):
+        prev_op = statements[pos - 1].op if pos else ""
+        behind = prev_op in ("&&", "||")
+        for k, stage in enumerate(s for s in statement.stages if s):
+            blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
+            match = _FIRST_WORD.search(blank.lstrip(" \t!"))
+            word = match.group().lower() if match else ""
+            rest = blank.lstrip(" \t!")[match.end():].lstrip() if match else ""
+            if word in _SH_CLOSERS and sh_depth:
+                sh_depth.pop()
+            # The ( and { groups this stage opens and closes, in order: a check
+            # inside one that may not run is seen even when the stage closes it.
+            in_block = any(entry == "skip" for _, entry in stack)
+            clause_start = 0
+            for i, ch in enumerate(blank):
+                if ch in "({":
+                    before = blank[clause_start:i] if ch == "{" else ""
+                    if i > 0 and blank[i - 1] in "$@":
+                        entry = "plain"  # $( ), ${ }, @( ), @{ }
+                    elif ch == "{" and (_first_word(before) in _PS_BLOCK_WORDS
+                                      or (header and not blank[:i].strip())):
+                        entry = "skip"
+                    elif behind and k == 0 and not blank[:i].strip(" \t!({"):
+                        entry = "skip"  # `false && { pytest; }`, `true || (pytest)`
+                    else:
+                        entry = "plain"
+                    stack.append((ch, entry))
+                    in_block = in_block or entry == "skip"
+                    if ch == "{":
+                        clause_start = i + 1
+                elif ch in ")}":
+                    opener = "(" if ch == ")" else "{"
+                    if stack and stack[-1][0] == opener:
+                        stack.pop()
+                    if ch == "}":
+                        clause_start = i + 1
+                elif ch in "|;":
+                    clause_start = i + 1
+            if stage_types(stage) & wanted:
+                why = None
+                if sh_depth:
+                    why = f"it sits inside `{sh_depth[-1]}`"
+                elif in_block:
+                    why = "it sits inside a block that may not run"
+                elif behind:
+                    why = f"it follows `{prev_op}`, which can skip it"
+                elif exited:
+                    why = f"it comes after `{exited}` in the same call"
+                if why is None:
+                    return None  # this check stage runs whenever the call does
+                reason = reason or why
+            # A PowerShell `if (...)` or `while (...)` is not a bash compound
+            # command; bash `for ((...))` and `while ((...))` are.
+            if word in _SH_OPENERS and not (rest.startswith("(") and not rest.startswith("((")):
+                sh_depth.append(word)
+            header = word in _PS_BLOCK_WORDS and "{" not in blank
+            norm = normalize_stage(stage).rstrip(" ;)}")
+            if not exited and _EXIT_WORD.match(norm):
+                exited = norm.split()[0].lower()
+    return reason

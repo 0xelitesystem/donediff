@@ -26,6 +26,11 @@ Background runs count from their completion notice, not from their
 launch. A run whose exit code a pager or filter hid backs a claim only
 when its output shows a pass marker; otherwise the claim is UNVERIFIED.
 
+A check the shell may never have started (inside an `if` or a loop, after
+`&&` or `||`, or after an `exit`) backs a claim only when its output shows a
+result summary no other command in the call could have printed; otherwise
+the claim is UNVERIFIED (evidence.skipped_check).
+
 Relayed claims. A claim made in the same turn that a delegated result
 came back in (or one that says "the agent reports...") passes on that
 agent's report. Only the delivered agents, or every agent of a delivered
@@ -41,7 +46,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    CHECK_TYPES, commit_subjects, masked_exit, masking, stage_types, zero_exit_trap,
+    CHECK_TYPES, commit_subjects, masked_exit, masking, skipped_check, stage_types,
+    zero_exit_trap,
 )
 from .gitstate import GitError, GitRepo
 from .models import (
@@ -205,10 +211,11 @@ def _no_result(run: Event) -> str:
     return f"no result for this run in the log: `{_short(run.command)}`"
 
 
-def _no_proof(run: Event) -> str | None:
+def _no_proof(run: Event, kind: ClaimType | None = None) -> str | None:
     """Why a run that did not fail is still no proof that it passed, else None:
-    its exit code is hidden, the log has a status only, it ran no test, or it
-    has no explicit success record (evidence_of_success)."""
+    its exit code is hidden, the log has a status only, it ran no test, it
+    has no explicit success record (evidence_of_success), or the shell may
+    never have started the check and the output shows no result summary."""
     if run.passed_counts == frozenset({0}) and ClaimType.TESTS_PASS in run.check_types:
         # "[no tests to run]", "collected 0 items", "Tests are skipped".
         return f"the run's output says no test ran: `{_short(run.command)}`"
@@ -219,7 +226,77 @@ def _no_proof(run: Event) -> str | None:
         return _status_only(run)
     if not evidence_of_success(run)[0]:
         return f"the run {_write_why(run)}: `{_short(run.command)}`"
+    skipped = _not_started(run, kind)
+    if skipped:
+        return f"{skipped}: `{_short(run.command)}`"
     return None
+
+
+# Leading words that only shape control flow and print nothing themselves.
+_FLOW_WORDS = frozenset({"if", "elif", "elseif", "while", "until", "then", "do", "else",
+                         "fi", "done", "esac", "{", "}", "(", ")", "!"})
+# Programs that print nothing, whatever their arguments: a test, a constant
+# status, or an exit.
+_QUIET_PROGRAMS = frozenset({"true", "false", ":", "[", "[[", "test", "exit", "return"})
+# A PowerShell condition of variables, literals and operators only: `($false)`, `($n -gt 0)`.
+# Each word token must end at a non-word character, so the pattern cannot
+# split one run of digits or letters in more than one way (no backtracking blowup).
+_PLAIN_CONDITION = re.compile(
+    r"\(\s*(?:\$\w+(?!\w)|\d+(?!\w)|-\w+(?!\w)|'[^']*'|\"[^\"$`]*\"|[!\s])*\)\s*\{?\s*")
+
+
+def _quiet_statement(text: str) -> bool:
+    """True only for a statement that provably prints nothing of its own (fail
+    closed): what _silent accepts, a control-flow word with nothing after it
+    or with a quiet condition (`if false`, `if [ -d t ]`, `if ($false) {`), or
+    a loop header (`for x in a b`)."""
+    if re.search(r"\$\(|`|<\(", text):
+        return False
+    rest = text.strip()
+    while True:
+        word = rest.split(None, 1)[0] if rest else ""
+        if word.lower() in _FLOW_WORDS:
+            rest = rest[len(word):].strip()
+        elif rest[:1] in "{}" and rest:
+            rest = rest[1:].strip()
+        else:
+            break
+    condition = _PLAIN_CONDITION.match(rest)
+    if condition:
+        rest = rest[condition.end():].strip()  # `if ($false) { cd x`: the rest must be quiet
+    if not rest:
+        return True
+    words = command_words(rest)
+    first = words[0].lower() if words else ""
+    if first in ("for", "foreach", "select") or first in _QUIET_PROGRAMS:
+        return True
+    return _silent(rest)
+
+
+def _not_started(run: Event, kind: ClaimType | None) -> str | None:
+    """Why the check in `run` may never have started, when the shell may have
+    skipped it (evidence.skipped_check) and the output shows no result summary
+    that only the check can have printed; else None.
+
+    A summary counts (a pass marker, a passed count or a failure marker) unless
+    another statement in the call could print one: anything but the quiet
+    shapes of _quiet_statement."""
+    if kind is not None and kind not in CHECK_TYPES:
+        return None  # a deploy, commit or push is judged as before
+    why = skipped_check(run.command, kind) if run.command else None
+    if why is None:
+        return None
+    if run.pass_hint or run.passed_counts or run.failure_hint:
+        wanted = {kind} if kind is not None else CHECK_TYPES
+        loud = [st for st in split_statements(run.command)
+                if any(st.stages)
+                and not any(stage_types(s) & wanted for s in st.stages if s)
+                and not all(_quiet_statement(s) for s in st.stages if s)]
+        if not loud:
+            return None
+        return (f"the check may not have run ({why}), and another command in the "
+                f"same call could have printed its result")
+    return f"the check may not have run ({why}) and the output shows no result summary"
 
 
 def _status_only(run: Event) -> str:
@@ -435,7 +512,7 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
         return _found(claim, ctx, Verdict.CONTRADICTED,
                       f"most recent relevant run failed ({reason}): "
                       f"`{_short(run.command)}`", run)
-    doubt = _no_proof(run)
+    doubt = _no_proof(run, kind)
     if doubt:
         return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     if kind in CHECK_TYPES:
@@ -699,7 +776,7 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
             if _command_failed(run):
                 return _found(claim, ctx, Verdict.CONTRADICTED,
                               f"check after final edit failed: `{_short(run.command)}`", run)
-            doubt = _no_proof(run)
+            doubt = _no_proof(run, claim_type)
             if doubt:
                 return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
             return _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
