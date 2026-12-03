@@ -93,14 +93,17 @@ _SCHEME_VALUE = re.compile(_SCHEME + r"[ \t]+[^\s$]\S*", re.IGNORECASE)
 # readable. The prefix is kept so the reader still sees what kind of
 # credential it was. A token also starts right after an underscore, a
 # JSON-escaped \n, \r or \t, or a URL-encoded = (%3D), where \b alone
-# sees no word boundary.
+# sees no word boundary. After an underscore AKIA and ASIA are ordinary
+# capitals too (EAST_ASIA_PACIFIC_REGION), so there they need an AWS key id's
+# real shape (_AWS_KEY_ID).
 _TOKEN_PREFIX = re.compile(
-    r"(?:\b|(?<=_)|(?<=\\[nrt])|(?<=%3[Dd]))(sk_live_|sk_test_|sk-|rk_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abprse]-|xapp-"
+    r"(?:\b|(?<=_)(?!AKIA|ASIA)|(?<=\\[nrt])|(?<=%3[Dd]))(sk_live_|sk_test_|sk-|rk_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abprse]-|xapp-"
     r"|AIza|AKIA|ASIA|ya29\.|SG\.)[A-Za-z0-9_\-]{12,}(?:\.[A-Za-z0-9_\-]{12,})?"
 )
 # npm_ and hf_ also start ordinary names (npm_config_cache), so they count
 # only before a long run of letters and digits with no underscore.
 _TOKEN_PREFIX_STRICT = re.compile(r"\b(npm_|hf_)[A-Za-z0-9]{30,}\b")
+_AWS_KEY_ID = re.compile(r"(?<=_)(AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Za-z])")
 # A JSON Web Token: three base64url parts, the first two starting eyJ.
 # A token starts where no token character comes before it: with
 # \b, every "eyJ" after a "-" in one long run was a new start, each scanning
@@ -323,4 +326,5 @@ def redact_secrets(text: str) -> str:
     text = _AUTH_HEADER.sub(_mask_header, text)
     text = _redact_assignments(text)
     text = _TOKEN_PREFIX_STRICT.sub(_mask_token, text)
+    text = _AWS_KEY_ID.sub(_mask_token, text)
     return _TOKEN_PREFIX.sub(_mask_token, text)

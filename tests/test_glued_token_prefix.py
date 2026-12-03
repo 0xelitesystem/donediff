@@ -52,3 +52,22 @@ def test_token_after_underscore_name_is_masked():
 def test_prefix_inside_an_ordinary_word_stays_readable():
     text = "".join(("ta", "sk-", "description-of-the-change"))
     assert redact_secrets(text) == text
+
+
+def _aws_key_id(prefix: str) -> str:
+    """An AWS key id's real shape: the prefix and 16 capitals or digits."""
+    return "".join((prefix, "Q7ZQ", "7ZQ7", "ZQ7Z", "Q7ZQ"))
+
+
+def test_capital_words_after_underscore_stay_readable():
+    for name in ("EAST_ASIA_PACIFIC_REGION", "SOUTH_ASIA_DEFAULT_ZONE_NAME",
+                 "OLD_AKIA_ROTATION_REMINDER_TEXT"):
+        assert redact_secrets(name) == name, name
+
+
+def test_aws_key_id_after_underscore_is_still_masked():
+    for prefix in ("AKIA", "ASIA"):
+        token = _aws_key_id(prefix)
+        out = redact_secrets("AWS_KEY_" + token)
+        assert token not in out, prefix
+        assert out == "AWS_KEY_" + prefix + "***", prefix
