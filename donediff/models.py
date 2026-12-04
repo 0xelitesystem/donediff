@@ -81,6 +81,10 @@ class Event:
     result_seen: bool | None = None
     output_truncated: bool = False  # the log cut the output short (Codex, 64 KiB)
     cwd: str = ""  # working directory the tool call started in
+    # The shell a command ran in, when the reader knows it from the call record
+    # (an unwrapped `pwsh -Command` or `bash -lc`): "powershell" or "bash".
+    # None = not recorded; see run_shell.
+    shell: str | None = None
 
     # Ordering across transcripts. `t` is seconds since the epoch: for a
     # main-session event, the record time made non-decreasing; for an
@@ -105,6 +109,19 @@ class Event:
     def tool_action(self) -> str:
         """The shared action: the reader's, else from Claude Code's tool name."""
         return self.action or CLAUDE_CODE_ACTIONS.get(self.tool_name, OTHER)
+
+    @property
+    def run_shell(self) -> str | None:
+        """The shell the command ran in: "powershell", "bash", or None when
+        unknown (a check then reads the command both ways). The reader's record
+        first; else Claude Code's own tool names (`PowerShell`, `Bash`)."""
+        if self.shell:
+            return self.shell
+        if self.tool_name.lower() == "powershell":
+            return "powershell"
+        if not self.action and self.tool_name == "Bash":
+            return "bash"
+        return None
 
     @property
     def command(self) -> str:

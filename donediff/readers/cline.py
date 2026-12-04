@@ -78,7 +78,7 @@ from ..models import EDIT, MULTI_EDIT, OTHER, SHELL, WRITE, Event, EventKind, Se
 from ..parser import kept_input, loads, over_edit_budget
 from ..shell import is_remote_path
 from .base import UnreadableSession, _str, pick_session
-from .codex import _UNSAFE, argv_command, clean_path, parse_patch
+from .codex import _UNSAFE, clean_path, parse_patch, unwrap_argv
 from .gemini import _entries, _is_plain_dir
 
 MAX_FILE = 128 * 1024 * 1024  # bytes in one session file; a larger one is not read
@@ -205,8 +205,10 @@ def _iso(ms) -> str:
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def commands_of(tool_input) -> list[str]:
-    """run_commands' command lines, from every input shape schemas.ts accepts."""
+def shell_commands_of(tool_input) -> list[tuple[str, str | None]]:
+    """(command line, shell) of each run_commands entry, from every input shape
+    schemas.ts accepts: the shell is kept when an argv entry unwraps `pwsh -Command`
+    or `bash -lc`, else None (not known)."""
     value = tool_input
     if isinstance(value, dict):
         for key in ("commands", "command", "cmd"):
@@ -217,11 +219,11 @@ def commands_of(tool_input) -> list[str]:
     commands = []
     for item in items:
         if isinstance(item, str):
-            commands.append(item)
+            commands.append((item, None))
         elif isinstance(item, dict) and isinstance(item.get("command"), str):
             args = item.get("args")
             args = args if isinstance(args, list) and all(isinstance(a, str) for a in args) else []
-            commands.append(argv_command([item["command"], *args]))
+            commands.append(unwrap_argv([item["command"], *args]))
     return commands
 
 
@@ -342,9 +344,11 @@ class _Build:
         args = raw if isinstance(raw, dict) else {}
         found = self.results.get(call_id, []) if call_id else []
         if name in _SHELL_TOOLS:
-            events = [self._event(name, SHELL, call_id, {"command": c})
-                      for c in commands_of(raw)] \
-                or [self._event(name, OTHER, call_id, kept_input(args, edits=False))]
+            events = []
+            for command, shell in shell_commands_of(raw):
+                events.append(self._event(name, SHELL, call_id, {"command": command}))
+                events[-1].shell = shell  # None = not known: read both ways
+            events = events or [self._event(name, OTHER, call_id, kept_input(args, edits=False))]
             for result in found:  # a failure in any copy of the result wins
                 self.shell_results(events, result)
             return

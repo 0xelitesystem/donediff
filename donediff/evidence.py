@@ -1176,7 +1176,7 @@ def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
 
 
 def skipped_check(command: str, kind: ClaimType | None = None, *,
-                  powershell: bool = False) -> str | None:
+                  powershell: bool | None = False) -> str | None:
     """How the shell may have skipped every check stage of `command`, else None.
 
     A check stage (of type `kind`, or any check type) may not run when it
@@ -1193,10 +1193,15 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
     three (a call that also runs the check plainly has run it), else None.
     This is a linear scan, not a shell: a check it cannot place counts as
     possibly skipped only for the shapes above. `powershell`: the call is known
-    to run in PowerShell (no bash loop there).
+    to run in PowerShell (no bash loop there); None: the shell is not known, so
+    the command is read both ways and a reason from either reading counts (a
+    `break` is left out only when both readings leave it out).
     """
     if not command:
         return None
+    if powershell is None:
+        return (skipped_check(command, kind, powershell=False)
+                or skipped_check(command, kind, powershell=True))
     wanted = {kind} if kind is not None else CHECK_TYPES
     statements = [st for st in split_statements(command) if any(st.stages)]
     sh_depth: list[str] = []  # open bash compound commands, by opening word

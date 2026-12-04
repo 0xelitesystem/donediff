@@ -87,6 +87,9 @@ _PATCH_TOOLS = frozenset({"apply_patch", "applypatch"})
 _ENDED = frozenset({"completed", "failed", "incomplete", "declined"})  # not "in_progress"
 _WRAPPERS = frozenset({"bash", "sh", "zsh", "pwsh", "powershell", "cmd"})
 _WRAPPER_FLAGS = frozenset({"-c", "-lc", "-ic", "-command", "/c"})
+# The shell an unwrapped call ran in (Event.shell); cmd is neither.
+_WRAPPER_SHELLS = {"pwsh": "powershell", "powershell": "powershell", "bash": "bash",
+                   "sh": "bash", "zsh": "bash"}
 _HEADER_LINE = re.compile(
     r"^(?:Chunk ID: .*|Wall time: .*|Process exited with code -?\d+|"
     r"Process running with session ID \S+|Original token count: \d+|"
@@ -225,16 +228,19 @@ def _join(base: str, workdir: str) -> str:
 
 # -- what a record holds ------------------------------------------------------
 
-def argv_command(argv) -> str:
-    """A command line from an argv list, unwrapping one `bash -lc <script>`."""
+def unwrap_argv(argv) -> tuple[str, str | None]:
+    """(command line, shell) from an argv list, unwrapping one `bash -lc <script>`
+    or `pwsh -Command <script>`. The shell of an unwrapped call is kept:
+    "powershell" for pwsh and powershell, "bash" for bash, sh and zsh; any other
+    argv (cmd /c included) has no known shell, None."""
     if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
-        return ""
+        return "", None
     if len(argv) == 3:
         head = re.split(r"[\\/]", argv[0])[-1].lower()
         head = re.sub(r"\.exe$", "", head)
         if head in _WRAPPERS and argv[1].lower() in _WRAPPER_FLAGS:
-            return argv[2]
-    return shlex.join(argv)
+            return argv[2], _WRAPPER_SHELLS.get(head)
+    return shlex.join(argv), None
 
 
 def output_text(output) -> tuple[str, bool | None]:
@@ -433,10 +439,11 @@ class _Parse:
             self.calls[call_id] = events
 
     def shell(self, name: str, call_id: str, command: str, workdir: str = "",
-              status: str = "", track: bool = True) -> list[Event]:
+              status: str = "", track: bool = True, shell: str | None = None) -> list[Event]:
         # A heredoc patch through the shell (`apply_patch <<EOF`) stays a shell command.
         event = self._event(name, SHELL, call_id, {"command": command},
                             _join(self.cwd, clean_path(workdir)))
+        event.shell = shell  # the shell of an unwrapped argv; None = not known
         event.status = status
         if status in _ENDED:  # the call record itself says how the run ended
             event.result_seen = True
@@ -756,8 +763,9 @@ class _Parse:
                 self.patch("local_shell", call_id, str(argv[1]))
             else:
                 workdir = action.get("working_directory")
-                self.shell("local_shell", call_id, argv_command(argv),
-                           workdir if isinstance(workdir, str) else "", status)
+                command, shell = unwrap_argv(argv)
+                self.shell("local_shell", call_id, command,
+                           workdir if isinstance(workdir, str) else "", status, shell=shell)
         elif ptype in ("function_call_output", "custom_tool_call_output"):
             self.output(call_id, payload.get("output"))
 
@@ -769,11 +777,11 @@ class _Parse:
         argv = command if isinstance(command, list) else None
         if argv is not None and len(argv) == 2 and argv[0] in _PATCH_TOOLS:
             return self.patch(name, call_id, str(argv[1]), track=track)
-        command = argv_command(argv) if argv is not None else (
-            command if isinstance(command, str) else "")
+        command, shell = unwrap_argv(argv) if argv is not None else (
+            command if isinstance(command, str) else "", None)
         workdir = args.get("workdir")
         return self.shell(name, call_id, command,
-                          workdir if isinstance(workdir, str) else "", track=track)
+                          workdir if isinstance(workdir, str) else "", track=track, shell=shell)
 
     def function_call(self, name: str, call_id: str, args: dict) -> None:
         if name in _SHELL_FUNCTIONS:

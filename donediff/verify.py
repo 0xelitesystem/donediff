@@ -243,6 +243,8 @@ _QUIET_PROGRAMS = frozenset({"true", "false", ":", "[", "[[", "test", "exit", "r
 # split one run of digits or letters in more than one way (no backtracking blowup).
 _PLAIN_CONDITION = re.compile(
     r"\(\s*(?:\$\w+(?!\w)|\d+(?!\w)|-\w+(?!\w)|'[^']*'|\"[^\"$`]*\"|[!\s])*\)\s*\{?\s*")
+# Event.run_shell to skipped_check's `powershell`: a shell not known reads None (both ways).
+_SHELL_FLAG = {"powershell": True, "bash": False}
 
 
 def _quiet_statement(text: str) -> bool:
@@ -292,7 +294,8 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
         if redefined.startswith("the call can change where"):
             return f"{redefined}, so another program may have answered for the check"
         return f"{redefined}, so the check itself never ran"
-    why = skipped_check(run.command, kind, powershell=run.tool_name.lower() == "powershell") \
+    # The shell the call ran in; unknown (None) = read both ways.
+    why = skipped_check(run.command, kind, powershell=_SHELL_FLAG.get(run.run_shell)) \
         if run.command else None
     if why is None:
         return None
