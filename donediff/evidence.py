@@ -1039,31 +1039,68 @@ _RAW_WORD = re.compile(r"""(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"\\])+""")
 _NOT_PLAIN = re.compile(r"[\\'\"$`]")
 # A PowerShell assignment statement: `$x = 1`, `$env:CI = '1'`, `$s.a += 1`.
 _PS_ASSIGN = re.compile(r"\$[\w:.{}\[\]]*\s*(?:[-+*/%]|\?\?)?=(?!=)")
-_ALIAS_DEFINERS = frozenset({"alias"}) | frozenset({"set-alias", "new-alias", "sal", "nal"})
+# An alias definition word anywhere in a stage (alias, Set-Alias, New-Alias, sal, nal).
+_ALIAS_ANYWHERE = re.compile(r"(?<![\w$.-])(?:alias|set-alias|new-alias|sal|nal)(?![\w.:-])",
+                             re.IGNORECASE)
+# Words after which bash reads a command word: `if ex''it 0; then`.
+_COMMAND_LEADS = frozenset({"if", "elif", "while", "until"})
+# Glob characters: bash may match a command word that holds one to a file name
+# (`ex?t` to a file named exit). The test commands `[` and `[[` are plain.
+_GLOB_CHARS = re.compile(r"[?*\[]")
+_TEST_WORDS = frozenset({"[", "[["})
+# A bash function header word: `f()`, `f(){`.
+_FUNC_HEADER_WORD = re.compile(r"[^\s(){}]+\(\)\{?")
 
 
-def _rewritten_command(stage: str) -> str:
+def _rewritten_command(stage: str, powershell: bool = False) -> str:
     """The command word of `stage` when it is not plain text, so the shell may turn
     it into another command before it runs (it holds a backslash, a quote, `$` or a
-    backquote: `ex''it`, `e\\xit`, `${x}xit`, `$c`), or `alias` when the stage defines
-    an alias (alias, Set-Alias, New-Alias, sal, nal); "" otherwise. Leading control
-    words and bash assignments are skipped; a PowerShell assignment has no command
-    word. One pass over the stage."""
+    backquote: `ex''it`, `e\\xit`, `${x}xit`, `$c`; outside a PowerShell call also a
+    glob character, `ex?t`); "" otherwise. The command word is read past leading
+    control words (`if`, `elif`, `while`, `until`, `!`, `{`, `then`, `do` ...), bash
+    assignments, redirections and their targets (`>/dev/null ex''it 0`), a case
+    head and pattern (`case x in x) ex''it 0`), a function header (`f() {`,
+    `function f {`) and a `( )` condition; in a PowerShell call (no bash word
+    rewriting there) only the stage's first word is read, as before. A PowerShell
+    assignment has no command word, in a PowerShell call only (in bash `$c =1` runs
+    `$c`). One pass over the stage."""
     text = stage.strip().lstrip("({!& \t")
-    if _PS_ASSIGN.match(text):
+    if powershell and _PS_ASSIGN.match(text):
         return ""
     pos = 0
+    skip = 0  # words still to pass: a redirection's target, a function's name, a case head
     while True:
         match = _RAW_WORD.search(text, pos)
         if match is None:
             return ""
         word, pos = match.group(), match.end()
+        low = word.lower()
+        if skip:
+            skip -= 1
+            continue
         if word.lower() in _LEAD_WORDS or word.lower() in _EXEC_LEADS                 or _ASSIGNMENT_WORD.match(word):
             continue
-        if word.lower() in _ALIAS_DEFINERS:
-            return "alias"
-        if _NOT_PLAIN.search(word):
+        if powershell:
+            return word[:40].replace("`", "'") if _NOT_PLAIN.search(word) else ""
+        if low in _COMMAND_LEADS or word.startswith("(") or _FUNC_HEADER_WORD.fullmatch(word) \
+                or word.count(")") > word.count("("):
+            continue  # a control word, a ( ) condition, `f()`, a case pattern `x)`
+        if low == "case":
+            skip = 2  # the subject and `in`
+            continue
+        if low in ("function", "filter"):
+            skip = 1  # the name
+            continue
+        redirect = _REDIRECT_WORD.match(word)
+        if redirect:
+            skip = 0 if redirect.group(1) else 1
+            continue
+        if _NOT_PLAIN.search(word) or (word not in _TEST_WORDS and _GLOB_CHARS.search(word)):
             return word[:40].replace("`", "'")
+        after = _RAW_WORD.search(text, pos)
+        if after is not None and after.group() in ("()", "(){"):
+            pos = after.end()  # `f () {`: a function header
+            continue
         return ""
 
 
@@ -1313,8 +1350,12 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                     exited = stage_exit
                 if not exited:
                     # A command word the shell rewrites before it runs (`ex''it 0`,
-                    # `x=e; ${x}xit 0`) or an alias may be an exit too.
-                    exited = _rewritten_command(stage)
+                    # `x=e; ${x}xit 0`) or an alias may be an exit too: an alias
+                    # definition word anywhere in the stage counts.
+                    if _ALIAS_ANYWHERE.search(stage if runs_text else blank):
+                        exited = "alias"
+                    else:
+                        exited = _rewritten_command(stage, powershell)
     return reason
 
 

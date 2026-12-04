@@ -68,7 +68,9 @@ def test_the_rewritten_word_is_seen(command, tool):
     (f"echo 'alias q=x'; {_T}", "Bash"),
 ])
 def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    # A PowerShell assignment has no command word only in a PowerShell call.
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
+                                  powershell=tool == "PowerShell") is None
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
 
 
