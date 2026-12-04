@@ -887,6 +887,8 @@ _TARGET_TAIL = 40
 # once the gap between them is walked back (`Out-File` + spaces + `-FilePath`).
 _TARGET_FLAG = re.compile(r"\s(?:-FilePath|-LiteralPath|-Path|-a):?$", re.IGNORECASE)
 _TARGET_WRITER = re.compile(r"\b(?:Out-File|Set-Content|Add-Content|tee)$", re.IGNORECASE)
+# A _SHELL_WRITE match made by a PowerShell writer (not a redirect, tee or -o).
+_PS_WRITER_HEAD = re.compile(r"(?:Out-File|Set-Content|Add-Content)\b", re.IGNORECASE)
 
 
 def _target_before(text: str, at: int) -> bool:
@@ -931,11 +933,14 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
                 target = match.group(1)
                 if match.group()[match.start(1) - match.start() - 1:][:1] not in ("'", '"'):
                     target = _without_closers(target)  # `(echo x > a.py)` writes a.py
-                if (target.startswith("-") and target != "-") or target.startswith((":", "`")):
+                if (target.startswith("-") and target != "-") or target.startswith((":", "`")) \
+                        or (target.startswith(("(", "@")) and _PS_WRITER_HEAD.match(match.group())):
                     # A flag read as the target (`Out-File -Encoding utf8 -FilePath x`),
-                    # or no path text (a lone `:` or backtick, a leading `:`): the file
-                    # is not known, so the stage counts as an edit of the work tree. A
-                    # lone `-` is the standard stream.
+                    # no path text (a lone `:` or backtick, a leading `:`), or a
+                    # PowerShell writer's target that is an expression or a splatted
+                    # table (`Out-File ('a.py')`, `Set-Content @p`): the file is not
+                    # known, so the stage counts as an edit of the work tree. A lone `-`
+                    # is the standard stream.
                     target = WORK_TREE
                 paths.append(target)
     return paths
