@@ -100,7 +100,8 @@ def test_the_swap_is_seen(command):
     (f"Copy-Item a.txt b.txt; {_T}", "PowerShell"),
     (f"Set-Item -Value b -Path env:FOO; {_T}", "PowerShell"),
     (f"NODE_OPTIONS=--max-old-space-size=4096 {_T}", "Bash"),
-    (f"eval 'echo hi'; {_T}", "Bash"),
+    # `eval 'echo hi'; ...` moved to test_rewritten_word_more_positions.py: any word
+    # that is not plain text in an eval stage now counts (UNVERIFIED, safe direction).
     (f"echo 'python() {{ x; }}'; {_T}", "Bash"),
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):

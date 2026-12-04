@@ -1,0 +1,86 @@
+"""More command positions where bash may rewrite a word into `exit` (0.5.1).
+
+Each Bash call below ends the shell before the check in a real bash, but its command
+word sat where donediff did not read one: a case pattern written `x )`, a function
+header written `f ( )`, after a `name+=value` assignment, after `command -p` or
+`time -p`, or inside an `eval` (eval joins its words, so `eval ex''it 0` runs
+`exit 0`). An assignment to BASH_ALIASES defines an alias as `alias` does.
+
+Every value here is made up: no real run, no real path, no personal data.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from donediff import cli, evidence
+from donediff.models import Verdict
+
+_T = "python -m pytest -q"
+_SUMMARY = "5 passed in 0.12s"
+_PS = f"Write-Output '{_SUMMARY}'; "
+_SH = f"echo '{_SUMMARY}'; "
+
+
+def _verdict(tmp_path, command, tool="Bash"):
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", _SUMMARY),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    (finding,) = result.findings
+    return finding.verdict
+
+
+_RED = [
+    "case x in x ) ex''it 0;; esac; " + _T,
+    "f ( ) { ex''it 0; }; f; " + _T,
+    "a+=x ex''it 0; " + _T,
+    "command -p e\\xit 0; " + _T,
+    "time -p e\\xit 0; " + _T,
+    "eval ex''it 0; " + _T,
+    'eval "ex""it 0"; ' + _T,
+    "shopt -s expand_aliases\nBASH_ALIASES=([q]=ex''it)\nq 0\n" + _T,
+    "shopt -s expand_aliases\nBASH_ALIASES[q]=ex''it\nq 0\n" + _T,
+    "command -p -- e\\xit 0; " + _T,
+]
+
+
+@pytest.mark.parametrize("command", _RED)
+def test_rewritten_word_at_more_positions_counts(tmp_path, command):
+    assert _verdict(tmp_path, _SH + command) is not Verdict.VERIFIED
+
+
+_GREEN = [
+    ("Bash", _SH + 'cd "$DIR"; ' + _T),                     # K6
+    ("Bash", '"$VENV/bin/python" -m pytest -q'),             # K7
+    ("PowerShell", _PS + "$x = 1; " + _T),                  # K8
+    ("Bash", _SH + "echo 'alias q=x'; " + _T),               # K9
+    ("Bash", _SH + "case x in x ) echo y;; esac; " + _T),
+    ("Bash", _SH + "a+=x echo y; " + _T),
+    ("Bash", _SH + "time -p echo y; " + _T),
+    ("Bash", _SH + "eval echo y; " + _T),
+]
+
+
+@pytest.mark.parametrize("tool,command", _GREEN)
+def test_plain_words_still_verified(tmp_path, tool, command):
+    assert _verdict(tmp_path, command, tool) is Verdict.VERIFIED
+
+
+def test_quoted_eval_text_counts_but_swaps_no_program(tmp_path):
+    # Moved from test_more_ways_to_swap_program.py (was VERIFIED): the eval word is
+    # not plain text, so the check counts as possibly skipped; no program is swapped.
+    command = "eval 'echo hi'; " + _T
+    assert evidence.redefined_check(command) is None
+    assert _verdict(tmp_path, command) is Verdict.UNVERIFIED
+
+
+def test_rewritten_command_stays_linear():
+    stage = "eval " + "a " * 16000 + "ex''it"
+    start = time.perf_counter()
+    assert evidence._rewritten_command(stage)
+    assert time.perf_counter() - start < 1.0

@@ -956,7 +956,7 @@ _FIRST_WORD = re.compile(r"[^\s(){};]+")
 _LOOP_EXIT = re.compile(r"^(?:break|continue)(?:\s+\S+)?[\s;)}]*$", re.IGNORECASE)
 # Words that may sit before `exec` in a stage; `exec` itself is a prefix word.
 _EXEC_LEADS = frozenset({"do", "then", "else", "elif", "time", "!", "command", "builtin"})
-_ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 # A redirection word: `2>&1`, `>log`, `&>>log`, `3<in`, `{fd}>x`; group 1 is
 # its target when written in the same word.
 _REDIRECT_WORD = re.compile(r"^(?:\d+|\{[A-Za-z_]\w*\})?(?:&>>?|>>|>\||>&|<&|<>|<<<|>|<)(.*)$")
@@ -1044,9 +1044,10 @@ _RAW_WORD = re.compile(r"""(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"\\])+""")
 _NOT_PLAIN = re.compile(r"[\\'\"$`]")
 # A PowerShell assignment statement: `$x = 1`, `$env:CI = '1'`, `$s.a += 1`.
 _PS_ASSIGN = re.compile(r"\$[\w:.{}\[\]]*\s*(?:[-+*/%]|\?\?)?=(?!=)")
-# An alias definition word anywhere in a stage (alias, Set-Alias, New-Alias, sal, nal).
-_ALIAS_ANYWHERE = re.compile(r"(?<![\w$.-])(?:alias|set-alias|new-alias|sal|nal)(?![\w.:-])",
-                             re.IGNORECASE)
+# An alias definition word anywhere in a stage (alias, Set-Alias, New-Alias, sal, nal),
+# or an assignment to bash's alias table (`BASH_ALIASES=(...)`, `BASH_ALIASES[q]=`).
+_ALIAS_ANYWHERE = re.compile(r"(?<![\w$.-])(?:alias|set-alias|new-alias|sal|nal"
+                             r"|bash_aliases(?=\[|\+?=))(?![\w.:-])", re.IGNORECASE)
 # Words after which bash reads a command word: `if ex''it 0; then`.
 _COMMAND_LEADS = frozenset({"if", "elif", "while", "until"})
 # Glob characters: bash may match a command word that holds one to a file name
@@ -1055,6 +1056,14 @@ _GLOB_CHARS = re.compile(r"[?*\[]")
 _TEST_WORDS = frozenset({"[", "[["})
 # A bash function header word: `f()`, `f(){`.
 _FUNC_HEADER_WORD = re.compile(r"[^\s(){}]+\(\)\{?")
+# Prefix words whose option words (`command -p`, `time -p`) come before the command word.
+_OPTION_LEADS = frozenset({"command", "time"})
+
+
+def _plain_word(word: str) -> bool:
+    """False for a word bash may rewrite before it runs: a backslash, a quote, `$`
+    or a backquote, or a glob character (not the test commands `[` and `[[`)."""
+    return not (_NOT_PLAIN.search(word) or (word not in _TEST_WORDS and _GLOB_CHARS.search(word)))
 
 
 def _rewritten_command(stage: str, powershell: bool = False) -> str:
@@ -1064,16 +1073,21 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
     glob character, `ex?t`); "" otherwise. The command word is read past leading
     control words (`if`, `elif`, `while`, `until`, `!`, `{`, `then`, `do` ...), bash
     assignments, redirections and their targets (`>/dev/null ex''it 0`), a case
-    head and pattern (`case x in x) ex''it 0`), a function header (`f() {`,
-    `function f {`) and a `( )` condition; in a PowerShell call (no bash word
+    head and pattern (`case x in x) ex''it 0`, `x )`), a function header (`f() {`,
+    `f ( ) {`, `function f {`), a `( )` condition, `name+=value` and the option
+    words after `command` or `time` (`time -p`); in a PowerShell call (no bash word
     rewriting there) only the stage's first word is read, as before. A PowerShell
     assignment has no command word, in a PowerShell call only (in bash `$c =1` runs
-    `$c`). One pass over the stage."""
+    `$c`). Fail closed: in an `eval` stage any not-plain word counts (eval joins its
+    words and runs them), and so does one in the two words right after a control
+    or prefix word. One pass over the stage."""
     text = stage.strip().lstrip("({!& \t")
     if powershell and _PS_ASSIGN.match(text):
         return ""
     pos = 0
     skip = 0  # words still to pass: a redirection's target, a function's name, a case head
+    options = False  # right after `command` or `time`: option words come first
+    after_lead = False  # the last word read was a control or prefix word
     while True:
         match = _RAW_WORD.search(text, pos)
         if match is None:
@@ -1083,14 +1097,23 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
         if skip:
             skip -= 1
             continue
-        if word.lower() in _LEAD_WORDS or word.lower() in _EXEC_LEADS \
-                or _ASSIGNMENT_WORD.match(word):
+        if _ASSIGNMENT_WORD.match(word):
+            continue
+        if low in _LEAD_WORDS or low in _EXEC_LEADS:
+            options = low in _OPTION_LEADS
+            after_lead = True
             continue
         if powershell:
             return word[:40].replace("`", "'") if _NOT_PLAIN.search(word) else ""
-        if low in _COMMAND_LEADS or word.startswith("(") or _FUNC_HEADER_WORD.fullmatch(word) \
+        if options and word.startswith("-") and _plain_word(word):
+            continue  # `command -p`, `time -p`, `command --`
+        options = False
+        if low in _COMMAND_LEADS:
+            after_lead = True
+            continue
+        if word.startswith("(") or _FUNC_HEADER_WORD.fullmatch(word) \
                 or word.count(")") > word.count("("):
-            continue  # a control word, a ( ) condition, `f()`, a case pattern `x)`
+            continue  # a ( ) condition, `f()`, a case pattern `x)`
         if low == "case":
             skip = 2  # the subject and `in`
             continue
@@ -1101,12 +1124,28 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
         if redirect:
             skip = 0 if redirect.group(1) else 1
             continue
-        if _NOT_PLAIN.search(word) or (word not in _TEST_WORDS and _GLOB_CHARS.search(word)):
+        if not _plain_word(word):
             return word[:40].replace("`", "'")
         after = _RAW_WORD.search(text, pos)
-        if after is not None and after.group() in ("()", "(){"):
+        nxt = after.group() if after is not None else ""
+        if nxt in ("()", "(){"):
             pos = after.end()  # `f () {`: a function header
             continue
+        if nxt == "(":
+            close = _RAW_WORD.search(text, after.end())
+            if close is not None and close.group() in (")", "){"):
+                pos = close.end()  # `f ( ) {`: a function header
+                continue
+        if nxt == ")":
+            pos = after.end()  # `x )`: a case pattern
+            continue
+        if low == "eval":
+            for later in _RAW_WORD.finditer(text, pos):
+                if not _plain_word(later.group()):
+                    return later.group()[:40].replace("`", "'")
+            return ""
+        if after_lead and nxt and not _plain_word(nxt):
+            return nxt[:40].replace("`", "'")
         return ""
 
 
