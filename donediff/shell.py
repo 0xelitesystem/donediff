@@ -193,6 +193,8 @@ _NUMBER_LITERAL = re.compile(
 _NUMBER_CHARS = frozenset("0123456789abcdefABCDEFxXlLuUnNsSyYkKmMgGtTpP.+-")
 # Characters of a variable name ($s, $env:s); `$?` is no name: `exit $?#x` stays one word.
 _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:")
+# ... and of member access after it ($s.Length, $s.a.b, $t::x).
+_MEMBER_CHARS = _NAME_CHARS | frozenset(".")
 
 
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
@@ -201,7 +203,8 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     after a space or tab, right after `(`, `)`, `{` (not `${`) or `}`, or right after
     a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment).
 
-    PowerShell also ends a token at `]`, after a `$name` and after a number literal,
+    PowerShell also ends a token at `]`, after a `$name` (with any `.name` or `::name`
+    member parts: `$s.Length#`) and after a number literal,
     and the shell is not known here, so this fails closed: a `#` right after any of
     those starts a comment, and so does a `#` inside the first word of a stage. Only a
     `#` inside a plain argument word that began after a space or tab stays text
@@ -223,10 +226,10 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         return True  # inside the first word of a stage: fail closed
     begin = last_blank + 1  # the current word is buf[begin:]
     j = len(buf) - 1
-    while j >= begin and buf[j] in _NAME_CHARS:
+    while j >= begin and buf[j] in _MEMBER_CHARS:
         j -= 1
     if j < len(buf) - 1 and j >= begin and buf[j] == "$":
-        return True  # $name# or $env:name#
+        return True  # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#
     j = len(buf) - 1
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
