@@ -235,9 +235,9 @@ _MEMBER_CHARS = _NAME_CHARS | frozenset(".")
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
                 args: bool = False, powershell: bool = True) -> bool:
     """True when a `#` or `<#` next would start a comment: at the start of the stage,
-    after a space or tab, right after `(` or `)`; with `powershell` (a PowerShell
-    call, or the shell not known: fail closed) also right after `{` (not `${`) or
-    `}`, or right after a closing quote (PowerShell reads `'x'# ...` and `(...)# ...`
+    after a space or tab, right after `(`; with `powershell` (a PowerShell
+    call, or the shell not known: fail closed) also right after `)`, `{` (not `${`)
+    or `}`, or right after a closing quote (PowerShell reads `'x'# ...` and `(...)# ...`
     as a comment). Without it (bash) every other `#` is text.
 
     PowerShell also ends a token at `]`, after a `$name` or `${name}` (with any
@@ -254,11 +254,13 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     if not buf:
         return False
     last = buf[-1]
-    if last in (" ", "\t", "(", ")"):
+    if last in (" ", "\t", "("):
         return True
     if not powershell:
-        return False  # bash: a `#` inside a word is text
-    if last in ("}", "]") or _braced(last):
+        # bash: a `#` inside a word is text, after a `)` too (`$(echo a)#`, `$((1))#`).
+        # The check-finding split (PowerShell rules) still reads it as a comment.
+        return False
+    if last in (")", "}", "]") or _braced(last):
         return True
     if last == "{":
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
