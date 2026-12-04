@@ -74,7 +74,8 @@ def split_statements(command: str, shell: str | None = None, *,
     known). A `#` that only PowerShell reads as a comment (see _word_start) starts
     one in a PowerShell call and, failing closed, when the shell is not known; in a
     bash call it is text, and so it is for an unknown shell with `keep_text` (the
-    scans for exit words, rewritten words and write targets keep the text after it)."""
+    scans for exit words, rewritten words and write targets keep the text after it).
+    Outside a bash call a line that ends in an unquoted backtick is joined to the next."""
     ps_comments = not (shell == "bash" or (shell is None and keep_text))
     statements: list[Statement] = []
     stages: list[str] = []
@@ -157,6 +158,18 @@ def split_statements(command: str, shell: str | None = None, *,
                 buf.append(match.group())
                 i = match.end()
                 continue
+        if ch == "\n" and shell != "bash" and buf and (
+                buf[-1] == "`" or (buf[-1] == "\r" and len(buf) > 1 and buf[-2] == "`")):
+            # A PowerShell line that ends in an unquoted backtick goes on on the next
+            # line (`Set-Content `` ` `` newline `-Path x`): one statement, read as a blank.
+            if buf[-1] == "\r":
+                buf.pop()
+            buf[-1] = " "
+            if started:
+                args = True
+            last_blank = len(buf) - 1
+            i += 1
+            continue
         if ch == "\n":
             end_statement("\n", i)
             i += 1

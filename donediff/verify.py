@@ -864,7 +864,8 @@ def _verify_commit_id(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
 # A shell command writing a file: redirection, -o/--output, PowerShell writers, tee.
 _SHELL_WRITE = re.compile(
     r"(?:>>?|\s-o|\s--output(?:=|\s)|\s--out(?:=|\s)"
-    r"|\bOut-File(?:\s+-FilePath)?|\b(?:Set|Add)-Content(?:\s+-Path)?|\btee(?:\s+-a)?)"
+    r"|\bOut-File(?:\s+-(?:FilePath|LiteralPath)(?::|(?=\s)))?"
+    r"|\b(?:Set|Add)-Content(?:\s+-(?:Path|LiteralPath)(?::|(?=\s)))?|\btee(?:\s+-a)?)"
     r"\s*[\"']?([^\s\"'|;&<>]+)",
     re.IGNORECASE,
 )
@@ -876,14 +877,15 @@ _OUTPUT_FLAG_PROGRAMS = frozenset({
     "zip", "dotnet", "cargo", "rustc", "javac", "openssl", "ffmpeg", "sort", "uv",
 })
 _TARGET_BEFORE = re.compile(
-    r"(?:>>?|\s-o|\s--output=?|\s--out=?|\bOut-File(?:\s+-FilePath)?"
-    r"|\b(?:Set|Add)-Content(?:\s+-Path)?|\btee(?:\s+-a)?)\s*$", re.IGNORECASE)
+    r"(?:>>?|\s-o|\s--output=?|\s--out=?|\bOut-File(?:\s+-(?:FilePath|LiteralPath):?)?"
+    r"|\b(?:Set|Add)-Content(?:\s+-(?:Path|LiteralPath):?)?|\btee(?:\s+-a)?)\s*$",
+    re.IGNORECASE)
 # How far before a quoted span (past the spaces and tabs right before it) a redirect
 # or an output flag is looked for: enough for `Out-File -FilePath` and the like.
 _TARGET_TAIL = 40
 # A writer's path flag right before a quoted span, and the writer before that flag
 # once the gap between them is walked back (`Out-File` + spaces + `-FilePath`).
-_TARGET_FLAG = re.compile(r"\s(?:-FilePath|-Path|-a)$", re.IGNORECASE)
+_TARGET_FLAG = re.compile(r"\s(?:-FilePath|-LiteralPath|-Path|-a):?$", re.IGNORECASE)
 _TARGET_WRITER = re.compile(r"\b(?:Out-File|Set-Content|Add-Content|tee)$", re.IGNORECASE)
 
 
@@ -899,7 +901,7 @@ def _target_before(text: str, at: int) -> bool:
     start = max(0, end - _TARGET_TAIL)
     if _TARGET_BEFORE.search(text, start, end):
         return True
-    flag = _TARGET_FLAG.search(text, max(0, end - 10), end)
+    flag = _TARGET_FLAG.search(text, max(0, end - 15), end)
     if flag is None:
         return False
     gap = flag.start() + 1
@@ -929,10 +931,11 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
                 target = match.group(1)
                 if match.group()[match.start(1) - match.start() - 1:][:1] not in ("'", '"'):
                     target = _without_closers(target)  # `(echo x > a.py)` writes a.py
-                if target.startswith("-") and target != "-":
-                    # A flag read as the target (`Out-File -Encoding utf8 -FilePath x`):
-                    # the file is not known, so the stage counts as an edit of the work
-                    # tree. A lone `-` is the standard stream.
+                if (target.startswith("-") and target != "-") or target.startswith((":", "`")):
+                    # A flag read as the target (`Out-File -Encoding utf8 -FilePath x`),
+                    # or no path text (a lone `:` or backtick, a leading `:`): the file
+                    # is not known, so the stage counts as an edit of the work tree. A
+                    # lone `-` is the standard stream.
                     target = WORK_TREE
                 paths.append(target)
     return paths
