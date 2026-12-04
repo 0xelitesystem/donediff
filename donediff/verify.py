@@ -872,6 +872,20 @@ _OUTPUT_FLAG_PROGRAMS = frozenset({
 _TARGET_BEFORE = re.compile(
     r"(?:>>?|\s-o|\s--output=?|\s--out=?|\bOut-File(?:\s+-FilePath)?"
     r"|\b(?:Set|Add)-Content(?:\s+-Path)?|\btee(?:\s+-a)?)\s*$", re.IGNORECASE)
+# How far before a quoted span (past the spaces and tabs right before it) a redirect
+# or an output flag is looked for: enough for `Out-File -FilePath` and the like.
+_TARGET_TAIL = 40
+
+
+def _target_before(text: str, at: int) -> bool:
+    """True when a redirect or an output flag stands right before position `at`.
+    Only a short tail is tested, after a walk back over spaces and tabs, so a
+    stage with many quoted spans stays linear."""
+    end = at
+    while end > 0 and text[end - 1] in " \t":
+        end -= 1
+    start = max(0, end - _TARGET_TAIL)
+    return bool(_TARGET_BEFORE.search(text, start, end))
 
 
 def _shell_write_paths(command: str) -> list[str]:
@@ -882,7 +896,7 @@ def _shell_write_paths(command: str) -> list[str]:
     for statement in split_statements(command):
         for stage in (s for s in statement.stages if s):
             text = _QUOTED_SPAN.sub(
-                lambda m: m.group() if _TARGET_BEFORE.search(m.string[:m.start()])
+                lambda m: m.group() if _target_before(m.string, m.start())
                 else " " * len(m.group()), stage)
             comment = re.search(r"(?:^|\s)#", text)
             if comment:
