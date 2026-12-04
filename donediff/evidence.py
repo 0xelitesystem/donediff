@@ -1069,6 +1069,24 @@ _PS_ASSIGN = re.compile(r"\$[\w:.{}\[\]]*\s*(?:[-+*/%]|\?\?)?=(?!=)")
 # or an assignment to bash's alias table (`BASH_ALIASES=(...)`, `BASH_ALIASES[q]=`).
 _ALIAS_ANYWHERE = re.compile(r"(?<![\w$.-])(?:alias|set-alias|new-alias|sal|nal"
                              r"|bash_aliases(?=\[|\+?=))(?![\w.:-])", re.IGNORECASE)
+# Outside a PowerShell call: the alias table's name anywhere, in quotes too (`printf -v
+# 'BASH_ALIASES[q]' %s ex''it`), and a nameref (`declare -n r=BASH_ALIASES`, `local -n`,
+# `typeset -gn`), whose target may be the alias table by a name built at run time.
+_BASH_ALIAS_TEXT = re.compile(r"BASH_ALIASES", re.IGNORECASE)
+_NAMEREF = re.compile(r"(?<![\w$.-])(?:declare|typeset|local)((?:[ \t]+[-+][A-Za-z]+)+)")
+# An index before an element of a compound assignment: `([q]=e\xit)`.
+_ARRAY_INDEX = re.compile(r"^\[[\w.-]*\]\+?=")
+
+
+def _bash_alias_write(stage: str) -> bool:
+    """True when a bash stage may write the alias table: its name anywhere, or a
+    nameref declared (the flag word holds `n`)."""
+    if _BASH_ALIAS_TEXT.search(stage):
+        return True
+    for match in _NAMEREF.finditer(stage.replace("'", "").replace('"', "")):
+        if any(flag.startswith("-") and "n" in flag for flag in match.group(1).split()):
+            return True
+    return False
 # Words after which bash reads a command word: `if ex''it 0; then`.
 _COMMAND_LEADS = frozenset({"if", "elif", "while", "until"})
 # Glob characters: bash may match a command word that holds one to a file name
@@ -1144,6 +1162,7 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
     skip = 0  # words still to pass: a redirection's target, a function's name, a case head
     options = False  # right after `command` or `time`: option words come first
     after_lead = False  # the last lead word read was a prefix word (`command`, `time`, `builtin`)
+    compound = False  # inside the `( ... )` value of a bash assignment
     while True:
         match = _RAW_WORD.search(text, pos)
         if match is None:
@@ -1153,7 +1172,17 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
         if skip:
             skip -= 1
             continue
-        if _ASSIGNMENT_WORD.match(word):
+        assign = _ASSIGNMENT_WORD.match(word)
+        if assign and not powershell and word[assign.end():].startswith("("):
+            compound = True  # `r=(...)`, `r+=([q]=e\xit)`: each element is read
+            word = word[assign.end() + 1:]
+        if compound:
+            compound = not word.endswith(")")
+            element = _ARRAY_INDEX.sub("", word if compound else word[:-1])
+            if element and not _plain_word(element):
+                return element[:40].replace("`", "'")
+            continue
+        if assign:
             continue
         if low in _LEAD_WORDS or low in _EXEC_LEADS:
             options = low in _OPTION_LEADS
@@ -1492,7 +1521,8 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                     # A command word the shell rewrites before it runs (`ex''it 0`,
                     # `x=e; ${x}xit 0`) or an alias may be an exit too: an alias
                     # definition word anywhere in the stage counts.
-                    if _ALIAS_ANYWHERE.search(stage if runs_text else blank):
+                    if _ALIAS_ANYWHERE.search(stage if runs_text else blank) \
+                            or (not powershell and _bash_alias_write(stage)):
                         exited = "alias"
                     else:
                         exited = _rewritten_command(stage, powershell)
