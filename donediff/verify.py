@@ -876,17 +876,31 @@ _TARGET_BEFORE = re.compile(
 # How far before a quoted span (past the spaces and tabs right before it) a redirect
 # or an output flag is looked for: enough for `Out-File -FilePath` and the like.
 _TARGET_TAIL = 40
+# A writer's path flag right before a quoted span, and the writer before that flag
+# once the gap between them is walked back (`Out-File` + spaces + `-FilePath`).
+_TARGET_FLAG = re.compile(r"\s(?:-FilePath|-Path|-a)$", re.IGNORECASE)
+_TARGET_WRITER = re.compile(r"\b(?:Out-File|Set-Content|Add-Content|tee)$", re.IGNORECASE)
 
 
 def _target_before(text: str, at: int) -> bool:
     """True when a redirect or an output flag stands right before position `at`.
     Only a short tail is tested, after a walk back over spaces and tabs, so a
-    stage with many quoted spans stays linear."""
+    stage with many quoted spans stays linear. A writer's path flag is followed
+    back over the gap to its writer too, however long that gap is (each gap is
+    walked once: it lies right before its own flag)."""
     end = at
     while end > 0 and text[end - 1] in " \t":
         end -= 1
     start = max(0, end - _TARGET_TAIL)
-    return bool(_TARGET_BEFORE.search(text, start, end))
+    if _TARGET_BEFORE.search(text, start, end):
+        return True
+    flag = _TARGET_FLAG.search(text, max(0, end - 10), end)
+    if flag is None:
+        return False
+    gap = flag.start() + 1
+    while gap > 0 and text[gap - 1] in " \t":
+        gap -= 1
+    return bool(_TARGET_WRITER.search(text, max(0, gap - 11), gap))
 
 
 def _shell_write_paths(command: str) -> list[str]:
@@ -909,6 +923,11 @@ def _shell_write_paths(command: str) -> list[str]:
                 target = match.group(1)
                 if match.group()[match.start(1) - match.start() - 1:][:1] not in ("'", '"'):
                     target = _without_closers(target)  # `(echo x > a.py)` writes a.py
+                if target.startswith("-") and target != "-":
+                    # A flag read as the target (`Out-File -Encoding utf8 -FilePath x`):
+                    # the file is not known, so the stage counts as an edit of the work
+                    # tree. A lone `-` is the standard stream.
+                    target = WORK_TREE
                 paths.append(target)
     return paths
 
