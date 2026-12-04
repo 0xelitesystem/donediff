@@ -272,18 +272,30 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     j = len(buf) - 1
     while j >= begin and (buf[j] in _MEMBER_CHARS or (
             buf[j] == "?" and j + 1 < len(buf) and buf[j + 1] == "."
-            and j > begin and (buf[j - 1] in _NAME_CHARS or _braced(buf[j - 1])))):
+            and j > begin and (buf[j - 1] in _NAME_CHARS or _braced(buf[j - 1])
+                               or _value_end(buf[j - 1])))):
         j -= 1  # a name and its member parts, with a null-conditional `?.` ($s?.a)
     if j < len(buf) - 1 and j >= begin and (buf[j] == "$" or _braced(buf[j])):
         # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#, $s?.a#; member access on
         # a braced name, whatever it holds: ${s}.a#, ${s}?.a#, ${a b}.c#, ${a#b}.c#
         return True
+    if j < len(buf) - 1 and j >= begin and buf[j + 1] in (".", ":", "?") and _value_end(buf[j]):
+        # Member access on a `)` or a closing quote ends the token: $(1).c#, x(1).c#,
+        # @(1).Count#, 'x'.Length#, (1)::c#. On a `]` fail closed ($a[0].b#), unless
+        # the word starts with that bracket: `[int]::MaxValue#` is one argument word.
+        return not (buf[j] == "]" and buf[begin] == "[")
     j = len(buf) - 1
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
     if j < begin:
         return bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
     return False
+
+
+def _value_end(part: str) -> bool:
+    """True for a part of `buf` that ends a value member access may follow: `)`,
+    `]` or a whole quoted string (`'x'`, `"x"`)."""
+    return part in (")", "]") or (len(part) >= 2 and part[0] == part[-1] and part[0] in "'\"")
 
 
 def _braced(part: str) -> bool:
