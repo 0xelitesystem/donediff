@@ -66,8 +66,16 @@ class Statement:
     end: int = 0
 
 
-def split_statements(command: str) -> list[Statement]:
-    """Split at top-level &&, ||, ;, &, newline and |, in one pass."""
+def split_statements(command: str, shell: str | None = None, *,
+                     keep_text: bool = False) -> list[Statement]:
+    """Split at top-level &&, ||, ;, &, newline and |, in one pass.
+
+    `shell` is the shell the command runs in ("powershell", "bash", None when not
+    known). A `#` that only PowerShell reads as a comment (see _word_start) starts
+    one in a PowerShell call and, failing closed, when the shell is not known; in a
+    bash call it is text, and so it is for an unknown shell with `keep_text` (the
+    scans for exit words, rewritten words and write targets keep the text after it)."""
+    ps_comments = not (shell == "bash" or (shell is None and keep_text))
     statements: list[Statement] = []
     stages: list[str] = []
     buf: list[str] = []
@@ -97,7 +105,7 @@ def split_statements(command: str) -> list[Statement]:
 
     while i < n:
         ch = command[i]
-        if ch == "<" and command.startswith("<#", i) \
+        if ch == "<" and ps_comments and command.startswith("<#", i) \
                 and _word_start(buf, started, last_blank, args):
             # A PowerShell block comment <# ... #> is skipped whole.
             close = command.find("#>", i + 2)
@@ -163,7 +171,7 @@ def split_statements(command: str) -> list[Statement]:
                         break
             heredocs.clear()
             continue
-        if ch == "#" and _word_start(buf, started, last_blank, args):
+        if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments):
             # An unquoted # that starts a word or follows the end of a token (see
             # _word_start) starts a comment to the end of the line.
             eol = command.find("\n", i)
@@ -210,16 +218,17 @@ _MEMBER_CHARS = _NAME_CHARS | frozenset(".")
 
 
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
-                args: bool = False) -> bool:
+                args: bool = False, powershell: bool = True) -> bool:
     """True when a `#` or `<#` next would start a comment: at the start of the stage,
-    after a space or tab, right after `(`, `)`, `{` (not `${`) or `}`, or right after
-    a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment).
+    after a space or tab, right after `(` or `)`; with `powershell` (a PowerShell
+    call, or the shell not known: fail closed) also right after `{` (not `${`) or
+    `}`, or right after a closing quote (PowerShell reads `'x'# ...` and `(...)# ...`
+    as a comment). Without it (bash) every other `#` is text.
 
     PowerShell also ends a token at `]`, after a `$name` or `${name}` (with any
     `.name`, `?.name` or `::name` member parts: `$s.Length#`, `${s}.a#`, `$s?.a#`;
     a braced name is one part of `buf` whatever it holds: `${a b}.c#`, `${a#b}.c#`)
-    and after a number literal,
-    and the shell is not known here, so this fails closed: a `#` right after any of
+    and after a number literal, so with `powershell` a `#` right after any of
     those starts a comment, and so does a `#` inside the first word of a stage. Only a
     `#` inside a plain argument word that began after a space or tab stays text
     (`-k a#b`, `5passed#`, `${#x}`, `$#`). `last_blank` is the index in `buf` of the
@@ -230,7 +239,11 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     if not buf:
         return False
     last = buf[-1]
-    if last in (" ", "\t", "(", ")", "}", "]") or _braced(last):
+    if last in (" ", "\t", "(", ")"):
+        return True
+    if not powershell:
+        return False  # bash: a `#` inside a word is text
+    if last in ("}", "]") or _braced(last):
         return True
     if last == "{":
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text

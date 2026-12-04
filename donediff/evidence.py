@@ -1242,7 +1242,10 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
         return (skipped_check(command, kind, powershell=False)
                 or skipped_check(command, kind, powershell=True))
     wanted = {kind} if kind is not None else CHECK_TYPES
-    statements = [st for st in split_statements(command) if any(st.stages)]
+    # Each reading splits with its own shell's comment rules: in bash a `#` that only
+    # PowerShell reads as a comment is text, so an exit after it is seen.
+    statements = [st for st in split_statements(command, "powershell" if powershell else "bash")
+                  if any(st.stages)]
     sh_depth: list[str] = []  # open bash compound commands, by opening word
     sh_do: list[bool] = []  # ... and whether each one's `do` has been read
     # Open ( and { groups: bracket, "skip" (may not run) or "plain" (runs), what a

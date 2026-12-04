@@ -301,7 +301,7 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
         return None
     if run.pass_hint or run.passed_counts or run.failure_hint:
         wanted = {kind} if kind is not None else CHECK_TYPES
-        loud = [st for st in split_statements(run.command)
+        loud = [st for st in split_statements(run.command, run.run_shell, keep_text=True)
                 if any(st.stages)
                 and not any(stage_types(s) & wanted for s in st.stages if s)
                 and not all(_quiet_statement(s) for s in st.stages if s)]
@@ -371,10 +371,12 @@ class Timeline:
         for key, event in shells:
             if not event.check_types & CHECK_TYPES:
                 changes.extend((key, _shell_edit(event, path))
-                               for path in shell_edit_paths(event.command))
+                               for path in shell_edit_paths(event.command,
+                                                            shell=event.run_shell))
             else:
                 changes.extend((key + (1,), _shell_edit(event, path))
-                               for path in shell_edit_paths(_after_last_check(event.command)))
+                               for path in shell_edit_paths(_after_last_check(event.command),
+                                                            shell=event.run_shell))
                 # A check that fixes as it runs (ruff check --fix, eslint --fix)
                 # changed files after every earlier run, not after its own.
                 changes.extend((key[:-1] + (key[-1] - 0.5,), _shell_edit(event, path))
@@ -906,12 +908,13 @@ def _target_before(text: str, at: int) -> bool:
     return bool(_TARGET_WRITER.search(text, max(0, gap - 11), gap))
 
 
-def _shell_write_paths(command: str) -> list[str]:
+def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
     """Targets of redirections and output flags, read stage by stage with
     quoted text blanked out (a quoted target right after a redirect or an
-    output flag is kept)."""
+    output flag is kept). Outside a PowerShell call a `#` only PowerShell reads
+    as a comment is kept as text (`echo $s#; echo x > a.py` writes a.py)."""
     paths: list[str] = []
-    for statement in split_statements(command):
+    for statement in split_statements(command, shell, keep_text=True):
         for stage in (s for s in statement.stages if s):
             text = _QUOTED_SPAN.sub(
                 lambda m: m.group() if _target_before(m.string, m.start())
@@ -1316,15 +1319,16 @@ def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
     return []
 
 
-def shell_edit_paths(command: str, _depth: int = 0) -> list[str]:
+def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None) -> list[str]:
     """Files a shell command changes: the targets _shell_write_paths reads
     (redirects, tee, Out-File, Set-Content, Add-Content, output flags), the
     files of `sed -i` and of the named writers (_named_writer_paths: cp, mv,
     rm, dd, perl -i, git apply ... and interpreter one-liners), without the
-    null device and the standard streams."""
-    paths = [p for p in _shell_write_paths(command)
+    null device and the standard streams. `shell`: the call's shell (None = not
+    known); the text after a PowerShell-only `#` is kept outside a PowerShell call."""
+    paths = [p for p in _shell_write_paths(command, shell)
              if p.lower() not in _NO_FILE_TARGETS and not p.startswith(("(", "="))]
-    for statement in split_statements(command):
+    for statement in split_statements(command, shell, keep_text=True):
         for stage in (s for s in statement.stages if s):
             paths.extend(_sed_in_place_paths(stage))
             paths.extend(p for p in _named_writer_paths(stage, _depth)
@@ -1381,7 +1385,7 @@ def _verify_path_written(timeline: Timeline, claim: Claim, ctx: _Context,
     unfinished: list[Event] = []  # shell writes the log does not show succeeding
     for event in session.events[:claim.event_index]:
         if event.kind is EventKind.TOOL_CALL and event.command and not _command_failed(event):
-            for path in _shell_write_paths(event.command):
+            for path in _shell_write_paths(event.command, event.run_shell):
                 if _same_file(path, event.cwd or session.cwd, target, session.cwd):
                     if not evidence_of_success(event)[0]:
                         unfinished.append(event)
