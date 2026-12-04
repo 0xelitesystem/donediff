@@ -108,6 +108,18 @@ def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
 
 
+@pytest.mark.parametrize("command, tool", [
+    (f"PYTHONPATH=src {_T}", "Bash"),
+    (f"export PYTHONPATH=src; {_T}", "Bash"),
+    (f"$env:PYTHONPATH = 'src'; {_T}", "PowerShell"),
+])
+def test_a_code_search_variable_before_the_check_reads_unverified(tmp_path, command, tool):
+    # These were controls above until PYTHONPATH and the other code search
+    # variables began to count (test_more_ways_to_swap_program.py).
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.UNVERIFIED
+
+
 def test_a_path_change_after_the_check_moves_nothing():
     # The call's status is then export's (judged elsewhere); the check ran its program.
     assert evidence.redefined_check(f"{_T}; export PATH=b:$PATH", ClaimType.TESTS_PASS) is None

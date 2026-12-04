@@ -86,13 +86,23 @@ def test_an_exit_word_only_defined_still_counts(command):
     (f"{_T} --exitfirst", "Bash"),
     (f"{_T} tests/test_exit_code.py", "Bash"),
     (f"exec 2>&1; {_T}", "Bash"),
-    (f"echo break; {_T}", "Bash"),
     (f"for x in a b; do break; done; {_T}", "Bash"),
     (f"foreach ($x in 1,2) {{ break }}; {_T}", "PowerShell"),
 ])
 def test_a_check_with_no_exit_word_before_it_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+
+
+@pytest.mark.parametrize("command, tool", [
+    (f"echo break; {_T}", "Bash"),
+])
+def test_an_exit_word_as_an_argument_still_counts(tmp_path, command, tool):
+    # Fail closed: any exit word before the check counts, an argument word too.
+    # (It read VERIFIED for a while in this release; see
+    # test_exit_word_anywhere_before_check.py.)
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("command", [f"{_T}; exit 0", f"{_T}; f() {{ exit 0; }}; f"])

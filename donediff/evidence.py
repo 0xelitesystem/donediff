@@ -1012,61 +1012,47 @@ _TEXT_RUNNERS = re.compile(
     r"invoke-command|start-job)(?![\w-])", re.IGNORECASE)
 
 
-# Block words whose { } a `break` leaves without ending the call.
-_LOOP_BLOCK_WORDS = frozenset({"foreach", "for", "while", "do", "until", "switch",
-                               "foreach-object", "%", "trap"})
-_ASSIGN_PREFIX = re.compile(r"[$]?[A-Za-z_][\w:]*\+?=")
-_EXIT_OR_BRACE = re.compile(_BODY_ENDS.pattern + r"|" + _PS_ENV_EXIT.pattern + r"|[{}]",
-                            re.IGNORECASE)
+# Bash compound commands whose body a `break` leaves without ending the call.
+_SH_LOOPS = frozenset({"for", "while", "until", "select"})
+# The head of a PowerShell loop or switch statement before its `(`: `foreach `,
+# `:outer while `, `switch -regex `. ForEach-Object, `%` and a pipeline `foreach`
+# take no `(`, so their block is no loop here.
+_LOOP_PAREN_HEAD = re.compile(r"\s*(?::\w+\s+)?(?:foreach|for|while|switch(?:\s+-\w+)*)\s*$",
+                              re.IGNORECASE)
+# The head of a `do {` block (PowerShell do/while, do/until).
+_DO_HEAD = re.compile(r"\s*(?::\w+\s+)?do\s*$", re.IGNORECASE)
+# A word that may end the call, or [Environment]::Exit(.
+_EXIT_HIT = re.compile(_BODY_ENDS.pattern + r"|" + _PS_ENV_EXIT.pattern, re.IGNORECASE)
+# Nothing after a word but the end of its statement or block: a bare `break`.
+_BARE_END = re.compile(r"[ \t]*(?:[;}\r\n]|$)")
 
 
-def _exit_word_in(stage: str, blank: str, runs_text: bool, nested: bool) -> str:
-    """The first word in `stage` that may end the call when its code runs (an exit,
-    return, break, logout or exec word, or [Environment]::Exit) in a place the reader
-    does not follow: inside a { } block, a function body or a script block (or any
-    word when a group or compound command is already open), in an assignment value
-    (`x=exit`), in a stage that runs text as code (eval, iex, a shell given -c), and in
-    quoted text when the call runs text as code. A `break` inside a loop, switch or
-    trap block leaves only that block. A plain command word at the top is judged by the
-    exact rules of skipped_check, and an argument word (`echo break`) never runs.
-    "" when there is none. One pass over the stage."""
-    text = stage if runs_text else blank
-    words = _stage_words(stage)
-    first = words[0].lower() if words else ""
-    runs_here = bool(_TEXT_RUNNERS.fullmatch(first) or first in ("iex", "invoke-expression")
-                     or _PS_GENERATED.search(blank))
-    opened: list[bool] = []  # open { in this stage: does it belong to a loop block?
-    clause_start = 0
-    word_start, seen = 0, 0  # start of the word around the last match, scanned up to `seen`
-    lead = len(blank) - len(blank.lstrip(" \t({!&"))  # where the command word starts
-    for match in _EXIT_OR_BRACE.finditer(text):
-        at, found = match.start(), match.group()
-        if found in "{}" and blank[at] == found:
-            if found == "{":
-                opened.append(_first_word(blank[clause_start:at]) in _LOOP_BLOCK_WORDS)
-                clause_start = at + 1
-            elif opened:
-                opened.pop()
-                clause_start = at + 1
-            continue
-        if found in "{}":
-            continue  # a brace inside quoted text
-        if _PS_ENV_EXIT.match(found):
-            return "[Environment]::Exit"
-        word = found.lower()
-        quoted = blank[at] != text[at]
-        for i in range(seen, at):
-            if blank[i] in " \t":
-                word_start = i + 1
-        seen = at
-        if not (runs_here or quoted or opened or nested
-                or _ASSIGN_PREFIX.match(blank, word_start, at)
-                or (word == "logout" and at == lead)):
-            continue
-        if word == "break" and (nested or (opened and opened[-1])):
-            continue
-        return word
-    return ""
+def _exec_only_redirects(stage: str) -> bool:
+    """True for `exec` followed only by redirections (`exec 2>&1`, `exec >log`):
+    the shell keeps going."""
+    words = command_words(stage.strip().lstrip("({!& \t"))
+    while words and (words[0].lower() in _EXEC_LEADS or _ASSIGNMENT_WORD.match(words[0])):
+        words = words[1:]
+    if len(words) < 2 or words[0] != "exec":
+        return False
+    i = 1
+    while i < len(words):
+        redirect = _REDIRECT_WORD.match(words[i])
+        if not redirect:
+            return False
+        i += 1 if redirect.group(1) else 2
+    return True
+
+
+def _in_loop_body(stack: list[tuple[str, str, int, int, int]], sh_depth: list[str]) -> bool:
+    """True when the innermost open block is the body of a loop statement or a
+    switch: a PowerShell `foreach (`, `for (`, `while (`, `do {` or `switch (`
+    block (or a clause block right inside a switch body), or a bash `for`, `while`,
+    `until` or `select` body. A group, a script block, `$( )`, `@( )`, an if, try
+    or trap block and a ForEach-Object block are no loop."""
+    if stack and stack[-1][3] >= len(sh_depth):
+        return stack[-1][2] > 0
+    return bool(sh_depth) and sh_depth[-1] in _SH_LOOPS
 
 
 def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
@@ -1113,7 +1099,9 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     counts too), or after an exit or return earlier in the same call (or an
     `exec <command>`, or a `break` or `continue` outside any loop or block,
     which ends a PowerShell script; fail closed, any exit, return, break, logout
-    or exec word earlier in the call counts, see _exit_word_in). Returns
+    or exec word earlier in the call counts, wherever it stands, except `exec`
+    with only redirections and a bare `break` whose innermost open block is a
+    loop or switch body, see _in_loop_body). Returns
     the reason for the first such stage when no check stage is free of all
     three (a call that also runs the check plainly has run it), else None.
     This is a linear scan, not a shell: a check it cannot place counts as
@@ -1124,8 +1112,12 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     wanted = {kind} if kind is not None else CHECK_TYPES
     statements = [st for st in split_statements(command) if any(st.stages)]
     sh_depth: list[str] = []  # open bash compound commands, by opening word
-    stack: list[tuple[str, str]] = []  # open ( and { groups: "skip" may not run, "plain" runs
+    # Open ( and { groups: bracket, "skip" (may not run) or "plain" (runs), what a
+    # `break` there leaves (0 not a loop, 1 a loop, 2 a switch body), len(sh_depth)
+    # when it opened, and for a ( after a loop head word, that head (1 loop, 2 switch).
+    stack: list[tuple[str, str, int, int, int]] = []
     header = False  # the last stage was a PowerShell block header with its { on the next line
+    header_loop = 0  # ... and that header is a loop (1) or switch (2) head
     exited = ""
     reason = None
     ending, bodies = _ending_functions(command)
@@ -1145,11 +1137,52 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
             nested = bool(sh_depth or stack)  # a loop, switch, trap or group is open
             # The ( and { groups this stage opens and closes, in order: a check
             # inside one that may not run is seen even when the stage closes it.
-            in_block = any(entry == "skip" for _, entry in stack)
+            in_block = any(entry[1] == "skip" for entry in stack)
             clause_start = 0
+            paren_in_clause = False  # a ( stood in this clause already
+            head_closed = 0  # the last non-blank character closed a loop (1) or switch (2) head's ( )
+            # Words that may end the call (quoted ones too when the call runs text
+            # as code), placed against the open blocks in the same pass.
+            hits = _EXIT_HIT.finditer(stage if runs_text else blank) if not exited else iter(())
+            hit = next(hits, None)
+            stage_exit = ""
+            exec_only = None  # `exec` with only redirections, worked out once per stage
             for i, ch in enumerate(blank):
+                if hit is not None and i == hit.start():
+                    found = hit.group().lower()
+                    unquoted = blank[i] == stage[i]
+                    exempt = False
+                    if found == "exec" and unquoted:
+                        if exec_only is None:
+                            exec_only = _exec_only_redirects(stage)
+                        exempt = exec_only
+                    elif found == "break" and unquoted:
+                        exempt = bool(_BARE_END.match(blank, hit.end())) \
+                            and _in_loop_body(stack, sh_depth)
+                    if not exempt:
+                        stage_exit = "[Environment]::Exit" if found.startswith("[") else found
+                    hit = None if stage_exit else next(hits, None)
+                if head_closed and ch not in " \t\r\n{":
+                    head_closed = 0
                 if ch in "({":
                     before = blank[clause_start:i] if ch == "{" else ""
+                    head = loop = 0
+                    if ch == "(":
+                        found_head = None if paren_in_clause \
+                            else _LOOP_PAREN_HEAD.match(blank, clause_start, i)
+                        if found_head:
+                            head = 2 if "switch" in found_head.group().lower() else 1
+                        paren_in_clause = True
+                    elif head_closed:
+                        loop = head_closed
+                    elif _DO_HEAD.match(blank, clause_start, i):
+                        loop = 1
+                    elif header and header_loop and not blank[:i].strip():
+                        loop = header_loop
+                    elif stack and stack[-1][2] == 2 and stack[-1][3] >= len(sh_depth):
+                        loop = 1  # a clause block of a switch: break leaves the switch
+                    if ch == "{":
+                        head_closed = 0
                     if i > 0 and blank[i - 1] in "$@":
                         entry = "plain"  # $( ), ${ }, @( ), @{ }
                     elif ch == "{" and (_first_word(before) in _PS_BLOCK_WORDS
@@ -1159,18 +1192,21 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                         entry = "skip"  # `false && { pytest; }`, `true || (pytest)`
                     else:
                         entry = "plain"
-                    stack.append((ch, entry))
+                    stack.append((ch, entry, loop, len(sh_depth), head))
                     in_block = in_block or entry == "skip"
                     if ch == "{":
                         clause_start = i + 1
+                        paren_in_clause = False
                 elif ch in ")}":
                     opener = "(" if ch == ")" else "{"
                     if stack and stack[-1][0] == opener:
-                        stack.pop()
+                        head_closed = stack.pop()[4]
                     if ch == "}":
                         clause_start = i + 1
+                        paren_in_clause = False
                 elif ch in "|;":
                     clause_start = i + 1
+                    paren_in_clause = False
             if stage_types(stage) & wanted:
                 why = None
                 if sh_depth:
@@ -1189,6 +1225,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
             if word in _SH_OPENERS and not (rest.startswith("(") and not rest.startswith("((")):
                 sh_depth.append(word)
             header = word in _PS_BLOCK_WORDS and "{" not in blank
+            header_loop = (head_closed or (1 if _DO_HEAD.fullmatch(blank) else 0)) if header else 0
             norm = normalize_stage(stage).rstrip(" ;)}")
             if not exited:
                 if _EXIT_WORD.match(norm) or (not nested and _LOOP_EXIT.match(norm)):
@@ -1207,8 +1244,9 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                 if not exited:
                     # Fail closed: the exit may be reached in ways not followed here
                     # (eval f, $x, & $f, $f.Invoke(), Invoke-Command, the function:
-                    # drive), so any such word before the check counts.
-                    exited = _exit_word_in(stage, blank, runs_text, nested)
+                    # drive, a case arm, a word made a command by printf -v, read or
+                    # set --), so any such word before the check counts.
+                    exited = stage_exit
     return reason
 
 

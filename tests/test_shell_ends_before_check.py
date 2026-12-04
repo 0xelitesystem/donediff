@@ -76,12 +76,22 @@ def test_the_shell_ending_first_with_no_summary_is_unverified(tmp_path, command)
     f"for x in a b; do break; done; {_T}",
     f"for x in a b; do\n  continue\ndone\n{_T}",
     f"while true; do break; done; {_T}",
-    f"echo break; {_T}",
-    f"echo exec true; {_T}",
 ])
 def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command).verdict is Verdict.VERIFIED
+
+
+@pytest.mark.parametrize("command", [
+    f"echo break; {_T}",
+    f"echo exec true; {_T}",
+])
+def test_an_exit_word_given_as_an_argument_still_counts(tmp_path, command):
+    # These were controls above. Fail closed: any exit, return, break, logout or
+    # exec word before the check counts, an argument word too
+    # (test_exit_word_anywhere_before_check.py).
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command).verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("command", [

@@ -81,6 +81,18 @@ def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command, tool):
     assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
 
 
+@pytest.mark.parametrize("command", [
+    f"f() {{ exit 0; }}; {_T}",
+    f"g() {{ exit 0; }}; f() {{ echo hi; }}; f; {_T}",
+])
+def test_a_function_that_exits_only_defined_reads_unverified(tmp_path, command):
+    # These were controls above until any exit word before the check began to
+    # count (test_any_exit_word_before_check.py).
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command).verdict is Verdict.UNVERIFIED
+    assert _finding(tmp_path, command, _SUMMARY).verdict is Verdict.UNVERIFIED
+
+
 def test_a_function_that_exits_called_after_the_check_skips_nothing():
     # An exit 0 after the check masks its status (judged elsewhere); it skips nothing.
     assert evidence.skipped_check(f"{_T}; f() {{ exit 0; }}; f", ClaimType.TESTS_PASS) is None
