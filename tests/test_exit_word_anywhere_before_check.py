@@ -111,9 +111,11 @@ def test_a_check_after_a_loop_break_or_exec_redirect_keeps_its_verdict(tmp_path,
 
 
 def test_a_break_in_a_powershell_for_loop_split_at_its_semicolons_is_left_out():
-    # The for header's `;` splits the statement; the loop head is still followed.
+    # The for header's `;` splits the statement; the loop head is still followed, so
+    # the break is not what counts. (`$i -lt 2` read as a statement of its own starts
+    # with `$`, a command word that is not plain text: that counts, fail closed.)
     command = f"for ($i = 0; $i -lt 2; $i++) {{ break }}; {_T}"
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    assert "break" not in (evidence.skipped_check(command, ClaimType.TESTS_PASS) or "")
 
 
 @pytest.mark.parametrize("command, tool", [

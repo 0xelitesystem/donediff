@@ -1029,6 +1029,40 @@ _EXIT_HIT = re.compile(_BODY_ENDS.pattern + r"|" + _PS_ENV_EXIT.pattern, re.IGNO
 _BARE_END = re.compile(r"[ \t]*(?:[;}\r\n]|$)")
 
 
+# One word as the shell reads it, quotes and escapes kept: `ex''it`, `e\xit`, `${x}xit`.
+_RAW_WORD = re.compile(r"""(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"\\])+""")
+# What makes a command word text the shell rewrites before it runs.
+_NOT_PLAIN = re.compile(r"[\\'\"$`]")
+# A PowerShell assignment statement: `$x = 1`, `$env:CI = '1'`, `$s.a += 1`.
+_PS_ASSIGN = re.compile(r"\$[\w:.{}\[\]]*\s*(?:[-+*/%]|\?\?)?=(?!=)")
+_ALIAS_DEFINERS = frozenset({"alias"}) | frozenset({"set-alias", "new-alias", "sal", "nal"})
+
+
+def _rewritten_command(stage: str) -> str:
+    """The command word of `stage` when it is not plain text, so the shell may turn
+    it into another command before it runs (it holds a backslash, a quote, `$` or a
+    backquote: `ex''it`, `e\\xit`, `${x}xit`, `$c`), or `alias` when the stage defines
+    an alias (alias, Set-Alias, New-Alias, sal, nal); "" otherwise. Leading control
+    words and bash assignments are skipped; a PowerShell assignment has no command
+    word. One pass over the stage."""
+    text = stage.strip().lstrip("({!& \t")
+    if _PS_ASSIGN.match(text):
+        return ""
+    pos = 0
+    while True:
+        match = _RAW_WORD.search(text, pos)
+        if match is None:
+            return ""
+        word, pos = match.group(), match.end()
+        if word.lower() in _LEAD_WORDS or word.lower() in _EXEC_LEADS                 or _ASSIGNMENT_WORD.match(word):
+            continue
+        if word.lower() in _ALIAS_DEFINERS:
+            return "alias"
+        if _NOT_PLAIN.search(word):
+            return word[:40].replace("`", "'")
+        return ""
+
+
 def _exec_only_redirects(stage: str) -> bool:
     """True for `exec` followed only by redirections (`exec 2>&1`, `exec >log`):
     the shell keeps going."""
@@ -1249,6 +1283,10 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                     # drive, a case arm, a word made a command by printf -v, read or
                     # set --), so any such word before the check counts.
                     exited = stage_exit
+                if not exited:
+                    # A command word the shell rewrites before it runs (`ex''it 0`,
+                    # `x=e; ${x}xit 0`) or an alias may be an exit too.
+                    exited = _rewritten_command(stage)
     return reason
 
 
