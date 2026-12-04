@@ -292,7 +292,8 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
         if redefined.startswith("the call can change where"):
             return f"{redefined}, so another program may have answered for the check"
         return f"{redefined}, so the check itself never ran"
-    why = skipped_check(run.command, kind) if run.command else None
+    why = skipped_check(run.command, kind, powershell=run.tool_name.lower() == "powershell") \
+        if run.command else None
     if why is None:
         return None
     if run.pass_hint or run.passed_counts or run.failure_hint:

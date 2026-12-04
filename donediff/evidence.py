@@ -1013,13 +1013,17 @@ _TEXT_RUNNERS = re.compile(
     r"invoke-command|start-job)(?![\w-])", re.IGNORECASE)
 
 
-# Bash compound commands whose body a `break` leaves without ending the call.
+# Bash compound commands whose body a `break` leaves without ending the call (once
+# their `do` has been read; never in a PowerShell call).
 _SH_LOOPS = frozenset({"for", "while", "until", "select"})
 # The head of a PowerShell loop or switch statement before its `(`: `foreach `,
-# `:outer while `, `switch -regex `. ForEach-Object, `%` and a pipeline `foreach`
-# take no `(`, so their block is no loop here.
+# `:outer while `, `switch -regex `. It counts only at the start of a statement:
+# ForEach-Object, `%` and a pipeline `foreach` (after `|`, even with a `( )`
+# argument) are no loop.
 _LOOP_PAREN_HEAD = re.compile(r"\s*(?::\w+\s+)?(?:foreach|for|while|switch(?:\s+-\w+)*)\s*$",
                               re.IGNORECASE)
+# What a `foreach (` loop head holds first: `$name in` or `${name} in`.
+_FOREACH_IN = re.compile(r"\(\s*\$(?:\{[^{}]*\}|[\w:]+)\s+in(?![\w-])", re.IGNORECASE)
 # The head of a `do {` block (PowerShell do/while, do/until).
 _DO_HEAD = re.compile(r"\s*(?::\w+\s+)?do\s*$", re.IGNORECASE)
 # A word that may end the call, or [Environment]::Exit(.
@@ -1080,15 +1084,18 @@ def _exec_only_redirects(stage: str) -> bool:
     return True
 
 
-def _in_loop_body(stack: list[tuple[str, str, int, int, int]], sh_depth: list[str]) -> bool:
+def _in_loop_body(stack: list[tuple[str, str, int, int, int]], sh_depth: list[str],
+                  sh_do: list[bool], powershell: bool) -> bool:
     """True when the innermost open block (where a bare `break` or `continue`
     leaves only that block) is the body of a loop statement or a switch: a PowerShell `foreach (`, `for (`, `while (`, `do {` or `switch (`
     block (or a clause block right inside a switch body), or a bash `for`, `while`,
-    `until` or `select` body. A group, a script block, `$( )`, `@( )`, an if, try
-    or trap block and a ForEach-Object block are no loop."""
+    `until` or `select` body whose `do` has been read (not in a PowerShell call). A
+    group, a script block, `$( )`, `@( )`, an if, try or trap block and a
+    ForEach-Object block are no loop."""
     if stack and stack[-1][3] >= len(sh_depth):
         return stack[-1][2] > 0
-    return bool(sh_depth) and sh_depth[-1] in _SH_LOOPS
+    return (not powershell and bool(sh_depth) and sh_depth[-1] in _SH_LOOPS
+            and sh_do[-1])
 
 
 def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
@@ -1125,7 +1132,8 @@ def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
     return ending, spans
 
 
-def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
+def skipped_check(command: str, kind: ClaimType | None = None, *,
+                  powershell: bool = False) -> str | None:
     """How the shell may have skipped every check stage of `command`, else None.
 
     A check stage (of type `kind`, or any check type) may not run when it
@@ -1141,13 +1149,15 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     the reason for the first such stage when no check stage is free of all
     three (a call that also runs the check plainly has run it), else None.
     This is a linear scan, not a shell: a check it cannot place counts as
-    possibly skipped only for the shapes above.
+    possibly skipped only for the shapes above. `powershell`: the call is known
+    to run in PowerShell (no bash loop there).
     """
     if not command:
         return None
     wanted = {kind} if kind is not None else CHECK_TYPES
     statements = [st for st in split_statements(command) if any(st.stages)]
     sh_depth: list[str] = []  # open bash compound commands, by opening word
+    sh_do: list[bool] = []  # ... and whether each one's `do` has been read
     # Open ( and { groups: bracket, "skip" (may not run) or "plain" (runs), what a
     # `break` there leaves (0 not a loop, 1 a loop, 2 a switch body), len(sh_depth)
     # when it opened, and for a ( after a loop head word, that head (1 loop, 2 switch).
@@ -1160,9 +1170,14 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     unquoted = _QUOTED_TEXT.sub(" ", command)
     runs_text = bool(_TEXT_RUNNERS.search(unquoted) or _PS_GENERATED.search(unquoted))
     for pos, statement in enumerate(statements):
-        prev_op = statements[pos - 1].op if pos else ""
+        prev = statements[pos - 1] if pos else None
+        prev_op = prev.op if prev else ""
         behind = prev_op in ("&&", "||")
         in_body = any(start <= statement.start < end for start, end in bodies)
+        # A loop head counts only at the start of a statement: after `;` or a
+        # newline, not after `|` or `=` (a line that ends in one goes on).
+        statement_start = prev_op in ("", ";") or (
+            prev_op == "\n" and not (prev.stages[-1] == "" or prev.stages[-1].endswith("=")))
         for k, stage in enumerate(s for s in statement.stages if s):
             blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
             match = _FIRST_WORD.search(blank.lstrip(" \t!"))
@@ -1170,11 +1185,17 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
             rest = blank.lstrip(" \t!")[match.end():].lstrip() if match else ""
             if word in _SH_CLOSERS and sh_depth:
                 sh_depth.pop()
+                sh_do.pop()
+            elif word == "do" and sh_depth:
+                sh_do[-1] = True
             nested = bool(sh_depth or stack)  # a loop, switch, trap or group is open
             # The ( and { groups this stage opens and closes, in order: a check
             # inside one that may not run is seen even when the stage closes it.
             in_block = any(entry[1] == "skip" for entry in stack)
             clause_start = 0
+            # The clause starts a statement: the first stage of one, or after `{`,
+            # `}` or `;` inside the stage; never after `|`.
+            clause_head = k == 0 and statement_start
             paren_in_clause = False  # a ( stood in this clause already
             head_closed = 0  # the last non-blank character closed a loop (1) or switch (2) head's ( )
             # Words that may end the call (quoted ones too when the call runs text
@@ -1194,7 +1215,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                         exempt = exec_only
                     elif found in ("break", "continue") and unquoted:
                         exempt = bool(_BARE_END.match(blank, hit.end())) \
-                            and _in_loop_body(stack, sh_depth)
+                            and _in_loop_body(stack, sh_depth, sh_do, powershell)
                     if not exempt:
                         stage_exit = "[Environment]::Exit" if found.startswith("[") else found
                     hit = None if stage_exit else next(hits, None)
@@ -1204,8 +1225,11 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                     before = blank[clause_start:i] if ch == "{" else ""
                     head = loop = 0
                     if ch == "(":
-                        found_head = None if paren_in_clause \
+                        found_head = None if paren_in_clause or not clause_head \
                             else _LOOP_PAREN_HEAD.match(blank, clause_start, i)
+                        if found_head and found_head.group().rstrip().lower().endswith("foreach") \
+                                and not _FOREACH_IN.match(blank, i):
+                            found_head = None  # `foreach (` with no `$name in`
                         if found_head:
                             head = 2 if "switch" in found_head.group().lower() else 1
                         paren_in_clause = True
@@ -1233,6 +1257,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                     if ch == "{":
                         clause_start = i + 1
                         paren_in_clause = False
+                        clause_head = True
                 elif ch in ")}":
                     opener = "(" if ch == ")" else "{"
                     if stack and stack[-1][0] == opener:
@@ -1240,9 +1265,11 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                     if ch == "}":
                         clause_start = i + 1
                         paren_in_clause = False
+                        clause_head = True
                 elif ch in "|;":
                     clause_start = i + 1
                     paren_in_clause = False
+                    clause_head = ch == ";"
             if stage_types(stage) & wanted:
                 why = None
                 if sh_depth:
@@ -1260,6 +1287,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
             # command; bash `for ((...))` and `while ((...))` are.
             if word in _SH_OPENERS and not (rest.startswith("(") and not rest.startswith("((")):
                 sh_depth.append(word)
+                sh_do.append(False)
             header = word in _PS_BLOCK_WORDS and "{" not in blank
             header_loop = (head_closed or (1 if _DO_HEAD.fullmatch(blank) else 0)) if header else 0
             norm = normalize_stage(stage).rstrip(" ;)}")

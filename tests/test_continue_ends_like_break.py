@@ -55,15 +55,21 @@ def test_the_continue_is_seen(command):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
-@pytest.mark.parametrize("command", [
-    f"foreach ($i in 1,2) {{ continue }}; {_T}",
-    f"while ($false) {{ continue }}; {_T}",
-    f"for x in a b; do continue; done; {_T}",
-    f"Write-Error x -ErrorAction SilentlyContinue; {_T}",
+@pytest.mark.parametrize("command, tool", [
+    (f"foreach ($i in 1,2) {{ continue }}; {_T}", "PowerShell"),
+    (f"while ($false) {{ continue }}; {_T}", "PowerShell"),
+    (f"for x in a b; do continue; done; {_T}", "Bash"),
+    (f"Write-Error x -ErrorAction SilentlyContinue; {_T}", "PowerShell"),
 ])
-def test_a_continue_in_a_loop_keeps_the_verdict(tmp_path, command):
+def test_a_continue_in_a_loop_keeps_the_verdict(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, _SUMMARY).verdict is Verdict.VERIFIED
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+def test_a_bash_loop_in_a_powershell_call_is_no_loop(tmp_path):
+    # PowerShell has no `for x in a b; do ... done` loop: the continue counts there.
+    command = f"for x in a b; do continue; done; {_T}"
+    assert _finding(tmp_path, command, _SUMMARY).verdict is Verdict.UNVERIFIED
 
 
 def test_long_input_stays_fast():
