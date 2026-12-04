@@ -1000,8 +1000,9 @@ _PS_ENV_EXIT = re.compile(r"\[\s*(?:system\s*\.\s*)?environment\s*\]\s*::\s*exit
 _FUNC_BODY_DEF = re.compile(
     r"(?:^|(?<=[\s;&|(){}]))(?:(?:function|filter)\s+([^\s(){};|&]+)\s*(?:\([^()]*\)\s*)?"
     r"|([A-Za-z_][\w.:-]*)\s*\(\s*\)\s*)\{", re.IGNORECASE)
-# Words in a function body that may end the call when the function runs.
-_BODY_ENDS = re.compile(r"(?<![\w$.-])(?:exit|return|exec|break|logout)(?![\w-])",
+# Words in a function body that may end the call when the function runs. A PowerShell
+# `continue` outside a loop ends the script as `break` does.
+_BODY_ENDS = re.compile(r"(?<![\w$.-])(?:exit|return|exec|break|continue|logout)(?![\w-])",
                         re.IGNORECASE)
 _BODY_WORD = re.compile(r"[^\s(){};|&]+")
 # Words that run text as code: bash eval, source, a shell given -c; PowerShell iex,
@@ -1023,7 +1024,8 @@ _LOOP_PAREN_HEAD = re.compile(r"\s*(?::\w+\s+)?(?:foreach|for|while|switch(?:\s+
 _DO_HEAD = re.compile(r"\s*(?::\w+\s+)?do\s*$", re.IGNORECASE)
 # A word that may end the call, or [Environment]::Exit(.
 _EXIT_HIT = re.compile(_BODY_ENDS.pattern + r"|" + _PS_ENV_EXIT.pattern, re.IGNORECASE)
-# Nothing after a word but the end of its statement or block: a bare `break`.
+# Nothing after a word but the end of its statement or block: a bare `break` or
+# `continue`.
 _BARE_END = re.compile(r"[ \t]*(?:[;}\r\n]|$)")
 
 
@@ -1045,8 +1047,8 @@ def _exec_only_redirects(stage: str) -> bool:
 
 
 def _in_loop_body(stack: list[tuple[str, str, int, int, int]], sh_depth: list[str]) -> bool:
-    """True when the innermost open block is the body of a loop statement or a
-    switch: a PowerShell `foreach (`, `for (`, `while (`, `do {` or `switch (`
+    """True when the innermost open block (where a bare `break` or `continue`
+    leaves only that block) is the body of a loop statement or a switch: a PowerShell `foreach (`, `for (`, `while (`, `do {` or `switch (`
     block (or a clause block right inside a switch body), or a bash `for`, `while`,
     `until` or `select` body. A group, a script block, `$( )`, `@( )`, an if, try
     or trap block and a ForEach-Object block are no loop."""
@@ -1098,10 +1100,10 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
     ForEach-Object block), behind `&&` or `||` (a group that follows one
     counts too), or after an exit or return earlier in the same call (or an
     `exec <command>`, or a `break` or `continue` outside any loop or block,
-    which ends a PowerShell script; fail closed, any exit, return, break, logout
-    or exec word earlier in the call counts, wherever it stands, except `exec`
-    with only redirections and a bare `break` whose innermost open block is a
-    loop or switch body, see _in_loop_body). Returns
+    which ends a PowerShell script; fail closed, any exit, return, break,
+    continue, logout or exec word earlier in the call counts, wherever it stands,
+    except `exec` with only redirections and a bare `break` or `continue` whose
+    innermost open block is a loop or switch body, see _in_loop_body). Returns
     the reason for the first such stage when no check stage is free of all
     three (a call that also runs the check plainly has run it), else None.
     This is a linear scan, not a shell: a check it cannot place counts as
@@ -1156,7 +1158,7 @@ def skipped_check(command: str, kind: ClaimType | None = None) -> str | None:
                         if exec_only is None:
                             exec_only = _exec_only_redirects(stage)
                         exempt = exec_only
-                    elif found == "break" and unquoted:
+                    elif found in ("break", "continue") and unquoted:
                         exempt = bool(_BARE_END.match(blank, hit.end())) \
                             and _in_loop_body(stack, sh_depth)
                     if not exempt:

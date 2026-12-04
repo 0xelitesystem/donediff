@@ -99,9 +99,18 @@ def test_an_exit_word_given_as_an_argument_still_counts(tmp_path, command):
     f"foreach ($x in 1,2) {{\n  Write-Output $x\n  break\n}}\n{_T}",
     f"while ($true) {{\n  break\n}}\n{_T}",
     f"switch (1) {{\n  1 {{ break }}\n}}\n{_T}",
-    f"trap {{ continue }}; {_T}",
-    f"trap {{\n  continue\n}}\n{_T}",
 ])
 def test_a_powershell_break_inside_a_loop_or_trap_keeps_the_verdict(tmp_path, command):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command, tool="PowerShell").verdict is Verdict.VERIFIED
+
+
+@pytest.mark.parametrize("command", [
+    f"trap {{ continue }}; {_T}",
+    f"trap {{\n  continue\n}}\n{_T}",
+])
+def test_a_powershell_continue_in_a_trap_block_counts(tmp_path, command):
+    # These were controls above. A trap block is no loop, and `continue` counts
+    # exactly as `break` (test_continue_ends_like_break.py): fail closed.
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command, tool="PowerShell").verdict is Verdict.UNVERIFIED
