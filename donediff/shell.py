@@ -75,6 +75,7 @@ def split_statements(command: str) -> list[Statement]:
     started = False  # the current stage has a non-blank character
     last_blank = -1  # index in buf of the last space or tab between words, -1 for none
     args = False  # a word stands before last_blank: the current word is an argument
+    unclosed_until = -1  # a `${` before this index has no `}` on its line
     stmt_start = 0
     i, n = 0, len(command)
 
@@ -130,6 +131,17 @@ def split_statements(command: str) -> list[Statement]:
             buf.append(command[i:close])
             i = close
             continue
+        if ch == "{" and buf and buf[-1] == "$" and i >= unclosed_until:
+            # A braced name `${...}` is one part of the word whatever it holds (a
+            # blank, `#`, an escaped `` `} ``): up to the first unescaped `}` on the line.
+            j = i + 1
+            while j < n and command[j] not in "}\n":
+                j += 2 if command[j] == "`" and command[j + 1:j + 2] not in ("", "\n") else 1
+            if j < n and command[j] == "}":
+                buf[-1] = "$" + command[i:j + 1]
+                i = j + 1
+                continue
+            unclosed_until = j  # no `}` on this line: read on char by char
         if ch == "<" and command.startswith("<<", i) and not command.startswith("<<<", i):
             match = _HEREDOC.match(command, i)
             if match:
@@ -204,7 +216,8 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment).
 
     PowerShell also ends a token at `]`, after a `$name` or `${name}` (with any
-    `.name`, `?.name` or `::name` member parts: `$s.Length#`, `${s}.a#`, `$s?.a#`)
+    `.name`, `?.name` or `::name` member parts: `$s.Length#`, `${s}.a#`, `$s?.a#`;
+    a braced name is one part of `buf` whatever it holds: `${a b}.c#`, `${a#b}.c#`)
     and after a number literal,
     and the shell is not known here, so this fails closed: a `#` right after any of
     those starts a comment, and so does a `#` inside the first word of a stage. Only a
@@ -217,7 +230,7 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     if not buf:
         return False
     last = buf[-1]
-    if last in (" ", "\t", "(", ")", "}", "]"):
+    if last in (" ", "\t", "(", ")", "}", "]") or _braced(last):
         return True
     if last == "{":
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
@@ -229,22 +242,23 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     j = len(buf) - 1
     while j >= begin and (buf[j] in _MEMBER_CHARS or (
             buf[j] == "?" and j + 1 < len(buf) and buf[j + 1] == "."
-            and j > begin and (buf[j - 1] in _NAME_CHARS or buf[j - 1] == "}"))):
+            and j > begin and (buf[j - 1] in _NAME_CHARS or _braced(buf[j - 1])))):
         j -= 1  # a name and its member parts, with a null-conditional `?.` ($s?.a)
-    if j < len(buf) - 1 and j >= begin and buf[j] == "$":
-        return True  # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#, $s?.a#
-    if j < len(buf) - 1 and j > begin and buf[j] == "}":
-        k = j - 1  # member access on a braced name: ${s}.a#, ${s}?.a#
-        while k >= begin and buf[k] not in ("{", "}", "$", "#"):
-            k -= 1
-        if k > begin and buf[k] == "{" and buf[k - 1] == "$":
-            return True
+    if j < len(buf) - 1 and j >= begin and (buf[j] == "$" or _braced(buf[j])):
+        # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#, $s?.a#; member access on
+        # a braced name, whatever it holds: ${s}.a#, ${s}?.a#, ${a b}.c#, ${a#b}.c#
+        return True
     j = len(buf) - 1
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
     if j < begin:
         return bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
     return False
+
+
+def _braced(part: str) -> bool:
+    """True for a braced name split_statements keeps as one part: `${...}`."""
+    return len(part) > 3 and part.startswith("${") and part.endswith("}")
 
 
 def _unquote(word: str) -> str:
