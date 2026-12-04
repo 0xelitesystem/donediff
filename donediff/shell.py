@@ -203,8 +203,9 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     after a space or tab, right after `(`, `)`, `{` (not `${`) or `}`, or right after
     a closing quote (PowerShell reads `'x'# ...` and `(...)# ...` as a comment).
 
-    PowerShell also ends a token at `]`, after a `$name` (with any `.name` or `::name`
-    member parts: `$s.Length#`) and after a number literal,
+    PowerShell also ends a token at `]`, after a `$name` or `${name}` (with any
+    `.name`, `?.name` or `::name` member parts: `$s.Length#`, `${s}.a#`, `$s?.a#`)
+    and after a number literal,
     and the shell is not known here, so this fails closed: a `#` right after any of
     those starts a comment, and so does a `#` inside the first word of a stage. Only a
     `#` inside a plain argument word that began after a space or tab stays text
@@ -226,10 +227,18 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         return True  # inside the first word of a stage: fail closed
     begin = last_blank + 1  # the current word is buf[begin:]
     j = len(buf) - 1
-    while j >= begin and buf[j] in _MEMBER_CHARS:
-        j -= 1
+    while j >= begin and (buf[j] in _MEMBER_CHARS or (
+            buf[j] == "?" and j + 1 < len(buf) and buf[j + 1] == "."
+            and j > begin and (buf[j - 1] in _NAME_CHARS or buf[j - 1] == "}"))):
+        j -= 1  # a name and its member parts, with a null-conditional `?.` ($s?.a)
     if j < len(buf) - 1 and j >= begin and buf[j] == "$":
-        return True  # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#
+        return True  # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#, $s?.a#
+    if j < len(buf) - 1 and j > begin and buf[j] == "}":
+        k = j - 1  # member access on a braced name: ${s}.a#, ${s}?.a#
+        while k >= begin and buf[k] not in ("{", "}", "$", "#"):
+            k -= 1
+        if k > begin and buf[k] == "{" and buf[k - 1] == "$":
+            return True
     j = len(buf) - 1
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
