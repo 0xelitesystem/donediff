@@ -1058,6 +1058,10 @@ _TEST_WORDS = frozenset({"[", "[["})
 _FUNC_HEADER_WORD = re.compile(r"[^\s(){}]+\(\)\{?")
 # Prefix words whose option words (`command -p`, `time -p`) come before the command word.
 _OPTION_LEADS = frozenset({"command", "time"})
+# Prefix words after which a not-plain word in the next two words counts, fail closed.
+# Not the control words (`do`, `then`, `if` ...): after those the first word is the
+# command word, and a `$f` after it is an argument (`do echo $f`).
+_OPTION_PREFIXES = frozenset({"command", "time", "builtin"})
 
 
 def _plain_word(word: str) -> bool:
@@ -1079,15 +1083,15 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
     rewriting there) only the stage's first word is read, as before. A PowerShell
     assignment has no command word, in a PowerShell call only (in bash `$c =1` runs
     `$c`). Fail closed: in an `eval` stage any not-plain word counts (eval joins its
-    words and runs them), and so does one in the two words right after a control
-    or prefix word. One pass over the stage."""
+    words and runs them), and so does one in the two words right after a prefix
+    word (`command`, `time`, `builtin`). One pass over the stage."""
     text = stage.strip().lstrip("({!& \t")
     if powershell and _PS_ASSIGN.match(text):
         return ""
     pos = 0
     skip = 0  # words still to pass: a redirection's target, a function's name, a case head
     options = False  # right after `command` or `time`: option words come first
-    after_lead = False  # the last word read was a control or prefix word
+    after_lead = False  # the last lead word read was a prefix word (`command`, `time`, `builtin`)
     while True:
         match = _RAW_WORD.search(text, pos)
         if match is None:
@@ -1101,7 +1105,7 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
             continue
         if low in _LEAD_WORDS or low in _EXEC_LEADS:
             options = low in _OPTION_LEADS
-            after_lead = True
+            after_lead = low in _OPTION_PREFIXES
             continue
         if powershell:
             return word[:40].replace("`", "'") if _NOT_PLAIN.search(word) else ""
@@ -1109,7 +1113,7 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
             continue  # `command -p`, `time -p`, `command --`
         options = False
         if low in _COMMAND_LEADS:
-            after_lead = True
+            after_lead = False
             continue
         if word.startswith("(") or _FUNC_HEADER_WORD.fullmatch(word) \
                 or word.count(")") > word.count("("):
