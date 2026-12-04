@@ -1026,6 +1026,11 @@ _LOOP_PAREN_HEAD = re.compile(r"\s*(?::\w+\s+)?(?:foreach|for|while|switch(?:\s+
 _FOREACH_IN = re.compile(r"\(\s*\$(?:\{[^{}]*\}|[\w:]+)\s+in(?![\w-])", re.IGNORECASE)
 # The head of a `do {` block (PowerShell do/while, do/until).
 _DO_HEAD = re.compile(r"\s*(?::\w+\s+)?do\s*$", re.IGNORECASE)
+# Words whose { } is a statement block (besides a loop or switch body): after its `}`
+# a new statement may start. After the `}` of any other block (`g {}`, `g @{}`, a
+# ForEach-Object block) the words that follow are more arguments, never a loop head.
+_PS_STATEMENT_BLOCK_WORDS = frozenset({"if", "elseif", "else", "try", "catch", "finally",
+                                       "function", "filter"})
 # A word that may end the call, or [Environment]::Exit(.
 _EXIT_HIT = re.compile(_BODY_ENDS.pattern + r"|" + _PS_ENV_EXIT.pattern, re.IGNORECASE)
 # Nothing after a word but the end of its statement or block: a bare `break` or
@@ -1122,7 +1127,7 @@ def _exec_only_redirects(stage: str) -> bool:
     return True
 
 
-def _in_loop_body(stack: list[tuple[str, str, int, int, int]], sh_depth: list[str],
+def _in_loop_body(stack: list[tuple[str, str, int, int, int, bool]], sh_depth: list[str],
                   sh_do: list[bool], powershell: bool) -> bool:
     """True when the innermost open block (where a bare `break` or `continue`
     leaves only that block) is the body of a loop statement or a switch: a PowerShell `foreach (`, `for (`, `while (`, `do {` or `switch (`
@@ -1198,10 +1203,12 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
     sh_do: list[bool] = []  # ... and whether each one's `do` has been read
     # Open ( and { groups: bracket, "skip" (may not run) or "plain" (runs), what a
     # `break` there leaves (0 not a loop, 1 a loop, 2 a switch body), len(sh_depth)
-    # when it opened, and for a ( after a loop head word, that head (1 loop, 2 switch).
-    stack: list[tuple[str, str, int, int, int]] = []
+    # when it opened, for a ( after a loop head word, that head (1 loop, 2 switch), and
+    # whether a { opened a statement block (a new statement may follow its }).
+    stack: list[tuple[str, str, int, int, int, bool]] = []
     header = False  # the last stage was a PowerShell block header with its { on the next line
     header_loop = 0  # ... and that header is a loop (1) or switch (2) head
+    header_stmt = False  # ... and its block is a statement block
     exited = ""
     reason = None
     ending, bodies = _ending_functions(command)
@@ -1231,8 +1238,9 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
             # inside one that may not run is seen even when the stage closes it.
             in_block = any(entry[1] == "skip" for entry in stack)
             clause_start = 0
-            # The clause starts a statement: the first stage of one, or after `{`,
-            # `}` or `;` inside the stage; never after `|`.
+            # The clause starts a statement: the first stage of one, or after `;` or a
+            # `{` that opens code inside the stage, or after a `}` that closed a
+            # statement block; never after `|` or the `}` of an argument block.
             clause_head = k == 0 and statement_start
             paren_in_clause = False  # a ( stood in this clause already
             head_closed = 0  # the last non-blank character closed a loop (1) or switch (2) head's ( )
@@ -1262,6 +1270,7 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                 if ch in "({":
                     before = blank[clause_start:i] if ch == "{" else ""
                     head = loop = 0
+                    stmt = False  # a { that opens a statement block
                     if ch == "(":
                         found_head = None if paren_in_clause or not clause_head \
                             else _LOOP_PAREN_HEAD.match(blank, clause_start, i)
@@ -1272,16 +1281,20 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                             head = 2 if "switch" in found_head.group().lower() else 1
                         paren_in_clause = True
                     elif head_closed:
-                        loop = head_closed
+                        loop = stmt = head_closed
                     elif _DO_HEAD.match(blank, clause_start, i):
-                        loop = 1
+                        loop = stmt = 1
                     elif header and header_loop and not blank[:i].strip():
-                        loop = header_loop
+                        loop = stmt = header_loop
                     elif stack and stack[-1][2] == 2 and stack[-1][3] >= len(sh_depth):
                         loop = 1  # a clause block of a switch: break leaves the switch
                     if ch == "{":
                         head_closed = 0
+                        stmt = bool(stmt) or (clause_head and _first_word(before)
+                                              in _PS_STATEMENT_BLOCK_WORDS) \
+                            or (header_stmt and not blank[:i].strip())
                     if i > 0 and blank[i - 1] in "$@":
+                        stmt = False
                         entry = "plain"  # $( ), ${ }, @( ), @{ }
                     elif ch == "{" and (_first_word(before) in _PS_BLOCK_WORDS
                                       or (header and not blank[:i].strip())):
@@ -1290,20 +1303,25 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                         entry = "skip"  # `false && { pytest; }`, `true || (pytest)`
                     else:
                         entry = "plain"
-                    stack.append((ch, entry, loop, len(sh_depth), head))
+                    stack.append((ch, entry, loop, len(sh_depth), head, bool(stmt)))
                     in_block = in_block or entry == "skip"
                     if ch == "{":
                         clause_start = i + 1
                         paren_in_clause = False
-                        clause_head = True
+                        # Code starts inside a block; not inside ${ } or @{ }.
+                        clause_head = not (i > 0 and blank[i - 1] in "$@")
                 elif ch in ")}":
                     opener = "(" if ch == ")" else "{"
+                    closed_stmt = False
                     if stack and stack[-1][0] == opener:
-                        head_closed = stack.pop()[4]
+                        popped = stack.pop()
+                        head_closed = popped[4]
+                        closed_stmt = popped[5]
                     if ch == "}":
                         clause_start = i + 1
                         paren_in_clause = False
-                        clause_head = True
+                        # A new statement only after a statement block (unsure: none).
+                        clause_head = closed_stmt
                 elif ch in "|;":
                     clause_start = i + 1
                     paren_in_clause = False
@@ -1328,6 +1346,7 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                 sh_do.append(False)
             header = word in _PS_BLOCK_WORDS and "{" not in blank
             header_loop = (head_closed or (1 if _DO_HEAD.fullmatch(blank) else 0)) if header else 0
+            header_stmt = header and (bool(header_loop) or word in _PS_STATEMENT_BLOCK_WORDS)
             norm = normalize_stage(stage).rstrip(" ;)}")
             if not exited:
                 if _EXIT_WORD.match(norm) or (not nested and _LOOP_EXIT.match(norm)):
