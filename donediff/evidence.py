@@ -1565,15 +1565,15 @@ def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
             if head in names:
                 found = found or f"the call redefines `{head}`"
             elif hook:
-                found = found or (f"the call changes where `{head}` is found "
+                found = found or (f"the call can change where `{head}` is found "
                                   "(a command lookup hook)")
             elif eval_defined:
-                found = found or (f"the call changes where `{head}` is found "
+                found = found or (f"the call can change where `{head}` is found "
                                   "(a function defined in eval or iex text)")
             elif (path_moved or sets_path) and searched and not re.search(r"[\\/]", searched):
-                found = found or f"the call changes where `{searched.lower()}` is found"
+                found = found or f"the call can change where `{searched.lower()}` is found"
             elif family and family in (families | moved):
-                found = found or f"the call changes where `{family}` finds its code"
+                found = found or f"the call can change where `{family}` finds its code"
             else:
                 return None  # this check stage starts its real program
         else:

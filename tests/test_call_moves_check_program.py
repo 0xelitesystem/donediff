@@ -90,7 +90,7 @@ def test_the_redefined_name_is_named(command):
 @pytest.mark.parametrize("command", _BASH_PATH + _PS_PATH)
 def test_the_path_change_is_named(command):
     why = evidence.redefined_check(command, ClaimType.TESTS_PASS)
-    assert why == "the call changes where `python` is found"
+    assert why == "the call can change where `python` is found"
 
 
 @pytest.mark.parametrize("command, tool", [
