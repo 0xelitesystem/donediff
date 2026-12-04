@@ -1078,7 +1078,8 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
         if skip:
             skip -= 1
             continue
-        if word.lower() in _LEAD_WORDS or word.lower() in _EXEC_LEADS                 or _ASSIGNMENT_WORD.match(word):
+        if word.lower() in _LEAD_WORDS or word.lower() in _EXEC_LEADS \
+                or _ASSIGNMENT_WORD.match(word):
             continue
         if powershell:
             return word[:40].replace("`", "'") if _NOT_PLAIN.search(word) else ""
