@@ -140,9 +140,11 @@ def split_statements(command: str, shell: str | None = None, *,
             buf.append(command[i:close])
             i = close
             continue
-        if ch == "{" and buf and buf[-1] == "$" and i >= unclosed_until:
-            # A braced name `${...}` is one part of the word whatever it holds (a
-            # blank, `#`, an escaped `` `} ``): up to the first unescaped `}` on the line.
+        if ps_comments and ch == "{" and buf and buf[-1] == "$" and i >= unclosed_until:
+            # Under PowerShell rules a braced name `${...}` is one part of the word
+            # whatever it holds (a blank, `#`, an escaped `` `} ``): up to the first
+            # unescaped `}` on the line. Bash reads quotes inside `${...}` as quotes
+            # (`${x:-'}'}`), so a bash reading goes on char by char.
             j = i + 1
             while j < n and command[j] not in "}\n":
                 j += 2 if command[j] == "`" and command[j + 1:j + 2] not in ("", "\n") else 1
