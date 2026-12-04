@@ -1085,10 +1085,40 @@ _OPTION_LEADS = frozenset({"command", "time"})
 _OPTION_PREFIXES = frozenset({"command", "time", "builtin"})
 
 
+def _brace_expansion(word: str) -> bool:
+    """True for a word with `{` and `}` around a `,` or `..`: bash expands it first
+    (`e{x..x}it` and `{e..e}xit` become `exit`). Fail closed on nesting: any `}`
+    after a `{` and a `,` or `..` counts (`{a,{b}}`). One pass."""
+    opened = False  # a `{` stood before
+    seen = False  # ... and a `,` or `..` after it
+    for i, ch in enumerate(word):
+        if ch == "{":
+            opened = True
+        elif not opened:
+            continue
+        elif ch == "," or (ch == "." and word[i + 1:i + 2] == "."):
+            seen = True
+        elif ch == "}" and seen:
+            return True
+    return False
+
+
 def _plain_word(word: str) -> bool:
     """False for a word bash may rewrite before it runs: a backslash, a quote, `$`
-    or a backquote, or a glob character (not the test commands `[` and `[[`)."""
-    return not (_NOT_PLAIN.search(word) or (word not in _TEST_WORDS and _GLOB_CHARS.search(word)))
+    or a backquote, a glob character (not the test commands `[` and `[[`) or brace
+    expansion (`e{x..x}it`)."""
+    return not (_NOT_PLAIN.search(word) or (word not in _TEST_WORDS and _GLOB_CHARS.search(word))
+                or _brace_expansion(word))
+
+
+def _command_text(stage: str) -> str:
+    """`stage` past its leading `(`, `!`, `&`, blanks and group `{` words: a `{` counts
+    as a group only when a blank or the end follows it, so `{e..e}xit` keeps its `{`."""
+    text = stage.strip()
+    i, n = 0, len(text)
+    while i < n and (text[i] in "(!& \t" or (text[i] == "{" and (i + 1 == n or text[i + 1] in " \t\r\n"))):
+        i += 1
+    return text[i:]
 
 
 def _rewritten_command(stage: str, powershell: bool = False) -> str:
@@ -1106,7 +1136,8 @@ def _rewritten_command(stage: str, powershell: bool = False) -> str:
     `$c`). Fail closed: in an `eval` stage any not-plain word counts (eval joins its
     words and runs them), and so does one in the two words right after a prefix
     word (`command`, `time`, `builtin`). One pass over the stage."""
-    text = stage.strip().lstrip("({!& \t")
+    # In bash a word that starts with `{` and is no group may be brace expansion.
+    text = stage.strip().lstrip("({!& \t") if powershell else _command_text(stage)
     if powershell and _PS_ASSIGN.match(text):
         return ""
     pos = 0
