@@ -1613,6 +1613,39 @@ def _stage_words(stage: str) -> list[str]:
     return words
 
 
+# A function header written as one word: `f()`, `f(){`.
+_FUNCTION_HEADER = re.compile(r"[^\s(){}=]+\(\)\{?")
+
+
+def _assigner_words(stage: str) -> list[str]:
+    """The stage's words as the readers of assigned variable names see them: past
+    the leading words _stage_words drops, `if`, `elif`, `while` and `until`
+    (_COMMAND_LEADS), a function header (`f()`, `f ()`,
+    `function f`, `function f()`, with or without `{`) and a case arm's pattern
+    (`case 1 in 1)`, `(1)`, `2)` after `;;`, `x )`), in any order, so
+    `f() { printf -v PATH ...` and `case 1 in 1) printf -v PATH ...` read from
+    `printf`. Each word is looked at once."""
+    words = _stage_words(stage)
+    i, n = 0, len(words)
+    while i < n:
+        word = words[i]
+        low = word.lower()
+        if low in _LEAD_WORDS or low in _COMMAND_LEADS or _ASSIGNMENT_WORD.match(word) \
+                or _FUNCTION_HEADER.fullmatch(word):
+            i += 1
+        elif low == "function" and i + 1 < n:
+            i += 2  # `function f`; a `()` or `{` after it goes next round
+        elif low == "case" and i + 2 < n and words[i + 2] == "in":
+            i += 3  # `case <word> in`; the pattern goes next round
+        elif word.endswith(")"):
+            i += 1  # a case pattern: `1)`, `(1)`, `a|b)`, or a `()` after a name
+        elif i + 1 < n and words[i + 1] in ("()", "(){", ")"):
+            i += 2  # `f ()`, `f (){`, a case pattern written `x )`
+        else:
+            break
+    return words[i:]
+
+
 def _defined_name(words: list[str]) -> str | None:
     """The command name a stage defines (a function, filter or alias), else None."""
     if not words:
@@ -1699,8 +1732,9 @@ def _sets_path(stage: str) -> bool:
 def _written_vars(stage: str, blank: str) -> set[str]:
     """Names (lowercased) of the variables the stage writes through a PowerShell item
     command on env: (any flag order) or a bash builtin that assigns the variables
-    named in its arguments (`printf -v PATH`, `read -r PATH`, `declare -n r=PATH`)."""
-    words = _stage_words(stage)
+    named in its arguments (`printf -v PATH`, `read -r PATH`, `declare -n r=PATH`),
+    after a keyword, a function header or a case pattern too (_assigner_words)."""
+    words = _assigner_words(stage)
     first = words[0].lower() if words else ""
     if first in _ENV_ITEM_WRITERS:
         return {m.group(1).lower() for m in _ENV_ITEM.finditer(blank)}
@@ -1744,8 +1778,9 @@ def _built_var_name(stage: str) -> bool:
     and PATH among them, so it counts as all of those (fail closed). A name word
     with a `*`, `?` or `[` anywhere is a file-name pattern and counts too, so an
     array element (`a[0]`) does as well (the safe side). A value (`x=$y`), a
-    compound value's words and a redirection's target are not names."""
-    words = _stage_words(stage)
+    compound value's words and a redirection's target are not names. The stage is
+    read past a keyword, a function header or a case pattern (_assigner_words)."""
+    words = _assigner_words(stage)
     first = words[0].lower() if words else ""
     if first not in _NAME_ASSIGNERS:
         return False
