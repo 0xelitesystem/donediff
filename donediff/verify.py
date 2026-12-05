@@ -865,7 +865,8 @@ def _verify_commit_id(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
 _SHELL_WRITE = re.compile(
     r"(?:>>?|\s-o|\s--output(?:=|\s)|\s--out(?:=|\s)"
     r"|\bOut-File(?:\s+-(?:FilePath|LiteralPath)(?::|(?=\s)))?"
-    r"|\b(?:Set|Add)-Content(?:\s+-(?:Path|LiteralPath)(?::|(?=\s)))?|\btee(?:\s+-a)?)"
+    r"|\b(?:Set|Add)-Content(?:\s+-(?:Path|LiteralPath)(?::|(?=\s)))?"
+    r"|\bTee-Object(?:\s+-(?:FilePath|LiteralPath|Path)(?::|(?=\s)))?|\btee(?![\w-])(?:\s+-a)?)"
     r"\s*[\"']?([^\s\"'|;&<>]+)",
     re.IGNORECASE,
 )
@@ -878,7 +879,8 @@ _OUTPUT_FLAG_PROGRAMS = frozenset({
 })
 _TARGET_BEFORE = re.compile(
     r"(?:>>?|\s-o|\s--output=?|\s--out=?|\bOut-File(?:\s+-(?:FilePath|LiteralPath):?)?"
-    r"|\b(?:Set|Add)-Content(?:\s+-(?:Path|LiteralPath):?)?|\btee(?:\s+-a)?)\s*$",
+    r"|\b(?:Set|Add)-Content(?:\s+-(?:Path|LiteralPath):?)?"
+    r"|\bTee-Object(?:\s+-(?:FilePath|LiteralPath|Path):?)?|\btee(?:\s+-a)?)\s*$",
     re.IGNORECASE)
 # How far before a quoted span (past the spaces and tabs right before it) a redirect
 # or an output flag is looked for: enough for `Out-File -FilePath` and the like.
@@ -886,9 +888,14 @@ _TARGET_TAIL = 40
 # A writer's path flag right before a quoted span, and the writer before that flag
 # once the gap between them is walked back (`Out-File` + spaces + `-FilePath`).
 _TARGET_FLAG = re.compile(r"\s(?:-FilePath|-LiteralPath|-Path|-a):?$", re.IGNORECASE)
-_TARGET_WRITER = re.compile(r"\b(?:Out-File|Set-Content|Add-Content|tee)$", re.IGNORECASE)
-# A _SHELL_WRITE match made by a PowerShell writer (not a redirect, tee or -o).
-_PS_WRITER_HEAD = re.compile(r"(?:Out-File|Set-Content|Add-Content)\b", re.IGNORECASE)
+_TARGET_WRITER = re.compile(r"\b(?:Out-File|Set-Content|Add-Content|Tee-Object|tee)$",
+                            re.IGNORECASE)
+# A _SHELL_WRITE match made by a writer whose target may be a PowerShell expression or
+# a splatted table: Out-File, Set-Content, Add-Content, Tee-Object and `tee` (its alias;
+# in bash a `(` there is a syntax error and `@p` a file in the work tree), by whole name
+# (not a redirect or -o).
+_PS_WRITER_HEAD = re.compile(r"(?:Out-File|Set-Content|Add-Content|Tee-Object|tee(?![\w-]))\b",
+                             re.IGNORECASE)
 
 
 def _target_before(text: str, at: int) -> bool:
@@ -938,7 +945,8 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
                     # A flag read as the target (`Out-File -Encoding utf8 -FilePath x`),
                     # no path text (a lone `:` or backtick, a leading `:`), or a
                     # PowerShell writer's target that is an expression or a splatted
-                    # table (`Out-File ('a.py')`, `Set-Content @p`): the file is not
+                    # table (`Out-File ('a.py')`, `Set-Content @p`, `tee ('a.py')`,
+                    # `Tee-Object @p`): the file is not
                     # known, so the stage counts as an edit of the work tree. A lone `-`
                     # is the standard stream.
                     target = WORK_TREE
