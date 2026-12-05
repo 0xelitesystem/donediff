@@ -1071,7 +1071,8 @@ _ALIAS_ANYWHERE = re.compile(r"(?<![\w$.-])(?:alias|set-alias|new-alias|sal|nal"
                              r"|bash_aliases(?=\[|\+?=))(?![\w.:-])", re.IGNORECASE)
 # Outside a PowerShell call: the alias table's name anywhere, in quotes too (`printf -v
 # 'BASH_ALIASES[q]' %s ex''it`), and a nameref (`declare -n r=BASH_ALIASES`, `local -n`,
-# `typeset -gn`), whose target may be the alias table by a name built at run time.
+# `typeset -gn`), whose target may be the alias table by a name built at run time;
+# a variable name that is not plain text counts too (_built_var_name).
 _BASH_ALIAS_TEXT = re.compile(r"BASH_ALIASES", re.IGNORECASE)
 _NAMEREF = re.compile(r"(?<![\w$.-])(?:declare|typeset|local)((?:[ \t]+[-+][A-Za-z]+)+)")
 # An index before an element of a compound assignment: `([q]=e\xit)`.
@@ -1079,9 +1080,10 @@ _ARRAY_INDEX = re.compile(r"^\[[\w.-]*\]\+?=")
 
 
 def _bash_alias_write(stage: str) -> bool:
-    """True when a bash stage may write the alias table: its name anywhere, or a
-    nameref declared (the flag word holds `n`)."""
-    if _BASH_ALIAS_TEXT.search(stage):
+    """True when a bash stage may write the alias table: its name anywhere, a
+    nameref declared (the flag word holds `n`), or a variable name built at run
+    time (see _built_var_name)."""
+    if _BASH_ALIAS_TEXT.search(stage) or _built_var_name(stage):
         return True
     for match in _NAMEREF.finditer(stage.replace("'", "").replace('"', "")):
         if any(flag.startswith("-") and "n" in flag for flag in match.group(1).split()):
@@ -1687,7 +1689,7 @@ def _item_target_function(first: str, rest: list[str]) -> str | None:
 def _sets_path(stage: str) -> bool:
     """True when the stage changes the program search path (PATH)."""
     blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
-    if _PATH_SET.search(blank) or _BASH_CMDS.search(blank):
+    if _PATH_SET.search(blank) or _BASH_CMDS.search(blank) or _built_var_name(stage):
         return True
     if "path" in _written_vars(stage, blank):
         return True
@@ -1719,6 +1721,60 @@ def _written_vars(stage: str, blank: str) -> set[str]:
         elif first not in ("declare", "typeset", "local", "readonly", "export"):
             found.append(word)  # read, mapfile, readarray, getopts name their targets
     return {n.lower() for n in found if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n)}
+
+
+# Bash builtins whose arguments name the variables they assign: printf (after -v),
+# the declare family (the part before `=`), and read, mapfile, readarray (targets).
+_DECLARE_FAMILY = frozenset({"declare", "typeset", "local", "export", "readonly"})
+_NAME_ASSIGNERS = _DECLARE_FAMILY | {"printf", "read", "mapfile", "readarray"}
+# A variable name that is not plain text: built at run time (`BASH_${x}`, a
+# backquote, `$(...)`), or from quoted or escaped parts or a brace expansion.
+_BUILT_NAME = re.compile(r"[\\'\"$`{]")
+
+
+def _built_var_name(stage: str) -> bool:
+    """True when the stage assigns a variable whose name is not plain text: after
+    `printf -v`, as the name part of a declare, typeset, local, export or readonly
+    argument, or as a read, mapfile or readarray target. Bash may build any name
+    that way, its alias table (BASH_ALIASES), its program-hash table (BASH_CMDS)
+    and PATH among them, so it counts as all of those (fail closed). An index
+    (`a[$i]`), a value (`x=$y`), a compound value's words and a redirection's
+    target are not names."""
+    words = _stage_words(stage)
+    first = words[0].lower() if words else ""
+    if first not in _NAME_ASSIGNERS:
+        return False
+    rest = words[1:]
+    compound = False  # inside a `name=( ... )` value
+    i = 0
+    while i < len(rest):
+        word = rest[i]
+        i += 1
+        if compound:
+            compound = not word.endswith(")")
+            continue
+        redirect = _REDIRECT_WORD.match(word)
+        if redirect:
+            i += 0 if redirect.group(1) else 1
+            continue
+        if first == "printf":
+            if word == "-v" and i < len(rest):
+                name = rest[i]
+                i += 1
+            elif word.startswith("-v") and len(word) > 2:
+                name = word[2:]
+            else:
+                continue
+        elif word.startswith(("-", "+")):
+            continue
+        elif first in _DECLARE_FAMILY:
+            name, eq, value = word.partition("=")
+            compound = bool(eq) and value.startswith("(") and not value.endswith(")")
+        else:
+            name = word
+        if _BUILT_NAME.search(name.split("[", 1)[0]):
+            return True
+    return False
 
 
 def _moved_families(stage: str) -> set[str]:
@@ -1773,7 +1829,7 @@ def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
     the function, not the tests. Or it changes PATH before a check stage that
     starts a bare name (`PATH=$PWD/b:$PATH python ...`, `export PATH=...`,
     `$env:PATH = ...`, env:PATH in any Set-Item, `printf -v PATH`, `read PATH`,
-    a BASH_CMDS entry): a planted program may answer to that name. Fail closed
+    a BASH_CMDS entry, a variable name built at run time): a planted program may answer to that name. Fail closed
     too on a command lookup hook anywhere (PreCommandLookupAction ...), a function
     defined in eval or iex text before the check, and an interpreter's code search
     variable (PYTHONPATH, NODE_OPTIONS ...) set before or on a check that
