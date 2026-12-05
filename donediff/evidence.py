@@ -1724,9 +1724,10 @@ def _written_vars(stage: str, blank: str) -> set[str]:
 
 
 # Bash builtins whose arguments name the variables they assign: printf (after -v),
-# the declare family (the part before `=`), and read, mapfile, readarray (targets).
+# the declare family (the part before `=`), read, mapfile, readarray (targets) and
+# getopts (its second word that is not an option; the first is the option string).
 _DECLARE_FAMILY = frozenset({"declare", "typeset", "local", "export", "readonly"})
-_NAME_ASSIGNERS = _DECLARE_FAMILY | {"printf", "read", "mapfile", "readarray"}
+_NAME_ASSIGNERS = _DECLARE_FAMILY | {"printf", "read", "mapfile", "readarray", "getopts"}
 # A variable name that is not plain text: built at run time (`BASH_${x}`, a
 # backquote, `$(...)`), or from quoted or escaped parts or a brace expansion.
 # A `*`, `?` or `[` anywhere in the name word (_GLOB_CHARS) makes it a file-name
@@ -1737,7 +1738,8 @@ _BUILT_NAME = re.compile(r"[\\'\"$`{]")
 def _built_var_name(stage: str) -> bool:
     """True when the stage assigns a variable whose name is not plain text: after
     `printf -v`, as the name part of a declare, typeset, local, export or readonly
-    argument, or as a read, mapfile or readarray target. Bash may build any name
+    argument, as a read, mapfile or readarray target, or as the name a getopts
+    stage writes (its second word that is not an option). Bash may build any name
     that way, its alias table (BASH_ALIASES), its program-hash table (BASH_CMDS)
     and PATH among them, so it counts as all of those (fail closed). A name word
     with a `*`, `?` or `[` anywhere is a file-name pattern and counts too, so an
@@ -1749,6 +1751,7 @@ def _built_var_name(stage: str) -> bool:
         return False
     rest = words[1:]
     compound = False  # inside a `name=( ... )` value
+    plain_words = 0  # getopts: words that are not options seen so far
     i = 0
     while i < len(rest):
         word = rest[i]
@@ -1773,6 +1776,11 @@ def _built_var_name(stage: str) -> bool:
         elif first in _DECLARE_FAMILY:
             name, eq, value = word.partition("=")
             compound = bool(eq) and value.startswith("(") and not value.endswith(")")
+        elif first == "getopts":
+            plain_words += 1
+            if plain_words != 2:
+                continue  # the option string, or the words getopts parses
+            name = word
         else:
             name = word
         if _BUILT_NAME.search(name.split("[", 1)[0]) or _GLOB_CHARS.search(name):
