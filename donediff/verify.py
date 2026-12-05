@@ -896,6 +896,10 @@ _TARGET_WRITER = re.compile(r"\b(?:Out-File|Set-Content|Add-Content|Tee-Object|t
 # (not a redirect or -o).
 _PS_WRITER_HEAD = re.compile(r"(?:Out-File|Set-Content|Add-Content|Tee-Object|tee(?![\w-]))\b",
                              re.IGNORECASE)
+# A stage that starts with a command named in quotes, after `&` or `.` or alone (the
+# `&` of `x | & 'Tee-Object' a.py` ends the stage before it): PowerShell runs the
+# named command, so the name is read unquoted (`& 'Out-File' a.py` writes a.py).
+_QUOTED_HEAD = re.compile(r"^([.&]?\s*)(['\"])([\w.\\/:-]+)\2(?=\s|$)")
 
 
 def _target_before(text: str, at: int) -> bool:
@@ -923,10 +927,12 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
     """Targets of redirections and output flags, read stage by stage with
     quoted text blanked out (a quoted target right after a redirect or an
     output flag is kept). Outside a PowerShell call a `#` only PowerShell reads
-    as a comment is kept as text (`echo $s#; echo x > a.py` writes a.py)."""
+    as a comment is kept as text (`echo $s#; echo x > a.py` writes a.py). A
+    command named in quotes at the start of a stage is read unquoted."""
     paths: list[str] = []
     for statement in split_statements(command, shell, keep_text=True):
         for stage in (s for s in statement.stages if s):
+            stage = _QUOTED_HEAD.sub(lambda m: f"{m.group(1)} {m.group(3)} ", stage, count=1)
             text = _QUOTED_SPAN.sub(
                 lambda m: m.group() if _target_before(m.string, m.start())
                 else " " * len(m.group()), stage)
