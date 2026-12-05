@@ -84,16 +84,29 @@ def split_statements(command: str, shell: str | None = None, *,
     started = False  # the current stage has a non-blank character
     last_blank = -1  # index in buf of the last space or tab between words, -1 for none
     args = False  # a word stands before last_blank: the current word is an argument
+    named = False  # the stage's first word names a command (PowerShell argument mode)
+    arg_word = False  # the current word is read in argument mode (see _word_start)
     unclosed_until = -1  # a `${` before this index has no `}` on its line
     stmt_start = 0
     i, n = 0, len(command)
 
     def end_stage() -> None:
-        nonlocal started, last_blank, args
+        nonlocal started, last_blank, args, named, arg_word
         stages.append("".join(buf).strip())
         buf.clear()
         started = False
         last_blank, args = -1, False
+        named = arg_word = False
+
+    def end_word(word: str) -> None:
+        # A word of the stage ended at a blank: is the next one an argument in
+        # PowerShell's argument mode? Each word is read here once, so a line stays linear.
+        nonlocal named, arg_word
+        if not args:
+            named = _command_name(word)
+            arg_word = named
+        else:
+            arg_word = named and not _OPERATOR_WORD.fullmatch(word)
 
     def end_statement(op: str, at: int) -> None:
         nonlocal stages, stmt_start
@@ -166,6 +179,8 @@ def split_statements(command: str, shell: str | None = None, *,
             # line (`Set-Content `` ` `` newline `-Path x`): one statement, read as a blank.
             if buf[-1] == "\r":
                 buf.pop()
+            if started and len(buf) > 1 and buf[-2] not in (" ", "\t"):
+                end_word("".join(buf[last_blank + 1:-1]).strip())
             buf[-1] = " "
             if started:
                 args = True
@@ -186,7 +201,7 @@ def split_statements(command: str, shell: str | None = None, *,
                         break
             heredocs.clear()
             continue
-        if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments):
+        if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments, arg_word):
             # An unquoted # that starts a word or follows the end of a token (see
             # _word_start) starts a comment to the end of the line.
             eol = command.find("\n", i)
@@ -211,6 +226,8 @@ def split_statements(command: str, shell: str | None = None, *,
             continue
         if ch in " \t":
             if started:
+                if buf and buf[-1] not in (" ", "\t"):
+                    end_word("".join(buf[last_blank + 1:]).strip())
                 args = True
             last_blank = len(buf)
         buf.append(ch)
@@ -233,7 +250,7 @@ _MEMBER_CHARS = _NAME_CHARS | frozenset(".")
 
 
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
-                args: bool = False, powershell: bool = True) -> bool:
+                args: bool = False, powershell: bool = True, arg_word: bool = False) -> bool:
     """True when a `#` or `<#` next would start a comment: at the start of the stage,
     after a space or tab, right after `(`; with `powershell` (a PowerShell
     call, or the shell not known: fail closed) also right after `)`, `{` (not `${`)
@@ -247,8 +264,12 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     those starts a comment, and so does a `#` inside the first word of a stage. Only a
     `#` inside a plain argument word that began after a space or tab stays text
     (`-k a#b`, `5passed#`, `${#x}`, `$#`). `last_blank` is the index in `buf` of the
-    last space or tab between words, `args` whether a word stands before it. Each
-    look back stops at a `#` or at the start of the word, so a line stays linear."""
+    last space or tab between words, `args` whether a word stands before it,
+    `arg_word` whether the current word is read in argument mode (an argument of a
+    command named first in the stage, not after `=`, `(`, `,` or an operator word):
+    only there does a word that starts with `[` keep its `#` as text after member
+    access (`Write-Output [int]::MaxValue#`; `$x = [int]::MaxValue#` is a comment).
+    Each look back stops at a `#` or at the start of the word, so a line stays linear."""
     if not started:
         return True
     if not buf:
@@ -280,10 +301,11 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         # a braced name, whatever it holds: ${s}.a#, ${s}?.a#, ${a b}.c#, ${a#b}.c#
         return True
     if j < len(buf) - 1 and j >= begin and buf[j + 1] in (".", ":", "?") and _value_end(buf[j]):
-        # Member access on a `)` or a closing quote ends the token: $(1).c#, x(1).c#,
-        # @(1).Count#, 'x'.Length#, (1)::c#. On a `]` fail closed ($a[0].b#), unless
-        # the word starts with that bracket: `[int]::MaxValue#` is one argument word.
-        return not (buf[j] == "]" and buf[begin] == "[")
+        # Member access on a `)`, a `}` or a closing quote ends the token: $(1).c#,
+        # x(1).c#, @(1).Count#, @{a=1}.a#, {1}.Ast#, 'x'.Length#, (1)::c#. On a `]`
+        # fail closed ($a[0].b#), unless the word starts with that bracket and is read
+        # in argument mode: `Write-Output [int]::MaxValue#` is one argument word.
+        return not (buf[j] == "]" and buf[begin] == "[" and arg_word)
     j = len(buf) - 1
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
@@ -294,8 +316,33 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
 
 def _value_end(part: str) -> bool:
     """True for a part of `buf` that ends a value member access may follow: `)`,
-    `]` or a whole quoted string (`'x'`, `"x"`)."""
-    return part in (")", "]") or (len(part) >= 2 and part[0] == part[-1] and part[0] in "'\"")
+    `]`, `}` (a hash literal `@{...}` or a script block `{...}`; any `}`, failing
+    closed) or a whole quoted string (`'x'`, `"x"`)."""
+    return part in (")", "]", "}") or (len(part) >= 2 and part[0] == part[-1] and part[0] in "'\"")
+
+
+# PowerShell words that start a statement in expression mode, not a command call:
+# a `[`-start word after them is not an argument word.
+_PS_NOT_COMMANDS = frozenset({
+    "if", "elseif", "else", "while", "for", "foreach", "switch", "do", "until", "return",
+    "throw", "exit", "break", "continue", "trap", "try", "catch", "finally", "function",
+    "filter", "param", "data", "using", "class", "enum", "begin", "process", "end",
+    "dynamicparam", "in", "workflow", "parallel", "sequence", "inlinescript", "configuration"})
+# A first word that names a command: `Write-Output`, `python.exe`, `Get-Item`.
+_COMMAND_WORD = re.compile(r"[A-Za-z_][\w.\\/:-]*")
+# A word after which PowerShell reads an expression: one ending in `=`, `(` or `,`,
+# an operator made of symbols (`+`, `-`, `*`, `|`, `>`, `!` ...) or a named operator
+# (`-eq`, `-and`, `-f`, `-join` ...).
+_OPERATOR_WORD = re.compile(
+    r".*[=(,]|[-+*/%!<>|&.]+|-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains"
+    r"|notcontains|in|notin|replace|split|join|is|isnot|as|and|or|xor|not|band|bor|bxor"
+    r"|bnot|shl|shr|f)", re.IGNORECASE)
+
+
+def _command_name(word: str) -> bool:
+    """True when a stage's first word names a command, so the words after it are
+    read in argument mode; a keyword, a variable, a value or a block is not one."""
+    return bool(_COMMAND_WORD.fullmatch(word)) and word.lower() not in _PS_NOT_COMMANDS
 
 
 def _braced(part: str) -> bool:
