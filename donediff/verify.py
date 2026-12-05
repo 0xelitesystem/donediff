@@ -900,6 +900,12 @@ _PS_WRITER_HEAD = re.compile(r"(?:Out-File|Set-Content|Add-Content|Tee-Object|te
 # `&` of `x | & 'Tee-Object' a.py` ends the stage before it): PowerShell runs the
 # named command, so the name is read unquoted (`& 'Out-File' a.py` writes a.py).
 _QUOTED_HEAD = re.compile(r"^([.&]?\s*)(['\"])([\w.\\/:-]+)\2(?=\s|$)")
+# `tee` or `Tee-Object` by whole name: every word after it that is not an option
+# names a file it writes (`tee a.txt b.txt`), not only the first (_tee_targets).
+_TEE_HEAD = re.compile(r"(?<![\w-])(?:tee|Tee-Object)(?![\w-])", re.IGNORECASE)
+# A redirection word among them: alone (`>`, `2>>`, its target is the next word)
+# or with its target (`2>/dev/null`, `>&2`). _SHELL_WRITE reads its target.
+_TEE_REDIRECT = re.compile(r"(?:\d+|&)?(?:>>?|<<?|>&|<&|>\|)(.*)")
 
 
 def _target_before(text: str, at: int) -> bool:
@@ -940,6 +946,7 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
             if comment:
                 text = text[:comment.start()]  # a comment writes nothing
             prog = program(stage)
+            first = len(paths)  # this stage's targets start here
             for match in _SHELL_WRITE.finditer(text):
                 if match.group().lstrip().startswith("-o") and prog not in _OUTPUT_FLAG_PROGRAMS:
                     continue
@@ -957,7 +964,45 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
                     # is the standard stream.
                     target = WORK_TREE
                 paths.append(target)
+            tee = _TEE_HEAD.search(text)
+            if tee:  # every file tee names, read once from the first tee on
+                seen = set(paths[first:])  # the first one is read above already
+                for target in _tee_targets(stage[tee.end():len(text)]):
+                    if target not in seen:
+                        seen.add(target)
+                        paths.append(target)
     return paths
+
+
+def _tee_targets(rest: str) -> list[str]:
+    """The files named by the words after `tee` or `Tee-Object`: each word that is
+    not an option, a redirection or a process substitution (`>(cat)`, no file).
+    A target in parentheses or a splatted table (`('a.py')`, `@p`), or one that
+    starts with `:` or a backquote, is not a known file: the work tree."""
+    found: list[str] = []
+    depth = 0  # open parentheses of a process substitution
+    skip = False  # the next word is a redirection's target
+    for word in command_words(rest):
+        if depth:
+            depth = max(0, depth + word.count("(") - word.count(")"))
+            continue
+        if skip:
+            skip = False
+            continue
+        if word.startswith((">(", "<(")):
+            depth = max(0, word.count("(") - word.count(")"))
+            continue
+        redirect = _TEE_REDIRECT.fullmatch(word)
+        if redirect:
+            skip = not redirect.group(1)
+            continue
+        if word.startswith("-") or not word:
+            continue  # an option, or `-` (the standard stream)
+        if word.startswith(("(", "@", ":", "`")):
+            found.append(WORK_TREE)
+        else:
+            found.append(_without_closers(word))
+    return found
 
 
 def _without_closers(target: str) -> str:
