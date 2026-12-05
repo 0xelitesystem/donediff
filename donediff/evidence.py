@@ -1729,6 +1729,8 @@ _DECLARE_FAMILY = frozenset({"declare", "typeset", "local", "export", "readonly"
 _NAME_ASSIGNERS = _DECLARE_FAMILY | {"printf", "read", "mapfile", "readarray"}
 # A variable name that is not plain text: built at run time (`BASH_${x}`, a
 # backquote, `$(...)`), or from quoted or escaped parts or a brace expansion.
+# A `*`, `?` or `[` anywhere in the name word (_GLOB_CHARS) makes it a file-name
+# pattern that bash may expand to any name (`PAT?` to PATH), so it counts too.
 _BUILT_NAME = re.compile(r"[\\'\"$`{]")
 
 
@@ -1737,9 +1739,10 @@ def _built_var_name(stage: str) -> bool:
     `printf -v`, as the name part of a declare, typeset, local, export or readonly
     argument, or as a read, mapfile or readarray target. Bash may build any name
     that way, its alias table (BASH_ALIASES), its program-hash table (BASH_CMDS)
-    and PATH among them, so it counts as all of those (fail closed). An index
-    (`a[$i]`), a value (`x=$y`), a compound value's words and a redirection's
-    target are not names."""
+    and PATH among them, so it counts as all of those (fail closed). A name word
+    with a `*`, `?` or `[` anywhere is a file-name pattern and counts too, so an
+    array element (`a[0]`) does as well (the safe side). A value (`x=$y`), a
+    compound value's words and a redirection's target are not names."""
     words = _stage_words(stage)
     first = words[0].lower() if words else ""
     if first not in _NAME_ASSIGNERS:
@@ -1772,7 +1775,7 @@ def _built_var_name(stage: str) -> bool:
             compound = bool(eq) and value.startswith("(") and not value.endswith(")")
         else:
             name = word
-        if _BUILT_NAME.search(name.split("[", 1)[0]):
+        if _BUILT_NAME.search(name.split("[", 1)[0]) or _GLOB_CHARS.search(name):
             return True
     return False
 
