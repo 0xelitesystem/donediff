@@ -331,10 +331,11 @@ _PS_NOT_COMMANDS = frozenset({
 # A first word that names a command: `Write-Output`, `python.exe`, `Get-Item`.
 _COMMAND_WORD = re.compile(r"[A-Za-z_][\w.\\/:-]*")
 # A word after which PowerShell reads an expression: one ending in `=`, `(` or `,`,
-# an operator made of symbols (`+`, `-`, `*`, `|`, `>`, `!` ...) or a named operator
-# (`-eq`, `-and`, `-f`, `-join` ...).
+# a `{` or a word ending in `{` (a script block starts a new statement:
+# `Invoke-Command { [int]::MaxValue# ...`), an operator made of symbols (`+`, `-`,
+# `*`, `|`, `>`, `!` ...) or a named operator (`-eq`, `-and`, `-f`, `-join` ...).
 _OPERATOR_WORD = re.compile(
-    r".*[=(,]|[-+*/%!<>|&.]+|-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains"
+    r".*[=(,{]|[-+*/%!<>|&.]+|-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains"
     r"|notcontains|in|notin|replace|split|join|is|isnot|as|and|or|xor|not|band|bor|bxor"
     r"|bnot|shl|shr|f)", re.IGNORECASE)
 
