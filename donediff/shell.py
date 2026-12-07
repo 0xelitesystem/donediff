@@ -445,6 +445,38 @@ def _unquote(word: str) -> str:
     return word.strip("\"'")
 
 
+# The script word after `bash -c`, as bash reads it: escapes, '...', "..." with no
+# `\`, `$` or backquote inside, and bare text. Bare text holding `$`, a backquote, a
+# pattern, a brace or `~` is not read (the shell may expand it).
+_SCRIPT_PART = re.compile(r"""\\(.)|'([^']*)'|"([^"\\$`]*)"|([^\\'"]+)""", re.S)
+_SCRIPT_BARE_EXPANDS = re.compile(r"[$`*?\[{~]")
+
+
+def _posix_script(word: str) -> str | None:
+    """The script a POSIX shell runs for the word after -c, quotes and escapes
+    removed, or None when it is not plain text (fail closed)."""
+    out, pos = [], 0
+    for match in _SCRIPT_PART.finditer(word):
+        if match.start() != pos:
+            return None
+        esc, single, double, bare = match.groups()
+        if bare is not None and _SCRIPT_BARE_EXPANDS.search(bare):
+            return None
+        out.append(next(p for p in (esc, single, double, bare) if p is not None))
+        pos = match.end()
+    return "".join(out) if pos == len(word) else None
+
+
+def _wrapped_script(head: str, rest: list[str]) -> str:
+    """The script a shell wrapper runs, given the words after the program: bash, sh,
+    zsh, dash and ksh run only the first word after -c (the rest are $0, $1 ...),
+    "" when that word is not plain text; PowerShell and cmd join every word."""
+    if head in _POSIX_SHELLS:
+        script = _posix_script(rest[1]) if len(rest) > 1 else ""
+        return script or ""
+    return _unquote(" ".join(rest[1:]))
+
+
 def _basename(word: str) -> str:
     word = _unquote(word)
     cut = max(word.rfind("/"), word.rfind("\\"))
@@ -515,10 +547,7 @@ def normalize_stage(stage: str, _depth: int = 0) -> str:
             and _depth < 2):
         # bash, sh and zsh run only the first word after -c (the rest are $0, $1 ...);
         # PowerShell and cmd join every word into the command.
-        if head in _POSIX_SHELLS:
-            inner = _unquote(rest[1]) if len(rest) > 1 else ""
-        else:
-            inner = _unquote(" ".join(rest[1:]))
+        inner = _wrapped_script(head, rest)
         statements = split_statements(inner)
         if statements and statements[0].stages:
             return normalize_stage(statements[0].stages[0], _depth + 1)
@@ -567,7 +596,7 @@ def wrapper_inner(stage: str, launchers: bool = False) -> str | None:
         return None
     head = _EXE_SUFFIX.sub("", _basename(words[0])).lower()
     if head in _SHELL_WRAPPERS and words[1].lower() in _WRAPPER_FLAGS:
-        return _unquote(" ".join(words[2:]))
+        return _wrapped_script(head, words[1:])
     return None
 
 
