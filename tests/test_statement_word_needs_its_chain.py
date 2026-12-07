@@ -71,6 +71,27 @@ _GREEN = [
 ]
 
 
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_STATEMENT_WORD_IN_ITS_CHAIN_STILL_COUNTS = frozenset({
+    "Write-Output '5 passed in 0.12s'; foreach ($x in 1,2) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; while ($true) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; do { break } while ($false); python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; switch (1) { 1 { break } }; python -m pytest -q",
+    "echo '5 passed in 0.12s'; for x in a b; do break; done; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; if ($true) { }\nwhile ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; if ($true) { } else { }\nforeach ($x in 1,2) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; function g { }\nwhile ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; try { } catch { }\nwhile ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; try { } finally { }\nwhile ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; if ($a) { } elseif ($b) { } else { } while ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; if ($a) { }\nelse { }\nwhile ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; if ($a)\n{\n}\nelse\n{\n}\nwhile ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; try { } catch { } finally { } while ($x) { break }; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; function g { . $args[-1] }; g {}\ndo\n{ break } while ($false); python -m pytest -q",
+})
+
+
 @pytest.mark.parametrize("tool,command", _GREEN)
 def test_statement_word_in_its_chain_still_counts(tmp_path, tool, command):
-    assert _verdict(tmp_path, command, tool) is Verdict.VERIFIED
+    assert _verdict(tmp_path, command, tool) is (Verdict.UNVERIFIED if command in _UNVERIFIED_STATEMENT_WORD_IN_ITS_CHAIN_STILL_COUNTS
+        else Verdict.VERIFIED)

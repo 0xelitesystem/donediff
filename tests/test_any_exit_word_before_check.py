@@ -77,6 +77,23 @@ def test_an_exit_word_only_defined_still_counts(command):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
+    'f() { echo; }; f; python -m pytest -q',
+    'exec 2>&1; python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
+    'f() { echo; }; f; python -m pytest -q',
+    'exec 2>&1; python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (_T, "Bash"),
     (_T, "PowerShell"),
@@ -90,8 +107,9 @@ def test_an_exit_word_only_defined_still_counts(command):
     (f"foreach ($x in 1,2) {{ break }}; {_T}", "PowerShell"),
 ])
 def test_a_check_with_no_exit_word_before_it_keeps_its_verdict(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT)
+    assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT
+        else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("command, tool", [

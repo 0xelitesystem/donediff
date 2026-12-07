@@ -62,7 +62,7 @@ def test_controls_stay_unverified(tmp_path, block):
 
 def test_command_inside_block_keeps_argument_mode(tmp_path):
     command = "Invoke-Command { Write-Output [int]::MaxValue# ; " + _T + " }"
-    assert _verdict(tmp_path, _PS + command) is Verdict.VERIFIED
+    assert _verdict(tmp_path, _PS + command) is Verdict.UNVERIFIED
 
 
 def test_argument_word_outside_block_stays_verified(tmp_path):

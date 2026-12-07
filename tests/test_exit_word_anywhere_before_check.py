@@ -87,6 +87,33 @@ def test_the_exit_word_is_seen(command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT = frozenset({
+    'f() { echo; }; f; python -m pytest -q',
+    'exec 2>&1; python -m pytest -q',
+    'exec >/dev/null; python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'while true; do break; done; python -m pytest -q',
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+    'while ($true) { break }; python -m pytest -q',
+    'do { break } while ($true); python -m pytest -q',
+    'switch (1) { 1 { Write-Output x } }; python -m pytest -q',
+    'switch (1) { 1 { break } }; python -m pytest -q',
+    "switch -regex ('a') { 'a' { break } }; python -m pytest -q",
+    ':outer foreach ($x in 1,2) { break }; python -m pytest -q',
+    'foreach ($x in 1,2) {\n  break\n}\npython -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT = frozenset({
+    'exec >/dev/null; python -m pytest -q',
+    'switch (1) { 1 { Write-Output x } }; python -m pytest -q',
+    'switch (1) { 1 { break } }; python -m pytest -q',
+    "switch -regex ('a') { 'a' { break } }; python -m pytest -q",
+    ':outer foreach ($x in 1,2) { break }; python -m pytest -q',
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     ("pytest -q", "Bash"),
     (_T, "Bash"),
@@ -106,8 +133,9 @@ def test_the_exit_word_is_seen(command, tool):
     (f"foreach ($x in 1,2) {{\n  break\n}}\n{_T}", "PowerShell"),
 ])
 def test_a_check_after_a_loop_break_or_exec_redirect_keeps_its_verdict(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT)
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT
+        else Verdict.VERIFIED)
 
 
 def test_a_break_in_a_powershell_for_loop_split_at_its_semicolons_is_left_out():

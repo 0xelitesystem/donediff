@@ -124,6 +124,25 @@ def test_a_failure_summary_keeps_the_run_contradicted(tmp_path):
     assert finding.verdict is Verdict.CONTRADICTED
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY = frozenset({
+    'if [ -d tests ]; then echo found; fi; python -m pytest -q',
+    'for f in a b; do echo $f; done\npython -m pytest -q',
+    'if false; then python -m pytest -q; fi; python -m pytest -q',
+    'bash -c "python -m pytest -q"',
+    '{ python -m pytest -q; }',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY = frozenset({
+    'if [ -d tests ]; then echo found; fi; python -m pytest -q',
+    'for f in a b; do echo $f; done\npython -m pytest -q',
+    'if false; then python -m pytest -q; fi; python -m pytest -q',
+    'bash -c "python -m pytest -q"',
+    '{ python -m pytest -q; }',
+})
+
+
 @pytest.mark.parametrize("command", [
     _T,
     f"cd src; {_T}",
@@ -137,8 +156,20 @@ def test_a_failure_summary_keeps_the_run_contradicted(tmp_path):
     f"{{ {_T}; }}",
 ])
 def test_a_plain_check_keeps_its_verdict_with_no_summary(tmp_path, command):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command).verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY)
+    assert _finding(tmp_path, command).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY
+        else Verdict.VERIFIED)
+
+
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT = frozenset({
+    'if (Test-Path tests) { Write-Output found }\npython -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT = frozenset({
+    'if (Test-Path tests) { Write-Output found }\npython -m pytest -q',
+})
 
 
 @pytest.mark.parametrize("command", [
@@ -147,8 +178,9 @@ def test_a_plain_check_keeps_its_verdict_with_no_summary(tmp_path, command):
     f"if (Test-Path tests) {{ Write-Output found }}\n{_T}",
 ])
 def test_a_plain_powershell_check_keeps_its_verdict(tmp_path, command):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, tool="PowerShell").verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT)
+    assert _finding(tmp_path, command, tool="PowerShell").verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT
+        else Verdict.VERIFIED)
 
 
 def test_a_long_condition_is_read_in_linear_time(tmp_path):

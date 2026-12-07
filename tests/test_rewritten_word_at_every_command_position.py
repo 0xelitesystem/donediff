@@ -76,6 +76,33 @@ def test_a_powershell_assignment_has_no_command_word_only_in_powershell():
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
+    'if [ -f x ]; then :; fi; python -m pytest -q',
+    'f() { echo x; }; f; python -m pytest -q',
+    'function f { echo x; }; f; python -m pytest -q',
+    'case x in x) echo x;; esac; python -m pytest -q',
+    'while false; do :; done; python -m pytest -q',
+    'if ($true) { Write-Output x }; python -m pytest -q',
+    'Get-ChildItem | ? Name; python -m pytest -q',
+    "function Get-Thing { 'x' }; python -m pytest -q",
+    "if ($ok) { 'yes' } else { 'no' }; python -m pytest -q",
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
+    'if [ -f x ]; then :; fi; python -m pytest -q',
+    'f() { echo x; }; f; python -m pytest -q',
+    'function f { echo x; }; f; python -m pytest -q',
+    'case x in x) echo x;; esac; python -m pytest -q',
+    'while false; do :; done; python -m pytest -q',
+    'if ($true) { Write-Output x }; python -m pytest -q',
+    'Get-ChildItem | ? Name; python -m pytest -q',
+    "function Get-Thing { 'x' }; python -m pytest -q",
+    "if ($ok) { 'yes' } else { 'no' }; python -m pytest -q",
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f'cd "$DIR"; {_T}', "Bash"),
     ('"$VENV/bin/python" -m pytest -q', "Bash"),
@@ -96,10 +123,11 @@ def test_a_powershell_assignment_has_no_command_word_only_in_powershell():
     (f"if ($ok) {{ 'yes' }} else {{ 'no' }}; {_T}", "PowerShell"),
 ])
 def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
-                                  powershell=tool == "PowerShell") is None
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS,
+                                  powershell=tool == "PowerShell") is None) is (command not in _REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT)
     assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
-                    tool).verdict is Verdict.VERIFIED
+                    tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT
+        else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("text", [

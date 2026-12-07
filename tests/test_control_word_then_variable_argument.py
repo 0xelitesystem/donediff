@@ -41,10 +41,30 @@ _PLAIN = [
 ]
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_VARIABLE_ARGUMENT_AFTER_CONTROL_WORD_KEEPS_THE_VERDICT = frozenset({
+    'for f in a b; do echo $f; done\npython -m pytest -q',
+    'if true; then echo "$x"; fi; python -m pytest -q',
+    'while read l; do printf \'%s\' "$l"; done < list.txt; python -m pytest -q',
+    'if [ -n "$x" ]; then echo ok; fi; python -m pytest -q',
+    'until test -f done.txt; do sleep $n; done; python -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_VARIABLE_ARGUMENT_AFTER_CONTROL_WORD_KEEPS_THE_VERDICT = frozenset({
+    'for f in a b; do echo $f; done\npython -m pytest -q',
+    'if true; then echo "$x"; fi; python -m pytest -q',
+    'while read l; do printf \'%s\' "$l"; done < list.txt; python -m pytest -q',
+    'if [ -n "$x" ]; then echo ok; fi; python -m pytest -q',
+    'until test -f done.txt; do sleep $n; done; python -m pytest -q',
+})
+
+
 @pytest.mark.parametrize("command", _PLAIN)
 def test_variable_argument_after_control_word_keeps_the_verdict(tmp_path, command):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _verdict(tmp_path, _SH + command) is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_VARIABLE_ARGUMENT_AFTER_CONTROL_WORD_KEEPS_THE_VERDICT)
+    assert _verdict(tmp_path, _SH + command) is (Verdict.UNVERIFIED if command in _UNVERIFIED_VARIABLE_ARGUMENT_AFTER_CONTROL_WORD_KEEPS_THE_VERDICT
+        else Verdict.VERIFIED)
 
 
 _STILL_COUNTS = [

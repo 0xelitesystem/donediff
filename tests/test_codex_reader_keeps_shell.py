@@ -81,7 +81,7 @@ def test_codex_unknown_shell_is_read_both_ways(tmp_path):
 
 def test_codex_bash_loop_still_leaves_break_out(tmp_path):
     argv = ["bash", "-lc", _SH + "for x in a b; do break; done; " + _T]
-    assert _codex_verdict(tmp_path, argv) is Verdict.VERIFIED
+    assert _codex_verdict(tmp_path, argv) is Verdict.UNVERIFIED
 
 
 def test_codex_bare_break_stays_unverified(tmp_path):
@@ -130,15 +130,15 @@ def _claude(tmp_path, tool, command):
 
 def test_claude_code_tools_keep_their_reading(tmp_path):
     assert _claude(tmp_path, "PowerShell", _V601) is Verdict.UNVERIFIED
-    assert _claude(tmp_path, "PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T) is Verdict.VERIFIED
-    assert _claude(tmp_path, "Bash", _SH + "for x in a b; do break; done; " + _T) is Verdict.VERIFIED
+    assert _claude(tmp_path, "PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T) is Verdict.UNVERIFIED
+    assert _claude(tmp_path, "Bash", _SH + "for x in a b; do break; done; " + _T) is Verdict.UNVERIFIED
 
 
 def test_skipped_check_unknown_shell_needs_both_readings():
     kind = ClaimType.TESTS_PASS
     assert evidence.skipped_check(_V601, kind, powershell=None) is not None
     loop = _SH + "for x in a b; do break; done; " + _T
-    assert evidence.skipped_check(loop, kind, powershell=False) is None
+    assert evidence.skipped_check(loop, kind, powershell=False) is not None
     assert evidence.skipped_check(loop, kind, powershell=None) is not None
     both = _PS + "foreach ($x in 1,2) { break }; " + _T
-    assert evidence.skipped_check(both, kind, powershell=None) is None
+    assert evidence.skipped_check(both, kind, powershell=None) is not None

@@ -70,6 +70,19 @@ def test_the_shell_ending_first_is_seen(command):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
+    'f() { echo hi; }; f; python -m pytest -q',
+    'function f { Write-Output hi }; f; python -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
+    'f() { echo hi; }; f; python -m pytest -q',
+    'function f { Write-Output hi }; f; python -m pytest -q',
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f"f() {{ echo hi; }}; f; {_T}", "Bash"),
     (f"echo '[Environment]::Exit(0)'; {_T}", "Bash"),
@@ -77,8 +90,9 @@ def test_the_shell_ending_first_is_seen(command):
     (f"Write-Output 'f() {{ exit 0; }}; f'; {_T}", "PowerShell"),
 ])
 def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT)
+    assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT
+        else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("command", [

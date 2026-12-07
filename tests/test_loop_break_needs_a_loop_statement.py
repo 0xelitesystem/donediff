@@ -75,8 +75,45 @@ def test_the_break_is_seen(command):
 
 def test_a_bash_loop_does_not_count_in_a_powershell_call():
     command = f"for x in a b; do break; done; {_T}"
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is not None
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS, powershell=True)
+
+
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_BREAK_IN_A_LOOP_STATEMENT_KEEPS_THE_VERDICT = frozenset({
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+    'while ($true) { break }; python -m pytest -q',
+    'do { break } while ($false); python -m pytest -q',
+    'switch (1) { 1 { break } }; python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'foreach ($x in 1,2) { continue }; python -m pytest -q',
+    'foreach (${x} in 1,2) { break }; python -m pytest -q',
+    ':outer foreach ($x in 1,2) { break }; python -m pytest -q',
+    'if ($true) { foreach ($x in 1) { break } }; python -m pytest -q',
+    'foreach ($x in 1,2) {\n  break\n}\npython -m pytest -q',
+    'foreach ($x in 1,2)\n{\n  break\n}\npython -m pytest -q',
+    'for x in a b\ndo\n  break\ndone\npython -m pytest -q',
+    'while true; do continue; done; python -m pytest -q',
+    'select x in a; do break; done; python -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_BREAK_IN_A_LOOP_STATEMENT_KEEPS_THE_VERDICT = frozenset({
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+    'while ($true) { break }; python -m pytest -q',
+    'do { break } while ($false); python -m pytest -q',
+    'switch (1) { 1 { break } }; python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'foreach ($x in 1,2) { continue }; python -m pytest -q',
+    'foreach (${x} in 1,2) { break }; python -m pytest -q',
+    ':outer foreach ($x in 1,2) { break }; python -m pytest -q',
+    'if ($true) { foreach ($x in 1) { break } }; python -m pytest -q',
+    'foreach ($x in 1,2) {\n  break\n}\npython -m pytest -q',
+    'foreach ($x in 1,2)\n{\n  break\n}\npython -m pytest -q',
+    'for x in a b\ndo\n  break\ndone\npython -m pytest -q',
+    'while true; do continue; done; python -m pytest -q',
+    'select x in a; do break; done; python -m pytest -q',
+})
 
 
 @pytest.mark.parametrize("command, tool", [
@@ -96,10 +133,11 @@ def test_a_bash_loop_does_not_count_in_a_powershell_call():
     (f"select x in a; do break; done; {_T}", "Bash"),
 ])
 def test_a_break_in_a_loop_statement_keeps_the_verdict(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
-                                  powershell=tool == "PowerShell") is None
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS,
+                                  powershell=tool == "PowerShell") is None) is (command not in _REASON_A_BREAK_IN_A_LOOP_STATEMENT_KEEPS_THE_VERDICT)
     assert _finding(tmp_path, _PS + command if tool == "PowerShell" else _SH + command,
-                    tool).verdict is Verdict.VERIFIED
+                    tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_BREAK_IN_A_LOOP_STATEMENT_KEEPS_THE_VERDICT
+        else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("text", [

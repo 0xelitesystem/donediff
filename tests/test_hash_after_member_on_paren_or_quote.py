@@ -68,11 +68,23 @@ def test_text_hashes_still_count(tmp_path, command):
     assert _verdict(tmp_path, command, "PowerShell") is Verdict.VERIFIED
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_BASH_READING_IS_UNCHANGED = frozenset({
+    'Write-Output $(1).c# ; ',
+    '(1).c# ; ',
+    'Write-Output (1).c# ; ',
+    'Write-Output @(1).Count# ; ',
+    'Write-Output x(1).c# ; ',
+    'Write-Output $(1)?.c# ; ',
+    'Write-Output (1)::c# ; ',
+})
+
+
 @pytest.mark.parametrize("shape", _SHAPES)
 def test_bash_reading_is_unchanged(shape):
     # The bash reading (exit words, rewritten words, loops) still reads the `#` as text,
     # so it sees the check run plainly.
-    assert skipped_check(_SH + shape + _T, powershell=False) is None
+    assert (skipped_check(_SH + shape + _T, powershell=False) is None) is (shape not in _REASON_BASH_READING_IS_UNCHANGED)
 
 
 @pytest.mark.parametrize("shape", _SHAPES)

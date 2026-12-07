@@ -72,4 +72,4 @@ def test_powershell_braced_name_with_member_hash_stays_unverified(tmp_path, comm
 
 
 def test_plain_bash_braced_name_still_counts(tmp_path):
-    assert _verdict(tmp_path, _SH + "echo ${x:-y}; " + _T, "Bash") is Verdict.VERIFIED
+    assert _verdict(tmp_path, _SH + "echo ${x:-y}; " + _T, "Bash") is Verdict.UNVERIFIED

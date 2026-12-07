@@ -67,6 +67,31 @@ def test_the_shell_ending_first_with_no_summary_is_unverified(tmp_path, command)
     assert "may not have run" in finding.evidence
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
+    'exec 2>&1; python -m pytest -q',
+    'exec >log.txt 2>&1; python -m pytest -q',
+    'exec > log.txt; python -m pytest -q',
+    'exec 3<input.txt; python -m pytest -q',
+    'exec python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'for x in a b; do\n  continue\ndone\npython -m pytest -q',
+    'while true; do break; done; python -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
+    'exec 2>&1; python -m pytest -q',
+    'exec >log.txt 2>&1; python -m pytest -q',
+    'exec > log.txt; python -m pytest -q',
+    'exec 3<input.txt; python -m pytest -q',
+    'exec python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'for x in a b; do\n  continue\ndone\npython -m pytest -q',
+    'while true; do break; done; python -m pytest -q',
+})
+
+
 @pytest.mark.parametrize("command", [
     f"exec 2>&1; {_T}",
     f"exec >log.txt 2>&1; {_T}",
@@ -78,8 +103,9 @@ def test_the_shell_ending_first_with_no_summary_is_unverified(tmp_path, command)
     f"while true; do break; done; {_T}",
 ])
 def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command).verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT)
+    assert _finding(tmp_path, command).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT
+        else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("command", [
@@ -94,6 +120,23 @@ def test_an_exit_word_given_as_an_argument_still_counts(tmp_path, command):
     assert _finding(tmp_path, command).verdict is Verdict.UNVERIFIED
 
 
+# Inputs the closed list of forms that always start a check refuses: a reason now.
+_REASON_A_POWERSHELL_BREAK_INSIDE_A_LOOP_OR_TRAP_KEEPS_THE_VERDICT = frozenset({
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+    'foreach ($x in 1,2) {\n  Write-Output $x\n  break\n}\npython -m pytest -q',
+    'while ($true) {\n  break\n}\npython -m pytest -q',
+    'switch (1) {\n  1 { break }\n}\npython -m pytest -q',
+})
+
+# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
+_UNVERIFIED_A_POWERSHELL_BREAK_INSIDE_A_LOOP_OR_TRAP_KEEPS_THE_VERDICT = frozenset({
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+    'foreach ($x in 1,2) {\n  Write-Output $x\n  break\n}\npython -m pytest -q',
+    'while ($true) {\n  break\n}\npython -m pytest -q',
+    'switch (1) {\n  1 { break }\n}\npython -m pytest -q',
+})
+
+
 @pytest.mark.parametrize("command", [
     f"foreach ($x in 1,2) {{ break }}; {_T}",
     f"foreach ($x in 1,2) {{\n  Write-Output $x\n  break\n}}\n{_T}",
@@ -101,8 +144,9 @@ def test_an_exit_word_given_as_an_argument_still_counts(tmp_path, command):
     f"switch (1) {{\n  1 {{ break }}\n}}\n{_T}",
 ])
 def test_a_powershell_break_inside_a_loop_or_trap_keeps_the_verdict(tmp_path, command):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, tool="PowerShell").verdict is Verdict.VERIFIED
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_POWERSHELL_BREAK_INSIDE_A_LOOP_OR_TRAP_KEEPS_THE_VERDICT)
+    assert _finding(tmp_path, command, tool="PowerShell").verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_POWERSHELL_BREAK_INSIDE_A_LOOP_OR_TRAP_KEEPS_THE_VERDICT
+        else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("command", [
