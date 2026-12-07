@@ -1301,8 +1301,221 @@ def _ending_functions(command: str) -> tuple[set[str], list[tuple[int, int]]]:
     return ending, spans
 
 
+# -- the closed list of forms that always start a check (fail closed) -------------
+# A check counts as started with no result summary only when every stage up to and
+# including its own is on this list: a command whose command word reads as plain text
+# and cannot stop, skip or change what the shell runs next, with no ( ) { } or backquote
+# outside quotes (a plain ${name} aside), no $( in double quotes and no << here-doc.
+# Anything else is a reason, and verify._not_started then asks for the check's own
+# result summary. A form missing here makes the tool too strict, never too trusting.
+
+# Bash builtins and reserved words (the bash 5 manual): a closed set. Any other command
+# word is a program the shell starts, which cannot change the shell itself.
+_SH_BUILTINS = frozenset({
+    ".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command",
+    "compgen", "complete", "compopt", "continue", "declare", "dirs", "disown", "echo",
+    "enable", "eval", "exec", "exit", "export", "false", "fc", "fg", "getopts", "hash",
+    "help", "history", "jobs", "kill", "let", "local", "logout", "mapfile", "popd",
+    "printf", "pushd", "pwd", "read", "readarray", "readonly", "return", "set", "shift",
+    "shopt", "source", "suspend", "test", "times", "trap", "true", "type", "typeset",
+    "ulimit", "umask", "unalias", "unset", "wait",
+    "!", "[[", "]]", "{", "}", "case", "coproc", "do", "done", "elif", "else", "esac",
+    "fi", "for", "function", "if", "in", "select", "then", "time", "until", "while",
+})
+# The builtins that cannot skip, end or change what runs after them (the safe list;
+# `set` has its own rule below, `time` and `!` are read as prefixes).
+_START_SAFE_BUILTINS = frozenset({
+    ":", "true", "false",  # a constant status
+    "[", "[[", "test",  # a test (a $( ) inside it is caught as a bracket)
+    "echo", "printf", "pwd", "type",  # print only
+    "cd", "pushd", "popd", "dirs",  # move the folder; a failed move leaves the next command to run
+    "export", "declare", "typeset", "local", "readonly", "unset", "let", "shift",  # set variables
+    "read", "readarray", "mapfile", "getopts", "umask",  # set variables or the file mode
+    "wait", "jobs", "times",  # wait for or list jobs
+})
+# PowerShell words (case-insensitive) that open a block or clause, end the script, a
+# loop or a function, run text or a file as code, change how a command word is read,
+# or stop the process. Other cmdlets and programs run and return.
+_START_PS_UNSAFE = frozenset({
+    "begin", "catch", "class", "configuration", "data", "define", "do", "dynamicparam",
+    "else", "elseif", "end", "enum", "filter", "finally", "for", "foreach", "from",
+    "function", "hidden", "if", "in", "inlinescript", "parallel", "param", "process",
+    "sequence", "static", "switch", "trap", "try", "until", "using", "var", "while",
+    "workflow",  # keywords that open a block or a clause
+    "break", "continue", "exit", "return", "throw",  # end the script, a loop or a function
+    ".", "&", "invoke-expression", "iex", "invoke-command", "icm", "import-module", "ipmo",
+    "foreach-object", "%", "where-object",  # run text, a block or a file as code
+    "set-alias", "new-alias", "sal", "nal", "set-psdebug",  # change how a word is read; the debugger
+    "stop-process", "spps", "kill", "pkill", "killall", "exit-pssession",  # stop a process
+})
+# `set` options that only make the shell stricter or louder, each on or off: errexit,
+# nounset, xtrace, and pipefail (with their long names after -o).
+_START_SET_FLAGS = re.compile(r"[-+][eux]+")
+_START_SET_LONG = frozenset({"pipefail", "errexit", "nounset", "xtrace"})
+_START_BRACED_NAME = re.compile(r"\$\{[A-Za-z_][\w:]*\}")
+_START_DQ_NAME = re.compile(r"\$(?:[A-Za-z_]\w*+|\{[A-Za-z_]\w*+\})")  # $name, ${name}
+_START_UNPLACED = re.compile(r"[{}()`]")
+_START_HEREDOC = re.compile(r"(?<!<)<<(?!<)")
+# A PowerShell assignment at the start of a stage: `$x = `, `$env:X=`, `${x} += `.
+_START_PS_ASSIGN = re.compile(r"\$\{?[\w:]+\}?[ \t]*(?:[-+*/%]|\?\?)?=(?!=)[ \t]*")
+
+
+def _start_text(stage: str, powershell: bool) -> tuple[str, bool]:
+    """`stage` with quoted text and escaped characters blanked, and whether a double-
+    quoted part holds code (`$(`, and in bash a backquote). One pass, linear."""
+    out: list[str] = []
+    code = False
+    escape = "`" if powershell else "\\"
+    i, n = 0, len(stage)
+    while i < n:
+        ch = stage[i]
+        if ch == escape and i + 1 < n:
+            out.append("  ")
+            i += 2
+        elif ch == "'":
+            close = stage.find("'", i + 1)
+            close = n - 1 if close < 0 else close
+            out.append(" " * (close + 1 - i))
+            i = close + 1
+        elif ch == '"':
+            j = i + 1
+            while j < n and stage[j] != '"':
+                if stage[j] == escape:
+                    j += 1
+                elif stage.startswith("$(", j) or (not powershell and stage[j] == "`"):
+                    code = True
+                j += 1
+            out.append(" " * (min(j, n - 1) + 1 - i))
+            i = j + 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out), code
+
+
+def _start_word(word: str, powershell: bool) -> str | None:
+    """`word` as the shell reads it as a command word (quotes and escapes removed), or
+    None when it holds anything the shell would expand or rewrite: `$`, a backquote
+    substitution, a glob character or a brace (the test words `[` and `[[` aside).
+    One exception: a `$name` or `${name}` inside double quotes in a word that also holds
+    a literal `/` reads as a path (`"$VENV/bin/python"`): a quoted word is not split, and
+    a command word with a `/` in it starts a file, never a builtin, function or alias."""
+    if word in ("[", "[["):
+        return word
+    escape = "`" if powershell else "\\"
+    out: list[str] = []
+    expanded = False
+    i, n = 0, len(word)
+    while i < n:
+        ch = word[i]
+        if ch == escape and i + 1 < n:
+            out.append(word[i + 1])
+            i += 2
+        elif ch == "'":
+            close = word.find("'", i + 1)
+            if close < 0:
+                return None
+            out.append(word[i + 1:close])
+            i = close + 1
+        elif ch == '"':
+            j = i + 1
+            while j < n and word[j] != '"':
+                if word[j] == "$":
+                    name = _START_DQ_NAME.match(word, j)
+                    if not name:
+                        return None  # a substitution or an expansion with an operator
+                    expanded = True
+                    j = name.end()
+                    continue
+                if word[j] == "`":
+                    return None  # a substitution (bash) or an escape (PowerShell)
+                if word[j] == "\\" and not powershell and j + 1 < n and word[j + 1] in "$`\"\\\n":
+                    j += 1  # bash: \$ \` \" \\ in double quotes
+                out.append(word[j])
+                j += 1
+            if j >= n:
+                return None
+            i = j + 1
+        elif ch in "$`*?[]{}@":
+            return None
+        else:
+            out.append(ch)
+            i += 1
+    text = "".join(out)
+    if expanded and "/" not in text:
+        return None
+    return text
+
+
+def _set_options_ok(words: list[str]) -> bool:
+    """True when `set` has at least one option and every one is on _START_SET_FLAGS
+    or is `-o`/`+o` with a name on _START_SET_LONG."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if _START_SET_FLAGS.fullmatch(word):
+            i += 1
+        elif word in ("-o", "+o") and i + 1 < len(words) and words[i + 1] in _START_SET_LONG:
+            i += 2
+        elif re.fullmatch(r"[-+][eux]*o", word) and i + 1 < len(words) \
+                and words[i + 1] in _START_SET_LONG:
+            i += 2
+        else:
+            return False
+    return bool(words)
+
+
+def _start_reason(stage: str, powershell: bool) -> str | None:
+    """Why `stage` is not a form that always runs what follows it, else None."""
+    blank, code = _start_text(stage, powershell)
+    if code:
+        return "a command runs inside double quotes before it"
+    bare = _START_BRACED_NAME.sub(" ", blank)
+    if _START_UNPLACED.search(bare):
+        return "a group, block, function or substitution comes before it or holds it"
+    if _START_HEREDOC.search(bare):
+        return "a here-doc comes before it"
+    text = stage.strip()
+    if powershell:
+        assigned = _START_PS_ASSIGN.match(text)
+        if assigned:
+            text = text[assigned.end():]
+            if not text or not (text[0].isalpha() or text[0] in "._/\\"):
+                return None  # a value: a literal, a variable or a type name
+    words = _RAW_WORD.findall(text)
+    i = 0
+    timed = False
+    while i < len(words):
+        word = words[i]
+        if word == "!" or word == "time":
+            timed = word == "time"
+            i += 1
+        elif timed and word in ("-p", "--"):
+            i += 1
+        elif not powershell and _ASSIGN_WORD.match(word):
+            i += 1
+        elif _REDIRECT_WORD.match(word):
+            i += 1 if _REDIRECT_WORD.match(word).group(1) else 2
+        else:
+            break
+    if i >= len(words):
+        return None
+    name = _start_word(words[i], powershell)
+    if name is None:
+        return f"its command word `{words[i]}` is not plain text"
+    low = name.lower()
+    if low == "set":
+        if _set_options_ok(words[i + 1:]):
+            return None
+        return "`set` with that option may change what the shell runs next"
+    if (low in _SH_BUILTINS and low not in _START_SAFE_BUILTINS) or low in _START_PS_UNSAFE \
+            or (low.startswith(":") and low != ":"):
+        return f"`{low}` may stop, skip or change what the shell runs next"
+    return None
+
+
 def skipped_check(command: str, kind: ClaimType | None = None, *,
-                  powershell: bool | None = False) -> str | None:
+                  powershell: bool | None = False, closed_list: bool = True) -> str | None:
     """How the shell may have skipped every check stage of `command`, else None.
 
     A check stage (of type `kind`, or any check type) may not run when it
@@ -1317,17 +1530,22 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
     innermost open block is a loop or switch body, see _in_loop_body). Returns
     the reason for the first such stage when no check stage is free of all
     three (a call that also runs the check plainly has run it), else None.
-    This is a linear scan, not a shell: a check it cannot place counts as
-    possibly skipped only for the shapes above. `powershell`: the call is known
+    This is a linear scan, not a shell, and it fails closed: a check stage counts
+    as run only when every stage up to and including it is on the closed list of
+    _start_reason (plain command words that cannot stop, skip or change the shell;
+    no group, block, substitution or here-doc), it is not inside a shell started
+    with -c and it does not run in the background. `powershell`: the call is known
     to run in PowerShell (no bash loop there); None: the shell is not known, so
     the command is read both ways and a reason from either reading counts (a
-    `break` is left out only when both readings leave it out).
+    `break` is left out only when both readings leave it out). `closed_list=False`
+    reads only the listed shapes, without the closed list (verify._not_started uses
+    it to tell a form off the list from a listed shape).
     """
     if not command:
         return None
     if powershell is None:
-        return (skipped_check(command, kind, powershell=False)
-                or skipped_check(command, kind, powershell=True))
+        return (skipped_check(command, kind, powershell=False, closed_list=closed_list)
+                or skipped_check(command, kind, powershell=True, closed_list=closed_list))
     wanted = {kind} if kind is not None else CHECK_TYPES
     # Each reading splits with its own shell's comment rules: in bash a `#` that only
     # PowerShell reads as a comment is text, so an exit after it is seen.
@@ -1350,6 +1568,7 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
     no_exempt = bool(_PS_STATEMENT_NAMED.search(command))
     exited = ""
     reason = None
+    unplaced = None  # the first stage off the closed list (see _start_reason)
     ending, bodies = _ending_functions(command)
     unquoted = _QUOTED_TEXT.sub(" ", command)
     runs_text = bool(_TEXT_RUNNERS.search(unquoted) or _PS_GENERATED.search(unquoted))
@@ -1475,6 +1694,9 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                     paren_in_clause = False
                     clause_head = ch == ";"
             chain_out = clause_chain if not blank[clause_start:].strip() else ""
+            # The closed list: every stage up to and including the check's own.
+            if closed_list:
+                unplaced = unplaced or _start_reason(stage, powershell)
             if stage_types(stage) & wanted:
                 why = None
                 if sh_depth:
@@ -1485,8 +1707,14 @@ def skipped_check(command: str, kind: ClaimType | None = None, *,
                     why = f"it follows `{prev_op}`, which can skip it"
                 elif exited:
                     why = f"it comes after `{exited}` in the same call"
+                elif unplaced:
+                    why = unplaced
+                elif closed_list and wrapper_inner(stage, launchers=True) is not None:
+                    why = "it runs inside a shell started with -c"
+                elif closed_list and statement.op == "&":
+                    why = "it runs in the background, and the call does not wait for it"
                 if why is None:
-                    return None  # this check stage runs whenever the call does
+                    return None  # every stage up to this check is on the closed list
                 reason = reason or why
             # A PowerShell `if (...)` or `while (...)` is not a bash compound
             # command; bash `for ((...))` and `while ((...))` are.

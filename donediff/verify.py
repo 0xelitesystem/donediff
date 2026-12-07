@@ -277,6 +277,113 @@ def _quiet_statement(text: str) -> bool:
     return _silent(rest)
 
 
+# -- the summary test's safe list: what cannot print a result summary ---------------
+# Print only the literal text they are given: `echo` with no option, PowerShell
+# Write-Output and Write-Host.
+_LITERAL_PRINTERS = frozenset({"echo", "write-output", "write-host"})
+# Print only True or False, whatever they test.
+_BOOLEAN_PRINTERS = frozenset({"test-path"})
+# Every pass, failure and count marker the summary test reads (evidence.PASS_IN_OUTPUT,
+# FAILURE_IN_OUTPUT, passed_counts, ran_nothing) holds a digit or one of these word
+# parts, so a printed word of plain ASCII letters with none of them adds to no marker.
+_SUMMARY_PART = re.compile(r"pass|fail|ok|succe|error|warn|buil|compil|finish|ran|exampl"
+                           r"|check|result|test|deselect", re.IGNORECASE)
+_SAFE_TEXT = re.compile(r"[A-Za-z .,:/_=+-]*")
+_FD_COPY = re.compile(r"\d*>&\d+")  # `exec 2>&1` copies a file descriptor and prints nothing
+# A function definition: bash `name() {` or `name() (`, PowerShell and bash `function name {`.
+_FUNC_HEADER = re.compile(r"(?<![\w-])(?:function[ \t]+([A-Za-z_][\w-]*+)(?:[ \t]*\(\))?"
+                          r"|([A-Za-z_][\w-]*+)[ \t]*\(\))[ \t\r\n]*[{(]")
+_LOOP_HEAD = re.compile(r"(?<![\w-])for[ \t]+([A-Za-z_]\w*+)[ \t]+in[ \t]+([^;\n]*)")
+_PIECE_WORD = re.compile(r"""(?:'[^']*'|"[^"]*"|[^\s'"])+""")
+_VAR_WORD = re.compile(r"\"?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})\"?")
+_MAX_LOOP_HEADS = 20  # loop variables followed per call; past that, none is
+
+
+def _safe_word(word: str) -> bool:
+    """A word printed as is that adds to no result summary (see _SUMMARY_PART)."""
+    if re.search(r"[$`\\*?\[~{}<>|&!]", word):
+        return False
+    text = word.replace("'", "").replace('"', "")
+    return bool(_SAFE_TEXT.fullmatch(text)) and not _SUMMARY_PART.search(text)
+
+
+def _loop_values(command: str) -> dict[str, bool]:
+    """Bash loop variables that only ever hold safe words: `for f in a b` where `f`
+    appears nowhere else as a bare word (no other assignment, read or loop)."""
+    heads = list(_LOOP_HEAD.finditer(command))
+    if len(heads) > _MAX_LOOP_HEADS:
+        return {}
+    found: dict[str, bool] = {}
+    for head in heads:
+        name = head.group(1)
+        bare = len(re.findall(rf"(?<![\w${{]){re.escape(name)}(?!\w)", command))
+        found[name] = (name not in found and bare == 1
+                       and all(_safe_word(w) for w in _PIECE_WORD.findall(head.group(2))))
+    return {name: ok for name, ok in found.items() if ok}
+
+
+def _pieces(text: str) -> list[str]:
+    """`text` cut at every ( ) { } and ; outside quotes."""
+    out: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    for ch in text:
+        if quote:
+            buf.append(ch)
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif ch in "(){};":
+            out.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    out.append("".join(buf))
+    return out
+
+
+def _piece_prints_no_summary(piece: str, loops: dict[str, bool], funcs: dict[str, int],
+                             at: int) -> bool:
+    words = _PIECE_WORD.findall(piece)
+    while words and words[0].lower() in _FLOW_WORDS:
+        words = words[1:]
+    if not words or _quiet_statement(" ".join(words)):
+        return True
+    name = words[0].lower()
+    if funcs.get(name, at) < at:
+        return True  # a function this call defined before: its body is read as pieces too
+    if name in _BOOLEAN_PRINTERS:
+        return True
+    if name == "exec":
+        return all(_FD_COPY.fullmatch(w) for w in words[1:])
+    if name not in _LITERAL_PRINTERS:
+        return False
+    for word in words[1:]:
+        var = _VAR_WORD.fullmatch(word)
+        if var:
+            if not loops.get(var.group(1) or var.group(2)):
+                return False
+        elif (name == "echo" and word.startswith("-")) or not _safe_word(word):
+            return False
+    return True
+
+
+def _stage_prints_no_summary(stage: str, loops: dict[str, bool], funcs: dict[str, int],
+                             at: int) -> bool:
+    """True only for a stage that provably prints no result summary (fail closed):
+    what _quiet_statement accepts, or pieces (cut at brackets and `;`) each of which is
+    a control word, a quiet form, a call to a function defined earlier in the call,
+    Test-Path, `exec` that only copies a file descriptor, or a literal printer whose
+    words are safe text or a loop variable that only holds safe text."""
+    if _quiet_statement(stage):
+        return True
+    if re.search(r"[$@<>]\(|`", stage):
+        return False
+    text = _FUNC_HEADER.sub(" ", stage)
+    return all(_piece_prints_no_summary(p, loops, funcs, at) for p in _pieces(text))
+
+
 def _not_started(run: Event, kind: ClaimType | None) -> str | None:
     """Why the check in `run` may never have started, when the shell may have
     skipped it (evidence.skipped_check) and the output shows no result summary
@@ -303,10 +410,26 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
         return None
     if run.pass_hint or run.passed_counts or run.failure_hint:
         wanted = {kind} if kind is not None else CHECK_TYPES
-        loud = [st for st in split_statements(run.command, run.run_shell, keep_text=True)
-                if any(st.stages)
-                and not any(stage_types(s) & wanted for s in st.stages if s)
-                and not all(_quiet_statement(s) for s in st.stages if s)]
+        # The wider safe list of _stage_prints_no_summary serves only a check that is
+        # off the closed list of forms (no listed shape such as an exit word or an
+        # untaken branch reads it): those keep the quiet forms of _quiet_statement.
+        off_list_only = skipped_check(run.command, kind, powershell=_SHELL_FLAG.get(run.run_shell),
+                                      closed_list=False) is None
+        loops = _loop_values(run.command) if off_list_only else {}
+        funcs: dict[str, int] = {}
+        for header in _FUNC_HEADER.finditer(run.command) if off_list_only else ():
+            funcs.setdefault((header.group(1) or header.group(2)).lower(), header.start())
+        loud = []
+        for st in split_statements(run.command, run.run_shell, keep_text=True):
+            stages = [s for s in st.stages if s]
+            first = next((i for i, s in enumerate(stages) if stage_types(s) & wanted), None)
+            # Stages before the check (or a whole statement with none) must print no
+            # summary; after the check only a verbatim filter of its output may stand.
+            before = stages if first is None else stages[:first]
+            quiet = all((_stage_prints_no_summary(s, loops, funcs, st.start) if off_list_only
+                         else _quiet_statement(s)) for s in before)
+            if not quiet or (first is not None and _filter_after_check(" | ".join(stages))):
+                loud.append(st)
         if not loud:
             return None
         return (f"the check may not have run ({why}), and another command in the "
