@@ -369,6 +369,7 @@ class Timeline:
         # keyed just after the run: `pytest > log.txt` changes no code, but
         # `pytest && echo x > app.py` changes app.py after the tests passed.
         changes = list(edits)
+        per_kind: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         for key, event in shells:
             if not event.check_types & CHECK_TYPES:
                 changes.extend((key, _shell_edit(event, path))
@@ -382,6 +383,20 @@ class Timeline:
                 # changed files after every earlier run, not after its own.
                 changes.extend((key[:-1] + (key[-1] - 0.5,), _shell_edit(event, path))
                                for path in fixer_edit_paths(event.command))
+                # Per claim kind, a write or a fixer after the call's last check of
+                # that kind and before its last check of any kind (`pytest && echo x
+                # > app.py && ruff check .`) comes after that kind's run too.
+                for kind in CHECK_TYPES:
+                    between = _between_checks(event.command, kind)
+                    if between:
+                        per_kind.setdefault(kind, []).extend(
+                            (key + (1,), _shell_edit(event, path))
+                            for path in shell_edit_paths(between, shell=event.run_shell)
+                            + fixer_edit_paths(between))
+        for items in per_kind.values():
+            items.sort(key=lambda pair: pair[0])
+        self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
+                              for kind, items in per_kind.items()}
         changes.sort(key=lambda pair: pair[0])
         self._change_keys = [k for k, _ in changes]
         self._changes = [e for _, e in changes]
@@ -442,16 +457,22 @@ class Timeline:
         return None
 
     def edits_between(self, start: tuple, claim_key: tuple, restrict,
-                      within: str | None = None) -> list[Event]:
+                      within: str | None = None,
+                      kind: ClaimType | None = None) -> list[Event]:
         """Eligible edits after `start` and before the claim.
 
         With `within` (a folder from shell.norm_path), only edits to files
-        inside it count; an edit whose path cannot be read counts.
+        inside it count; an edit whose path cannot be read counts. With
+        `kind`, the writes a check call makes after its last check of that
+        kind but before a later check of another kind count too.
         """
-        lo = bisect.bisect_right(self._change_keys, start)
-        hi = bisect.bisect_left(self._change_keys, claim_key)
-        return [self._changes[i] for i in range(lo, hi)
-                if _inside(self._changes[i], within)]
+        found = []
+        for keys, events in [(self._change_keys, self._changes)] + (
+                [self._kind_changes[kind]] if kind in self._kind_changes else []):
+            lo = bisect.bisect_right(keys, start)
+            hi = bisect.bisect_left(keys, claim_key)
+            found.extend(events[i] for i in range(lo, hi) if _inside(events[i], within))
+        return found
 
     def rewound_failure(self, claim_type: ClaimType, after: tuple,
                         claim_key: tuple) -> Event | None:
@@ -583,7 +604,7 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
         # parallel agent working on another repository does not.
         folder = run_directory(run.command, run.cwd,
                                lambda stage: kind in stage_types(stage))
-        edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, folder)
+        edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, folder, kind)
         if edits_after:
             files = {_EDIT_LABELS.get(e.file_path) or base_name(e.file_path)
                      for e in edits_after if e.file_path}
@@ -2085,16 +2106,40 @@ def fixer_edit_paths(command: str) -> list[str]:
     return []
 
 
-def _after_last_check(command: str) -> str:
+def _after_last_check(command: str, kind: ClaimType | None = None) -> str:
     """The text of `command` after the statement that holds its last check
     stage (and that statement's operator); '' when no stage is a check.
     Writes up to and including that statement (a check's own log file, a
-    `| tee` of its output, a fix before the run) change nothing after it."""
+    `| tee` of its output, a fix before the run) change nothing after it.
+    With `kind`, the last check of that kind; the whole command when none."""
     last = None
     for statement in split_statements(command):
-        if any(stage_types(s) & CHECK_TYPES for s in statement.stages if s):
+        if any(stage_types(s) & ({kind} if kind else CHECK_TYPES) for s in statement.stages if s):
             last = statement
-    return "" if last is None else command[last.end + len(last.op):]
+    if last is None:
+        return command if kind else ""
+    return command[last.end + len(last.op):]
+
+
+def _between_checks(command: str, kind: ClaimType) -> str:
+    """The text of a check call after its last check of `kind` (from the start
+    when it has none) up to the end of its last check of any kind: writes and
+    fixers there come after the `kind` run (and after every earlier one) but
+    before the text _after_last_check reads for every kind."""
+    last_kind = last_any = None
+    for statement in split_statements(command):
+        types = set()
+        for stage in statement.stages:
+            if stage:
+                types |= stage_types(stage)
+        if types & CHECK_TYPES:
+            last_any = statement
+        if kind in types:
+            last_kind = statement
+    if last_any is None or last_kind is last_any:
+        return ""
+    start = 0 if last_kind is None else last_kind.end + len(last_kind.op)
+    return command[start:last_any.end]
 
 
 def _shell_edit(event: Event, path: str) -> Event:
