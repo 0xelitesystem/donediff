@@ -9,6 +9,7 @@ the directory part of the program path.
 
 from __future__ import annotations
 
+import bisect
 import re
 
 from .models import ClaimType
@@ -693,13 +694,20 @@ def _commands(text: str):
     position, quotes and backslashes dropped: at the start, after `(`, `{` or
     a case pattern `x)`, and after words that only start the next one (then,
     time, builtin, command, an assignment, an option of those)."""
+    for word, core, end in _command_spans(text):
+        yield word, core, text[end:]
+
+
+def _command_spans(text: str):
+    """_commands with the offset where the text after the word starts, in
+    place of a copy of that text (one pass over `text`)."""
     at_cmd = True
     for match in _SHELL_WORD.finditer(text):
         raw = match.group()
         core = raw.lstrip("({!&")
         word = _dequote(core)
         if at_cmd or core != raw:
-            yield word, core, text[match.end():]
+            yield word, core, match.end()
             at_cmd = (word.lower() in _CMD_PREFIX or bool(_ASSIGN_WORD.match(core))
                       or word.startswith("-"))
         else:
@@ -793,17 +801,51 @@ def _runs_generated_text(text: str) -> bool:
     given a trap signal name, or PowerShell code built at run time."""
     if _PS_GENERATED.search(_QUOTED_TEXT.sub(" ", text)):
         return True
-    for word, _, rest in _commands(text):
+    # One pass: the words of `text` are split once, and each search for what
+    # follows a command word resumes where the last one stopped.
+    sourced = _MatchAfter(_SOURCED_TEXT, text)
+    evaluated = _MatchAfter(_EVAL_TEXT, text)
+    starts: list[int] | None = None
+    for word, _, end in _command_spans(text):
         low = word.lower()
-        if low in ("source", ".") and re.search(r"<|\$\(|`|/dev/|/proc/", rest):
+        if low in ("source", ".") and sourced.at_or_after(end):
             return True
-        if low == "eval" and re.search(r"[$`<]", rest):
+        if low == "eval" and evaluated.at_or_after(end):
             return True
-        args = _SHELL_WORD.findall(rest)
-        if (low.startswith("$") or "`" in low) and len(args) >= 2 \
-                and _TRAP_SIGNAL_WORD.fullmatch(_dequote(args[-1])):
-            return True
+        if low.startswith("$") or "`" in low:
+            if starts is None:
+                found = list(_SHELL_WORD.finditer(text))
+                starts, last = [m.start() for m in found], found[-1].group()
+            # the words after this one: two or more, the last a trap signal name
+            if len(starts) - bisect.bisect_left(starts, end) >= 2 \
+                    and _TRAP_SIGNAL_WORD.fullmatch(_dequote(last)):
+                return True
     return False
+
+
+# What makes `source` / `.` and `eval` run text that cannot be read here.
+_SOURCED_TEXT = re.compile(r"<|\$\(|`|/dev/|/proc/")
+_EVAL_TEXT = re.compile(r"[$`<]")
+
+
+class _MatchAfter:
+    """Whether `pattern` matches `text` at or after an offset, for offsets
+    asked in rising order: each search resumes where the last stopped, so all
+    the asks together scan `text` once."""
+
+    def __init__(self, pattern: re.Pattern, text: str):
+        self._pattern, self._text = pattern, text
+        self._searched = -1   # searched from here: the next match is self._next
+        self._next = None
+
+    def at_or_after(self, pos: int) -> bool:
+        if self._searched < 0 or (self._next is not None and self._next.start() < pos):
+            self._next = self._pattern.search(self._text, pos)
+            self._searched = pos
+        elif self._next is None and pos < self._searched:
+            self._next = self._pattern.search(self._text, pos)
+            self._searched = pos
+        return self._next is not None
 
 
 def _zero_exit_trap(texts: list[str], pos: int) -> str | None:
@@ -915,11 +957,15 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
     # Stages of the current &&/|| chain, so `cd x && pytest || true` counts.
     chain: list[str] = []
     chain_start = 0
+    # Read in one pass: set -o pipefail, set -e and a `&` in any earlier statement.
+    pipefail = errexit = bg_before = False
     for pos, statement in enumerate(statements):
+        if pos:
+            pipefail = pipefail or bool(_PIPEFAIL_ON.match(norms[pos - 1]))
+            errexit = errexit or bool(_ERREXIT_ON.match(norms[pos - 1]))
+            bg_before = bg_before or statements[pos - 1].op == "&"
         stages = [s for s in statement.stages if s]
-        before, after = norms[:pos], texts[pos + 1:]
-        pipefail = any(_PIPEFAIL_ON.match(n) for n in before)
-        errexit = any(_ERREXIT_ON.match(n) for n in before)
+        after = texts[pos + 1:]
         read_after = _status_kept(after, [st.op for st in statements[pos + 1:]], statement.op)
         own = {i for i, s in enumerate(stages) if _has_check([s])}
         if read_after and own and not _reads_own_stage(after[0], stages, own, pipefail):
@@ -961,7 +1007,6 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
         # The wait must not itself go to the background (`& wait $! &`), and
         # `%1` or `-n` names the check only when no job went to the background
         # before it (`true & pytest & wait %1` waits for `true`).
-        bg_before = any(st.op == "&" for st in statements[:pos])
         waited = (end + 2 == len(statements) and statements[end + 1].op != "&"
                   and bool(_WAIT_FOR_JOB.match(norms[end + 1]))
                   and not (bg_before and re.search(r"%1|-n", norms[end + 1])))
