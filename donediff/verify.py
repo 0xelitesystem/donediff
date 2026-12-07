@@ -750,18 +750,21 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
     if doubt:
         return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     if kind in CHECK_TYPES:
-        # Only edits inside the folder the check ran in make it stale: a
-        # parallel agent working on another repository does not.
-        folder = run_directory(run.command, run.cwd,
-                               lambda stage: kind in stage_types(stage))
-        edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, folder, kind)
+        # Fail closed: ANY edit after the check and before the claim makes it
+        # stale, wherever it went. The folder the check ran in only words the
+        # reason; it never keeps a verdict fresh.
+        edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, None, kind)
         if edits_after:
             files = {_EDIT_LABELS.get(e.file_path) or base_name(e.file_path)
                      for e in edits_after if e.file_path}
             listed = ", ".join(sorted(files)[:3]) or f"{len(edits_after)} files"
+            folder = run_directory(run.command, run.cwd,
+                                   lambda stage: kind in stage_types(stage))
+            outside = (" (an edit outside the folder the check ran in counts too)"
+                       if folder and any(not _inside(e, folder) for e in edits_after) else "")
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} "
-                          f"edited afterwards with no re-run before the claim", run)
+                          f"edited afterwards with no re-run before the claim{outside}", run)
     return _rewound_cap(timeline, kind, run_key, ctx, claim, _found(
         claim, ctx, Verdict.VERIFIED,
         f"`{_short(run.command)}` succeeded (exit "
