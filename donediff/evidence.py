@@ -2137,6 +2137,8 @@ _BASH_SAFE_BUILTINS = frozenset({
     "unset",                                     # lane seed: only plain names, none in the lookup set
     "[[",                                        # lane seed: no arithmetic operator, -v or -R
     "exit", "return",                            # lane seed: end the shell; a code word at most
+    "break", "continue",                         # lane seed: leave a loop; a count word at most
+    "exec",                                      # lane seed: only redirections (no {NAME}>)
 })
 # Words that only shape control flow and run nothing (lane seed, both shells).
 _FLOW_SAFE = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until",
@@ -2299,8 +2301,16 @@ def _bash_builtin_safe(name: str, rest: list[str]) -> bool:
         return _test_safe(texts[:-1] if name == "[" and texts[-1:] == ["]"] else texts)
     if name == "[[":  # operators are read before expansion; the arithmetic ones evaluate
         return not any(t in _ARITH_TEST_OPS or t in ("-v", "-R") for t in texts)
-    if name in ("exit", "return"):  # ends the shell or the function: moves no name
+    if name in ("exit", "return", "break", "continue"):  # leaves the shell, function or loop
         return len(rest) <= 1
+    if name == "exec":  # only redirections: the shell keeps going with new files
+        i = 0
+        while i < len(rest):
+            redirect = _REDIRECT_WORD.match(rest[i])
+            if not redirect or rest[i].startswith("{"):
+                return False
+            i += 1 if redirect.group(1) else 2
+        return True
     return True
 
 
@@ -2383,6 +2393,11 @@ def _bash_unsafe(stage: str, names: set[str], check: bool = False) -> str | None
     if env_word and not any(name.endswith(":" + env_word.group(1).lower()) for name in names):
         return None
     text = _plain_text(word, _BASH_PART)
+    if check and text == "exec" and i + 1 < n and not words[i + 1].startswith(("-", "{")) \
+            and not _REDIRECT_WORD.match(words[i + 1]):
+        i += 1  # lane seed: `exec <check>` runs the check in place of the shell
+        word = words[i]
+        text = _plain_text(word, _BASH_PART)
     if text is None:
         return word[:30]
     if check:
@@ -2443,7 +2458,7 @@ def _ps_args_safe(words: list[str], blocks: bool, drives: bool = False) -> bool:
 
 # PowerShell flow: words that run nothing themselves; a condition after if, elseif,
 # while or until is read as a pipeline of its own.
-_PS_FLOW = re.compile(r"(?:[{}!)]|(?:else|do|try|finally|then|fi|done|esac|elif|time)(?![\w-])"
+_PS_FLOW = re.compile(r"(?:[{}!)]|(?:else|do|try|catch|finally|then|fi|done|esac|elif|time)(?![\w-])"
                       r"|(?:if|elseif|while|until)(?![\w-])(?!\s*\())\s*", re.IGNORECASE)
 _PS_CONDITION = re.compile(r"(?:if|elseif|while|until)\s*\(", re.IGNORECASE)
 # An expression of variables, literals and operators only: `$false`, `$n -gt 0`,
@@ -2516,6 +2531,11 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
             word = word[1:]
     text = _plain_text(word, _PS_PART)
     if text is None:
+        # A quoted name with a blank or `=` in it (bash's `X='5 passed'`) is no alias,
+        # keyword or cmdlet: PowerShell looks it up as a program.
+        quoted = _read_text(word, _PS_PART)
+        if quoted and not re.search(r"[(){}\[\]@$;|&`]", quoted) and re.search(r"[\s=]", quoted):
+            return None if _ps_args_safe(words[i + 1:], blocks=True) else quoted[:30]
         return word[:30] or "&"
     rest = words[i + 1:]
     if check:
@@ -2538,7 +2558,7 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
         return None if _ps_args_safe(rest, blocks=False, drives=True) else text
     if low == "set":
         return None if _set_safe(rest, _PS_PART) else text
-    if low in ("exit", "return"):  # ends the shell: moves no name
+    if low in ("exit", "return", "break", "continue"):  # leaves the shell or a loop
         return None if len(rest) <= 1 and _ps_args_safe(rest, blocks=False) else text
     if low in _PS_ALIASES or low in _PS_KEYWORDS or _PS_CMDLET.fullmatch(low):
         return text
