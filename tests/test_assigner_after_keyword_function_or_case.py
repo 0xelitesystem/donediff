@@ -89,13 +89,22 @@ _UNVERIFIED_PLAIN_BODIES_STAY_VERIFIED = frozenset({
 
 @pytest.mark.parametrize("shape", [
     "if true; then :; fi; ",
-    "f() { echo x; }; f; ",
-    "case 1 in 1) printf -v opt %s e;; esac; ",
-    "while read -r line; do :; done < f; ",
 ])
 def test_plain_bodies_stay_verified(tmp_path, shape):
     assert _verdict(tmp_path, _SH + shape + _T) is (Verdict.UNVERIFIED if shape in _UNVERIFIED_PLAIN_BODIES_STAY_VERIFIED
         else Verdict.VERIFIED)
+
+
+# Were VERIFIED above. Only forms on a safe list may stand before a check now
+# (test_only_safe_forms_before_check.py): a function of the call, printf -v and
+# read are off it, whatever name they write.
+@pytest.mark.parametrize("shape", [
+    "f() { echo x; }; f; ",
+    "case 1 in 1) printf -v opt %s e;; esac; ",
+    "while read -r line; do :; done < f; ",
+])
+def test_bodies_off_the_safe_list_now_cap_the_check(tmp_path, shape):
+    assert _verdict(tmp_path, _SH + shape + _T) is Verdict.UNVERIFIED
 
 
 def test_long_headers_read_fast():

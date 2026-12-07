@@ -59,7 +59,10 @@ def test_write_after_a_hash_glued_to_a_paren_makes_the_claim_stale(tmp_path):
 
 @pytest.mark.parametrize("tool,command,want", [
     ("Bash", _SH + "echo '5 passed' # ; " + _T, Verdict.UNVERIFIED),
-    ("Bash", _SH + "echo $(echo a); " + _T, Verdict.VERIFIED),
+    # Was VERIFIED: in PowerShell, which counts while the call's shell is not known to
+    # the reader, `$(...)` runs in the shell's own scope, so it is off the safe list
+    # of forms before a check (test_only_safe_forms_before_check.py).
+    ("Bash", _SH + "echo $(echo a); " + _T, Verdict.UNVERIFIED),
     ("PowerShell", _PS + "(1)# ; " + _T, Verdict.UNVERIFIED),
 ])
 def test_controls_keep_their_verdicts(tmp_path, tool, command, want):

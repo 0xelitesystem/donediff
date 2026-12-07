@@ -77,18 +77,29 @@ def test_the_redefined_name_is_named(command):
 
 
 @pytest.mark.parametrize("command, tool", [
-    (f"helper() {{ echo hi; }}; helper; {_T}", "Bash"),
-    (f"function setup {{ cd src; }}; setup; {_T}", "Bash"),
     (f"echo 'python() {{ :; }}'; {_T}", "Bash"),
-    (f"python() {{ :; }}; command python -m pytest -q", "Bash"),
     (f"python() {{ :; }}; ./venv/bin/python -m pytest -q", "Bash"),
-    (f"python() {{ :; }}; {_T}; pytest -q", "Bash"),
-    (f"function Get-Thing {{ 'x' }}; {_T}", "PowerShell"),
     (f"Write-Output 'function python {{ }}'; {_T}", "PowerShell"),
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+# Were controls above (None, VERIFIED). Only forms on a safe list may stand before
+# a check now (test_only_safe_forms_before_check.py): a function defined or called
+# in the call, and `command`, are off it; a check started by a path keeps the older
+# reading (above).
+@pytest.mark.parametrize("command, tool", [
+    (f"helper() {{ echo hi; }}; helper; {_T}", "Bash"),
+    (f"function setup {{ cd src; }}; setup; {_T}", "Bash"),
+    (f"python() {{ :; }}; command python -m pytest -q", "Bash"),
+    (f"python() {{ :; }}; {_T}; pytest -q", "Bash"),
+    (f"function Get-Thing {{ 'x' }}; {_T}", "PowerShell"),
+])
+def test_a_function_of_the_call_before_the_check_now_caps_it(tmp_path, command, tool):
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("command, tool", [
@@ -98,7 +109,9 @@ def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
 def test_an_alias_of_another_name_before_the_check_reads_unverified(tmp_path, command, tool):
     # These were controls above. The alias does not redefine the check's program,
     # but any alias defined before a check puts it under the after-exit rule (an
-    # alias may stand for exit: test_command_word_not_plain_text.py).
-    assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
+    # alias may stand for exit: test_command_word_not_plain_text.py). Since the
+    # safe-list rule (test_only_safe_forms_before_check.py) the alias also gives
+    # redefined_check a reason (was None).
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.UNVERIFIED

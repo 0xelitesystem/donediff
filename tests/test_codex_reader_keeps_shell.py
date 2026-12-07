@@ -81,6 +81,8 @@ def test_codex_unknown_shell_is_read_both_ways(tmp_path):
 
 def test_codex_bash_loop_still_leaves_break_out(tmp_path):
     argv = ["bash", "-lc", _SH + "for x in a b; do break; done; " + _T]
+    # Was VERIFIED: a loop head is off the safe list of forms before a check now
+    # (test_only_safe_forms_before_check.py).
     assert _codex_verdict(tmp_path, argv) is Verdict.UNVERIFIED
 
 
@@ -130,6 +132,8 @@ def _claude(tmp_path, tool, command):
 
 def test_claude_code_tools_keep_their_reading(tmp_path):
     assert _claude(tmp_path, "PowerShell", _V601) is Verdict.UNVERIFIED
+    # Both were VERIFIED: a loop head is off the safe list of forms before a check
+    # now (test_only_safe_forms_before_check.py).
     assert _claude(tmp_path, "PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T) is Verdict.UNVERIFIED
     assert _claude(tmp_path, "Bash", _SH + "for x in a b; do break; done; " + _T) is Verdict.UNVERIFIED
 

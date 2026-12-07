@@ -62,6 +62,8 @@ def test_controls_stay_unverified(tmp_path, block):
 
 def test_command_inside_block_keeps_argument_mode(tmp_path):
     command = "Invoke-Command { Write-Output [int]::MaxValue# ; " + _T + " }"
+    # Was VERIFIED: Invoke-Command is off the safe list of forms before a check now
+    # (test_only_safe_forms_before_check.py).
     assert _verdict(tmp_path, _PS + command) is Verdict.UNVERIFIED
 
 

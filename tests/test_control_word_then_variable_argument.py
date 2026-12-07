@@ -33,9 +33,7 @@ def _verdict(tmp_path, command):
 
 
 _PLAIN = [
-    "for f in a b; do echo $f; done\n" + _T,
     'if true; then echo "$x"; fi; ' + _T,
-    "while read l; do printf '%s' \"$l\"; done < list.txt; " + _T,
     'if [ -n "$x" ]; then echo ok; fi; ' + _T,
     "until test -f done.txt; do sleep $n; done; " + _T,
 ]
@@ -65,6 +63,17 @@ def test_variable_argument_after_control_word_keeps_the_verdict(tmp_path, comman
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_VARIABLE_ARGUMENT_AFTER_CONTROL_WORD_KEEPS_THE_VERDICT)
     assert _verdict(tmp_path, _SH + command) is (Verdict.UNVERIFIED if command in _UNVERIFIED_VARIABLE_ARGUMENT_AFTER_CONTROL_WORD_KEEPS_THE_VERDICT
         else Verdict.VERIFIED)
+
+
+# Were in _PLAIN (VERIFIED): a loop head and read are off the safe list of forms
+# before a check now (test_only_safe_forms_before_check.py).
+@pytest.mark.parametrize("command", [
+    "for f in a b; do echo $f; done\n" + _T,
+    "while read l; do printf '%s' \"$l\"; done < list.txt; " + _T,
+])
+def test_a_loop_head_or_read_before_the_check_now_caps_it(tmp_path, command):
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    assert _verdict(tmp_path, _SH + command) is Verdict.UNVERIFIED
 
 
 _STILL_COUNTS = [

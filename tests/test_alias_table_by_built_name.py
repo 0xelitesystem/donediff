@@ -124,19 +124,31 @@ def test_built_name_moves_the_program_search(command):
 
 
 _GREEN = [
-    _SH + "x=1; printf -v y %s 1; " + _T,
-    _SH + "declare x=1; " + _T,
     _SH + "a+=x; " + _T,
     _SH + "export CI=1; " + _T,
-    _SH + "declare -x y=\"$HOME\"; " + _T,
-    _SH + "read -r line <<< \"$x\"; " + _T,
-    _SH + "mapfile -t a < \"$f\"; " + _T,
 ]
 
 
 @pytest.mark.parametrize("command", _GREEN)
 def test_plain_names_still_count(tmp_path, command):
     assert _verdict(tmp_path, command) is Verdict.VERIFIED
+
+
+# Were VERIFIED above. Only forms on a safe list may stand before a check now
+# (test_only_safe_forms_before_check.py): printf -v, declare, read and mapfile are
+# off it, whatever name they write.
+_CAPPED = [
+    _SH + "x=1; printf -v y %s 1; " + _T,
+    _SH + "declare x=1; " + _T,
+    _SH + "declare -x y=\"$HOME\"; " + _T,
+    _SH + "read -r line <<< \"$x\"; " + _T,
+    _SH + "mapfile -t a < \"$f\"; " + _T,
+]
+
+
+@pytest.mark.parametrize("command", _CAPPED)
+def test_assigning_builtins_now_cap_the_check(tmp_path, command):
+    assert _verdict(tmp_path, command) is Verdict.UNVERIFIED
 
 
 def test_long_name_run_is_linear():

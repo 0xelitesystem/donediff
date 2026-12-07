@@ -99,13 +99,20 @@ def test_the_path_change_is_named(command):
     (f"MYPATH=x {_T}", "Bash"),
     (f"path=src/app.py; {_T}", "Bash"),
     (f"PATH=b:$PATH ./venv/bin/python -m pytest -q", "Bash"),
-    (f"hash -r; {_T}", "Bash"),
     (f"Get-Item function:python; {_T}", "PowerShell"),
     (f"Write-Output '$env:PATH = 1'; {_T}", "PowerShell"),
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+def test_hash_before_the_check_now_caps_it(tmp_path):
+    # Was a control above (None, VERIFIED): hash is off the safe list of forms
+    # before a check now (test_only_safe_forms_before_check.py).
+    command = f"hash -r; {_T}"
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command, _SUMMARY, tool="Bash").verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("command, tool", [

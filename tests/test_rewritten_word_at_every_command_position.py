@@ -106,20 +106,15 @@ _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
 @pytest.mark.parametrize("command, tool", [
     (f'cd "$DIR"; {_T}', "Bash"),
     ('"$VENV/bin/python" -m pytest -q', "Bash"),
-    (f"$x = 1; {_T}", "PowerShell"),
     (f"echo 'alias q=x'; {_T}", "Bash"),
     (f"if [ -f x ]; then :; fi; {_T}", "Bash"),
     (f"[ -d build ] || mkdir build; {_T}", "Bash"),
     (f"[[ -d build ]] || mkdir build; {_T}", "Bash"),
-    (f"f() {{ echo x; }}; f; {_T}", "Bash"),
-    (f"function f {{ echo x; }}; f; {_T}", "Bash"),
     (f"case x in x) echo x;; esac; {_T}", "Bash"),
     (f">/dev/null echo x; {_T}", "Bash"),
     (f"CI=1 >/dev/null echo x; {_T}", "Bash"),
     (f"while false; do :; done; {_T}", "Bash"),
     (f"if ($true) {{ Write-Output x }}; {_T}", "PowerShell"),
-    (f"Get-ChildItem | ? Name; {_T}", "PowerShell"),
-    (f"function Get-Thing {{ 'x' }}; {_T}", "PowerShell"),
     (f"if ($ok) {{ 'yes' }} else {{ 'no' }}; {_T}", "PowerShell"),
 ])
 def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
@@ -128,6 +123,23 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
     assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
                     tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT
         else Verdict.VERIFIED)
+
+
+# Were in the list above (VERIFIED). Only forms on a safe list may stand before a
+# check now (test_only_safe_forms_before_check.py): a variable assignment other than
+# `$env:NAME = value`, a function of the call, and Where-Object (`?`) are off it.
+@pytest.mark.parametrize("command, tool", [
+    (f"$x = 1; {_T}", "PowerShell"),
+    (f"f() {{ echo x; }}; f; {_T}", "Bash"),
+    (f"function f {{ echo x; }}; f; {_T}", "Bash"),
+    (f"Get-ChildItem | ? Name; {_T}", "PowerShell"),
+    (f"function Get-Thing {{ 'x' }}; {_T}", "PowerShell"),
+])
+def test_forms_off_the_safe_list_now_cap_the_check(tmp_path, command, tool):
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
+                                  powershell=tool == "PowerShell") is None
+    assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
+                    tool).verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("text", [

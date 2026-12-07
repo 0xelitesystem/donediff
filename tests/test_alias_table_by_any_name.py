@@ -60,9 +60,6 @@ def test_alias_table_by_another_name_counts(tmp_path, command):
 _GREEN = [
     _SH + "a+=x; " + _T,
     _SH + "echo 'alias q=x'; " + _T,                                  # K9
-    _SH + "x=(a b c); " + _T,
-    _SH + "x+=(d); " + _T,
-    _SH + "declare -a x; declare -i n=1; " + _T,
 ]
 
 
@@ -77,6 +74,22 @@ _UNVERIFIED_PLAIN_ASSIGNMENTS_STILL_COUNT = frozenset({
 def test_plain_assignments_still_count(tmp_path, command):
     assert _verdict(tmp_path, command) is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_ASSIGNMENTS_STILL_COUNT
         else Verdict.VERIFIED)
+
+
+# Were VERIFIED above. Only forms on a safe list may stand before a check now
+# (test_only_safe_forms_before_check.py): `declare` is off it, and PowerShell, which
+# counts while the call's shell is not known to the reader, reads `x=(a` as a
+# command word that is not plain text.
+_CAPPED = [
+    _SH + "x=(a b c); " + _T,
+    _SH + "x+=(d); " + _T,
+    _SH + "declare -a x; declare -i n=1; " + _T,
+]
+
+
+@pytest.mark.parametrize("command", _CAPPED)
+def test_forms_off_the_safe_list_now_cap_the_check(tmp_path, command):
+    assert _verdict(tmp_path, command) is Verdict.UNVERIFIED
 
 
 def test_long_option_run_is_linear():

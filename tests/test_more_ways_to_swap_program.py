@@ -94,12 +94,8 @@ def test_the_swap_is_seen(command):
     (_T, "PowerShell"),
     (f"FOO=1 {_T}", "Bash"),
     (f"$env:FOO = '1'; {_T}", "PowerShell"),
-    (f"printf -v x '%s' b; {_T}", "Bash"),
-    (f"read -r x <<< b; {_T}", "Bash"),
     (f"Get-Item function:global:python; {_T}", "PowerShell"),
     (f"Copy-Item a.txt b.txt; {_T}", "PowerShell"),
-    (f"Set-Item -Value b -Path env:FOO; {_T}", "PowerShell"),
-    (f"NODE_OPTIONS=--max-old-space-size=4096 {_T}", "Bash"),
     # `eval 'echo hi'; ...` moved to test_rewritten_word_more_positions.py: any word
     # that is not plain text in an eval stage now counts (UNVERIFIED, safe direction).
     (f"echo 'python() {{ x; }}'; {_T}", "Bash"),
@@ -107,6 +103,20 @@ def test_the_swap_is_seen(command):
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command) is None
     assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+
+
+# Were in the list above (None, VERIFIED). Only forms on a safe list may stand
+# before a check now (test_only_safe_forms_before_check.py): printf -v, read and
+# Set-Item are off it whatever they write, and NODE_OPTIONS is in the lookup set.
+@pytest.mark.parametrize("command, tool", [
+    (f"printf -v x '%s' b; {_T}", "Bash"),
+    (f"read -r x <<< b; {_T}", "Bash"),
+    (f"Set-Item -Value b -Path env:FOO; {_T}", "PowerShell"),
+    (f"NODE_OPTIONS=--max-old-space-size=4096 {_T}", "Bash"),
+])
+def test_a_form_off_the_safe_list_now_caps_the_check(tmp_path, command, tool):
+    assert evidence.redefined_check(command)
+    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.UNVERIFIED
 
 
 def test_a_module_path_after_the_check_moves_nothing():

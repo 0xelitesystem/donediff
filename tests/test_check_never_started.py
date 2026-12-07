@@ -85,7 +85,6 @@ def test_skipped_powershell_check_with_no_summary_is_unverified(tmp_path, comman
 
 @pytest.mark.parametrize("command", [
     f"if false; then {_T}; fi",
-    f"for x in a b; do {_T}; done",
     f"false && {_T}",
     f"true || {_T}",
     f"exit 0; {_T}",
@@ -96,10 +95,27 @@ def test_skipped_check_with_its_own_summary_counts_as_run(tmp_path, command):
     assert _finding(tmp_path, command, _SUMMARY).verdict is Verdict.VERIFIED
 
 
+# Were VERIFIED with their own summary. A loop head assigns its variable and is off
+# the safe list of forms before a check now (test_only_safe_forms_before_check.py).
+@pytest.mark.parametrize("command, tool", [
+    (f"for x in a b; do {_T}; done", "Bash"),
+    (f"foreach ($x in @(1)) {{\n  {_T}\n}}", "PowerShell"),
+])
+def test_a_loop_head_before_the_check_now_caps_it(tmp_path, command, tool):
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.UNVERIFIED
+
+
+def test_a_loop_before_a_plain_check_now_caps_it(tmp_path):
+    # Was in test_a_plain_check_keeps_its_verdict_with_no_summary (VERIFIED); the
+    # loop head is off the safe list now (as above). The shell still runs the check.
+    command = f"for f in a b; do echo $f; done\n{_T}"
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    assert _finding(tmp_path, command).verdict is Verdict.UNVERIFIED
+
+
 @pytest.mark.parametrize("command", [
     f"if ($false) {{\n  {_T}\n}}",
     f"if ($false) {{ cd src; {_T} }}",
-    f"foreach ($x in @(1)) {{\n  {_T}\n}}",
 ])
 def test_skipped_powershell_check_with_its_own_summary_counts_as_run(tmp_path, command):
     assert _finding(tmp_path, command, _SUMMARY, tool="PowerShell").verdict is Verdict.VERIFIED
@@ -150,7 +166,6 @@ _UNVERIFIED_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY = frozenset({
     f"{_T} || exit 1",
     f"{_T}; exit $?",
     f"if [ -d tests ]; then echo found; fi; {_T}",
-    f"for f in a b; do echo $f; done\n{_T}",
     f"if false; then {_T}; fi; {_T}",
     f"bash -c \"{_T}\"",
     f"{{ {_T}; }}",

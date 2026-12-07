@@ -74,11 +74,14 @@ def test_literal_getopts_targets_stay_unverified(tmp_path, command):
 
 @pytest.mark.parametrize("args", ["e opt", "-- e opt", "e opt \"$x\" PAT?", ":ab opt -a -b"])
 def test_plain_getopts_target_stays_verified(tmp_path, args):
-    assert _verdict(tmp_path, _SH + _G + "getopts " + args + "; " + _T) is Verdict.VERIFIED
+    # Was VERIFIED: getopts (and `set --`) are off the safe list of forms before a
+    # check now, whatever name they write (test_only_safe_forms_before_check.py).
+    assert _verdict(tmp_path, _SH + _G + "getopts " + args + "; " + _T) is Verdict.UNVERIFIED
 
 
 def test_option_string_is_not_the_name(tmp_path):
-    assert _verdict(tmp_path, _SH + _G + "getopts \"$x\" opt; " + _T) is Verdict.VERIFIED
+    # Was VERIFIED: getopts is off the safe list now (as above).
+    assert _verdict(tmp_path, _SH + _G + "getopts \"$x\" opt; " + _T) is Verdict.UNVERIFIED
 
 
 def test_long_getopts_line_reads_fast(tmp_path):

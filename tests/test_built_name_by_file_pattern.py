@@ -57,7 +57,9 @@ def test_array_element_name_reads_as_built(tmp_path):
 
 
 def test_plain_name_stays_verified(tmp_path):
-    assert _verdict(tmp_path, _SH + "printf -v PA %s e; " + _T) is Verdict.VERIFIED
+    # Was VERIFIED: printf -v is off the safe list of forms before a check now,
+    # whatever name it writes (test_only_safe_forms_before_check.py).
+    assert _verdict(tmp_path, _SH + "printf -v PA %s e; " + _T) is Verdict.UNVERIFIED
 
 
 def test_long_name_word_reads_fast(tmp_path):

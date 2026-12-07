@@ -57,12 +57,10 @@ def test_rewritten_word_at_more_positions_counts(tmp_path, command):
 _GREEN = [
     ("Bash", _SH + 'cd "$DIR"; ' + _T),                     # K6
     ("Bash", '"$VENV/bin/python" -m pytest -q'),             # K7
-    ("PowerShell", _PS + "$x = 1; " + _T),                  # K8
     ("Bash", _SH + "echo 'alias q=x'; " + _T),               # K9
     ("Bash", _SH + "case x in x ) echo y;; esac; " + _T),
     ("Bash", _SH + "a+=x echo y; " + _T),
     ("Bash", _SH + "time -p echo y; " + _T),
-    ("Bash", _SH + "eval echo y; " + _T),
 ]
 
 
@@ -79,11 +77,24 @@ def test_plain_words_still_verified(tmp_path, tool, command):
         else Verdict.VERIFIED)
 
 
+# Were in _GREEN (VERIFIED). Only forms on a safe list may stand before a check now
+# (test_only_safe_forms_before_check.py): a variable assignment other than
+# `$env:NAME = value`, and eval, are off it.
+@pytest.mark.parametrize("tool,command", [
+    ("PowerShell", _PS + "$x = 1; " + _T),                  # K8
+    ("Bash", _SH + "eval echo y; " + _T),
+])
+def test_forms_off_the_safe_list_now_cap_the_check(tmp_path, tool, command):
+    assert _verdict(tmp_path, command, tool) is Verdict.UNVERIFIED
+
+
 def test_quoted_eval_text_counts_but_swaps_no_program(tmp_path):
     # Moved from test_more_ways_to_swap_program.py (was VERIFIED): the eval word is
-    # not plain text, so the check counts as possibly skipped; no program is swapped.
+    # not plain text, so the check counts as possibly skipped. Since the safe-list
+    # rule (test_only_safe_forms_before_check.py) eval also gives redefined_check a
+    # reason (was None).
     command = "eval 'echo hi'; " + _T
-    assert evidence.redefined_check(command) is None
+    assert evidence.redefined_check(command)
     assert _verdict(tmp_path, command) is Verdict.UNVERIFIED
 
 

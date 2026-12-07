@@ -64,7 +64,6 @@ def test_the_rewritten_word_is_seen(command, tool):
     ('"$VENV/bin/python" -m pytest -q', "Bash"),
     (f"DIR=src; cd $DIR; {_T}", "Bash"),
     (f"$env:CI = '1'; {_T}", "PowerShell"),
-    (f"$x = 1; {_T}", "PowerShell"),
     (f"echo 'alias q=x'; {_T}", "Bash"),
 ])
 def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
@@ -72,6 +71,15 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
                                   powershell=tool == "PowerShell") is None
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+def test_a_variable_assignment_before_the_check_now_caps_it(tmp_path):
+    # Was in the list above (VERIFIED): a variable assignment other than
+    # `$env:NAME = value` is off the safe list of forms before a check now
+    # (test_only_safe_forms_before_check.py).
+    command = f"$x = 1; {_T}"
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS, powershell=True) is None
+    assert _finding(tmp_path, command, _SUMMARY, tool="PowerShell").verdict is Verdict.UNVERIFIED
 
 
 def test_long_input_stays_fast():
