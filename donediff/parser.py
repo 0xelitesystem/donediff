@@ -114,6 +114,13 @@ def loads(text):
 # event keeps only these, as text, so padding elsewhere in a tool input is
 # not held for the whole audit (25x the file size in memory).
 _INPUT_KEYS = ("command", "file_path", "content", "old_string", "new_string")
+# Other names a tool gives the file it writes (verify.tool_paths), kept as given when
+# text (`paths`: a list of text), else None, so a value that is no path is never read
+# as one.
+_PATH_KEYS = ("path",         # MCP filesystem write_file / edit_file, Cline and Goose editors
+              "filePath",     # OpenCode write, edit and multiedit
+              "destination")  # MCP filesystem move_file
+_PATH_LIST_KEYS = ("paths",)  # MCP filesystem read_multiple_files
 _EDIT_KEYS = ("old_string", "new_string")
 # Edit pairs kept per session: one kept pair costs about 15 times its
 # JSON, so 512 MiB of tiny MultiEdit pairs held 7.6 GB. Past the budget a
@@ -145,6 +152,12 @@ def kept_input(tool_input, edits: bool = True) -> dict:
     if not isinstance(tool_input, dict):
         return {}
     kept = {key: _text(tool_input[key]) for key in _INPUT_KEYS if key in tool_input}
+    for key in _PATH_KEYS + _PATH_LIST_KEYS:
+        if key in tool_input:
+            value = tool_input[key]
+            listed = isinstance(value, list) and all(isinstance(v, str) for v in value)
+            kept[key] = (list(value) if listed else None) if key in _PATH_LIST_KEYS \
+                else (value if isinstance(value, str) else None)
     pairs = tool_input.get("edits") if edits else None
     if isinstance(pairs, list):
         kept["edits"] = [{key: _text(edit[key]) for key in _EDIT_KEYS if key in edit}

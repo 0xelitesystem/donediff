@@ -490,11 +490,16 @@ class Timeline:
             if event.is_file_edit():
                 edits.append((key, event))
             elif event.tool_action == OTHER and not read_only_tool(event.tool_name) and (
-                    event.file_path or event.tool_name.lower().startswith("mcp__")):
-                # A tool off the read-only list that names a file, or an MCP tool
-                # (no path is kept for it): an edit for staleness, not for "done".
-                tool_edits.append((key, event if event.file_path
-                                   else _shell_edit(event, UNREAD_TOOL)))
+                    event.file_path or event.tool_name.lower().startswith("mcp__")
+                    or tool_paths(event) is not None):
+                # A tool off the read-only list that names a file, or an MCP tool:
+                # an edit for staleness, not for "done". A file named by another
+                # key (path, filePath ...) is named; else the whole work tree.
+                named = [] if event.file_path else (tool_paths(event) or [])
+                tool_edits.extend((key, _shell_edit(event, path)) for path in named)
+                if not named:
+                    tool_edits.append((key, event if event.file_path
+                                       else _shell_edit(event, UNREAD_TOOL)))
             if event.command:
                 shells.append((key, event))
         shells.sort(key=lambda pair: pair[0])
@@ -2298,6 +2303,36 @@ def _between_checks(command: str, kind: ClaimType) -> str:
         return ""
     start = 0 if last_kind is None else last_kind.end + len(last_kind.op)
     return command[start:last_any.end]
+
+
+# Keys other than file_path by which a tool names the file it writes (parser.kept_input).
+_TOOL_PATH_KEYS = ("path", "filePath", "destination")
+_TOOL_PATH_LIST_KEYS = ("paths",)
+
+
+def _plain_path(value) -> bool:
+    """A path given as plain text: one line, not blank, no blank at either end."""
+    return isinstance(value, str) and bool(value) and value == value.strip() \
+        and "\n" not in value and "\r" not in value
+
+
+def tool_paths(event: Event) -> list[str] | None:
+    """The files a tool call names by another key (path, filePath, destination,
+    paths), or None when it names none by them. [] when one of them holds
+    something that is not a plain path: the caller then reads the whole tree."""
+    found: list[str] = []
+    seen = False
+    for key in _TOOL_PATH_KEYS + _TOOL_PATH_LIST_KEYS:
+        if key not in event.tool_input:
+            continue
+        seen = True
+        value = event.tool_input[key]
+        items = value if key in _TOOL_PATH_LIST_KEYS and isinstance(value, list) else \
+            None if key in _TOOL_PATH_LIST_KEYS else [value]
+        if not items or not all(_plain_path(item) for item in items):
+            return []
+        found.extend(items)
+    return found if seen else None
 
 
 def _shell_edit(event: Event, path: str) -> Event:
