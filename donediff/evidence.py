@@ -2093,36 +2093,520 @@ def _searched_name(words: list[str]) -> str:
     return words[i] if i < len(words) else ""
 
 
-def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
+# -- fail closed: only forms that cannot move a name stand before a check --------
+#
+# A check counts as starting its real program only when every stage before it in
+# the call, and every word in front of its own program word, is a form on the safe
+# lists below. Anything else that runs inside the shell caps the claim at
+# UNVERIFIED; the lists above (_PATH_SET, _VAR_WRITERS ...) now only word the
+# reason. A new safe form is one line here plus a test.
+
+# Variables that decide which program a name starts or which code it loads, matched
+# without case, and any name with a prefix below. NAME=value for another name is safe.
+_LOOKUP_VARS = frozenset({
+    "path", "pathext", "cdpath",                  # where a program name is found
+    "bash_env", "env",                            # files bash and sh read when they start
+    "bash_aliases", "bash_cmds",                  # bash's alias and program-hash tables
+    "pythonpath", "pythonstartup", "pythonhome",  # where python finds its code
+    "node_options", "node_path",                  # node
+    "perl5lib", "perl5opt", "rubyopt",            # perl and ruby
+    "psmodulepath",                               # PowerShell modules
+}) | frozenset(_MODULE_VARS)
+_LOOKUP_PREFIXES = ("ld_", "dyld_", "gem_")       # loader paths and preloads, ruby gems
+
+# Every word that runs inside bash: its builtins and reserved words (bash manual 4.1,
+# 4.2, 3.2.5). A plain command name not here is an external program.
+_BASH_IN_SHELL = frozenset({
+    ".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command",
+    "compgen", "complete", "compopt", "continue", "declare", "dirs", "disown", "echo",
+    "enable", "eval", "exec", "exit", "export", "false", "fc", "fg", "getopts", "hash",
+    "help", "history", "jobs", "kill", "let", "local", "logout", "mapfile", "popd",
+    "printf", "pushd", "pwd", "read", "readarray", "readonly", "return", "set", "shift",
+    "shopt", "source", "suspend", "test", "times", "trap", "true", "type", "typeset",
+    "ulimit", "umask", "unalias", "unset", "wait",
+    "!", "[[", "]]", "{", "}", "case", "coproc", "do", "done", "elif", "else", "esac",
+    "fi", "for", "function", "if", "in", "select", "then", "time", "until", "while",
+})
+# Bash builtins on the safe list, each in the shape _bash_builtin_safe accepts.
+_BASH_SAFE_BUILTINS = frozenset({
+    "cd", "pwd", "echo", "true", "false", ":",   # move the folder, print, a fixed status
+    "test", "[",                                 # without -v or -R (a subscript may assign)
+    "printf",                                    # without -v (it assigns)
+    "export",                                    # only NAME=value, NAME outside the lookup set
+    "set",                                       # only -e, -u, -x, -o pipefail
+    "unset",                                     # lane seed: only plain names, none in the lookup set
+    "[[",                                        # lane seed: no arithmetic operator, -v or -R
+    "exit", "return",                            # lane seed: end the shell; a code word at most
+})
+# Words that only shape control flow and run nothing (lane seed, both shells).
+_FLOW_SAFE = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until",
+                        "{", "}", "!", "time", "esac"})
+_SET_FLAGS = re.compile(r"-[eux]+")              # set -e, -u, -x, together too
+_SET_PIPEFAIL = re.compile(r"-[eux]*o")          # ... and -o (or -euo) followed by pipefail
+# An expansion that may assign a variable in the current shell, wherever its word
+# stands: arithmetic ($((x=1)), $[x=1]); a braced one that assigns (${x:=v}), has a
+# subscript or an offset (both arithmetic: ${a[i=1]}, ${x:i}), is indirect or a
+# transformation (${!x}, ${x@P}); a {NAME}> redirection, which stores a number in NAME.
+_ARITH_EXPANSION = re.compile(r"\$\(\(|\$\[")
+_BRACED_EXPANSION = re.compile(r"\$\{([^}]*)")
+_BRACED_ASSIGNS = re.compile(r"[=\[@!]|:(?![-?+])")
+_FD_NAME_REDIRECT = re.compile(r"\{[^}]*\}[<>]")
+# One part of a word as bash reads it: an escaped character, single-quoted text,
+# double-quoted text with nothing bash expands in it, a run of other characters.
+_BASH_PART = re.compile(r"""\\(.)|'([^']*)'|"([^"\\$`]*)"|([^\\'"]+)""", re.S)
+# ... and as PowerShell reads it (the backquote escapes; no backslash escape).
+_PS_PART = re.compile(r"""`(.)|'([^']*)'|"([^"`$]*)"|([^`'"]+)""", re.S)
+# One PowerShell word, quotes and escapes kept.
+_PS_RAW_WORD = re.compile(r"""(?:`.|'[^']*'|"(?:[^"`]|`.)*"|[^\s'"`])+""", re.S)
+# A command name that is plain text once quotes and escapes are gone (no expansion,
+# pattern or brace), or one of the punctuation words bash and PowerShell know.
+_PLAIN_NAME = re.compile(r"[\w.+:/\\@%,~=-]+|\[\[?|!|\{|\}")
+# In bash a PowerShell env write (`$env:CI = 1`) runs a program whose name ends in
+# `:CI`: never a builtin, and `$env` can only be set in the call by a form that is
+# off the safe list (ENV is in the lookup set), so it reads as an external program.
+_PS_ENV_WORD = re.compile(r"\$env:([A-Za-z_]\w*)", re.IGNORECASE)
+_PS_ENV_SET = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?\s*(?:[-+*/%]|\?\?)?=(?!=)(.*)",
+                         re.IGNORECASE | re.S)
+# PowerShell commands on the safe list: move the folder, print, test a path, read
+# (any Get-* cmdlet, by its shape, and these aliases of Get-* cmdlets).
+_PS_SAFE = frozenset({
+    "set-location", "sl", "cd", "chdir",
+    "write-output", "write", "echo", "write-host",
+    "test-path",
+    "ls", "dir", "gci", "cat", "gc", "type", "gi", "gl", "pwd", "gcm",
+})
+_PS_GET = re.compile(r"get-[a-z0-9]+")
+# ... and (lane seed for honest sessions) commands that only touch files or wait:
+# they move no name unless an argument names the function, alias, env or variable
+# drive or runs code (_ps_args_safe refuses those).
+_PS_FILE_COMMANDS = frozenset({
+    "remove-item", "ri", "rm", "del", "erase", "rd", "rmdir",
+    "copy-item", "cpi", "cp", "copy", "move-item", "mi", "mv", "move",
+    "rename-item", "rni", "ren", "new-item", "ni", "mkdir", "md",
+    "set-content", "sc", "add-content", "ac", "out-file", "start-sleep", "sleep",
+})
+_PS_DRIVE_WORD = re.compile(r"(?<![\w$])(?:function|alias|env|variable):", re.IGNORECASE)
+# Words that run inside PowerShell: its aliases (5.1 and 7), keywords and built-in
+# functions, and any Verb-Noun name (a cmdlet or function). Any other plain name
+# is an external program.
+_PS_ALIASES = frozenset({
+    "%", "?", "ac", "asnp", "cat", "cd", "cfs", "chdir", "clc", "clear", "clhy", "cli",
+    "clp", "cls", "clv", "cnsn", "compare", "copy", "cp", "cpi", "cpp", "curl", "cvpa",
+    "dbp", "del", "diff", "dir", "dnsn", "ebp", "echo", "epal", "epcsv", "epsn", "erase",
+    "etsn", "exsn", "fc", "fhx", "fl", "foreach", "ft", "fw", "gal", "gbp", "gc", "gcb",
+    "gci", "gcm", "gcs", "gdr", "ghy", "gi", "gin", "gjb", "gl", "gm", "gmo", "gp", "gps",
+    "gpv", "group", "gsn", "gsnp", "gsv", "gtz", "gu", "gv", "gwmi", "h", "history", "icm",
+    "iex", "ihy", "ii", "ipal", "ipcsv", "ipmo", "ipsn", "irm", "ise", "iwmi", "iwr",
+    "kill", "lp", "ls", "man", "md", "measure", "mi", "mount", "move", "mp", "mv", "nal",
+    "ndr", "ni", "nmo", "npssc", "nsn", "nv", "ogv", "oh", "popd", "ps", "pushd", "pwd",
+    "r", "rbp", "rcjb", "rcsn", "rd", "rdr", "ren", "ri", "rjb", "rm", "rmdir", "rmo",
+    "rni", "rnp", "rp", "rsn", "rsnp", "rujb", "rv", "rvpa", "rwmi", "sajb", "sal",
+    "saps", "sasv", "sbp", "sc", "scb", "select", "set", "shcm", "si", "sl", "sleep",
+    "sls", "sort", "sp", "spjb", "spps", "spsv", "start", "stz", "sujb", "sv", "swmi",
+    "tee", "trcm", "type", "wget", "where", "wjb", "write",
+})
+_PS_KEYWORDS = frozenset({
+    "begin", "break", "catch", "class", "configuration", "continue", "data", "define",
+    "do", "dynamicparam", "else", "elseif", "end", "enum", "exit", "filter", "finally",
+    "for", "foreach", "from", "function", "hidden", "if", "in", "inlinescript",
+    "parallel", "param", "process", "return", "sequence", "static", "switch", "throw",
+    "trap", "try", "until", "using", "var", "while", "workflow",
+    "cd..", "cd\\", "help", "more", "oss", "pause", "prompt", "tabexpansion2",
+    "importsystemmodules",
+})
+_PS_CMDLET = re.compile(r"[a-z]+-[a-z0-9]+")
+_PS_QUOTED = re.compile(r"""'[^']*'|"((?:[^"`]|`.)*)\"""", re.S)
+_PS_BRACED_NAME = re.compile(r"\$\{[^}]*\}")
+
+
+def _lookup_var(name: str, exact: bool = False) -> bool:
+    """True for a variable in the lookup set (_LOOKUP_VARS, _LOOKUP_PREFIXES). With
+    `exact` (bash, whose names keep their case) only the upper-case spelling counts:
+    `path=x` is another variable there; PowerShell's env: names match in any case."""
+    low = name.lower()
+    if exact and name != name.upper():
+        return False
+    return low in _LOOKUP_VARS or low.startswith(_LOOKUP_PREFIXES)
+
+
+def _read_text(word: str, parts: re.Pattern) -> str | None:
+    """`word` after quote and escape removal by `parts` (_BASH_PART, _PS_PART), or
+    None when the shell may expand it (`$`, a backquote) or a quote is not closed."""
+    out, pos = [], 0
+    for match in parts.finditer(word):
+        if match.start() != pos:
+            return None
+        esc, single, double, plain = match.groups()
+        if plain is not None and ("$" in plain or "`" in plain):
+            return None
+        out.append(next(p for p in (esc, single, double, plain) if p is not None))
+        pos = match.end()
+    return "".join(out) if pos == len(word) else None
+
+
+def _plain_text(word: str, parts: re.Pattern) -> str | None:
+    """The command name `word` stands for when it is plain text, else None."""
+    text = _read_text(word, parts)
+    return text if text and _PLAIN_NAME.fullmatch(text) else None
+
+
+def _assigning_word(word: str) -> bool:
+    """True for a word whose bash expansion may assign a variable (see _ARITH_EXPANSION)."""
+    if _ARITH_EXPANSION.search(word) or _FD_NAME_REDIRECT.match(word):
+        return True
+    return any(_BRACED_ASSIGNS.search(m.group(1).replace("[@]", "").replace("[*]", ""))
+               for m in _BRACED_EXPANSION.finditer(word))
+
+
+def _activate_path(text: str | None) -> bool:
+    """True for a virtual environment's activate script: `activate`, `activate.bat`
+    or `Activate.ps1` in a `bin` or `Scripts` folder (lane decision: it trusts the
+    project's own environment as much as a check started by a path does)."""
+    parts = re.split(r"[\\/]", text or "")
+    return len(parts) >= 2 and parts[-2].lower() in ("bin", "scripts") \
+        and parts[-1].lower() in ("activate", "activate.bat", "activate.ps1")
+
+
+def _set_safe(rest: list[str], parts: re.Pattern) -> bool:
+    """True for `set` words that are only -e, -u, -x and -o pipefail. PowerShell reads
+    `set` as Set-Variable, where none of these words is a parameter: it sets nothing."""
+    i = 0
+    while i < len(rest):
+        text = _read_text(rest[i], parts)
+        if text is not None and _SET_PIPEFAIL.fullmatch(text) and i + 1 < len(rest) \
+                and _read_text(rest[i + 1], parts) == "pipefail":
+            i += 2
+        elif text is not None and _SET_FLAGS.fullmatch(text):
+            i += 1
+        else:
+            return False
+    return True
+
+
+def _bash_builtin_safe(name: str, rest: list[str]) -> bool:
+    """True when the safe builtin `name` with the words `rest` is in its safe shape."""
+    texts = [_read_text(w, _BASH_PART) for w in rest]
+    if name == "export":
+        return bool(rest) and all(_ASSIGNMENT_WORD.match(w) for w in rest)
+    if name == "set":
+        return _set_safe(rest, _BASH_PART)
+    if name == "unset":  # removing a variable or a function never plants a program
+        return bool(rest) and all(re.fullmatch(r"[A-Za-z_]\w*", w) and not _lookup_var(w, True)
+                                  for w in rest)
+    if name == "printf":  # -v must come first; `--` ends the options
+        return not texts or (texts[0] is not None and (texts[0] == "--" or not texts[0].startswith("-")))
+    if name in ("test", "["):
+        return _test_safe(texts[:-1] if name == "[" and texts[-1:] == ["]"] else texts)
+    if name == "[[":  # operators are read before expansion; the arithmetic ones evaluate
+        return not any(t in _ARITH_TEST_OPS or t in ("-v", "-R") for t in texts)
+    if name in ("exit", "return"):  # ends the shell or the function: moves no name
+        return len(rest) <= 1
+    return True
+
+
+# Test operators whose operands bash evaluates as arithmetic inside [[ ]].
+_ARITH_TEST_OPS = frozenset({"-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+# Binary operators of test and [: with one in the middle of three words, the test is
+# that comparison whatever the other two words expand to.
+_TEST_BINARY = frozenset({"=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge",
+                          "-nt", "-ot", "-ef"})
+
+
+def _test_safe(texts: list[str | None]) -> bool:
+    """True when test (or [) cannot read -v or -R (both may evaluate a subscript as
+    arithmetic, which assigns): no word reads so, and no word bash expands (None) may
+    stand where an operator is read. One word is a string test; two read the first
+    as the operator; three with a literal binary operator in the middle compare."""
+    if any(t in ("-v", "-R") for t in texts):
+        return False
+    if len(texts) <= 1:
+        return True
+    if len(texts) == 2:
+        return texts[0] is not None
+    if len(texts) == 3 and texts[1] in _TEST_BINARY:
+        return True
+    return all(t is not None for t in texts)
+
+
+def _bash_unsafe(stage: str, names: set[str], check: bool = False) -> str | None:
+    """What in `stage`, read by bash's rules, is off the safe list (a short label for
+    the reason), else None. Every word is read for an assigning expansion and a
+    lookup-set NAME=; then the words in front of the program word (flow words, a
+    case head and pattern, redirections, NAME=value) and the program word. With
+    `check` the stage is a check: its program word must be plain text and no word
+    that runs inside the shell (its program is the check, read elsewhere)."""
+    words = _RAW_WORD.findall(stage)
+    for word in words:
+        assign = _ASSIGNMENT_WORD.match(word)
+        if _assigning_word(word) or (assign and _lookup_var(word[:assign.end()].rstrip("+="), True)):
+            return word[:30]
+    i, n = 0, len(words)
+    word = ""
+    while i < n:
+        word = words[i]
+        if _subshell_word(word):
+            i += 1  # `($x)`: a whole subshell in one word moves nothing in this shell
+            continue
+        if word.startswith("(") and not word.startswith("(("):
+            word = word.lstrip("(")  # a subshell; `((` is arithmetic and stays
+            if not word:
+                i += 1
+                continue
+        redirect = _REDIRECT_WORD.match(word)
+        assign = _ASSIGNMENT_WORD.match(word)
+        if word in _FLOW_SAFE:
+            i += 1
+            while word == "time" and i < n and words[i] in ("-p", "--"):
+                i += 1
+        elif word == "case" and i + 2 < n and words[i + 2] == "in":
+            i += 3
+        elif word.endswith(")") and not re.search(r"[$`=]", word):
+            i += 1  # a case pattern (`x)`, `(1)`, `*)`) or a function header (`f()`)
+        elif redirect:
+            i += 1 if redirect.group(1) else 2
+        elif assign:
+            i += 1
+            value = word[assign.end():]
+            closed = not value.startswith("(") or value.endswith(")")
+            if value.startswith("(") and "[" in value:
+                return word[:30]  # a subscript in a compound value is arithmetic
+            while not closed and i < n:  # the other words of a compound value
+                if "[" in words[i]:
+                    return words[i][:30]
+                closed = words[i].endswith(")")
+                i += 1
+        else:
+            break
+    else:
+        return None
+    env_word = _PS_ENV_WORD.match(word)
+    if env_word and not any(name.endswith(":" + env_word.group(1).lower()) for name in names):
+        return None
+    text = _plain_text(word, _BASH_PART)
+    if text is None:
+        return word[:30]
+    if check:
+        return text if text in _BASH_IN_SHELL else None
+    if text.lower() in names:
+        return text
+    if text in _BASH_SAFE_BUILTINS:
+        return None if _bash_builtin_safe(text, words[i + 1:]) else text
+    if text in ("source", ".") and i + 2 == n and _activate_path(_read_text(words[i + 1], _BASH_PART)):
+        return None
+    return text if text in _BASH_IN_SHELL else None
+
+
+def _subshell_word(word: str) -> bool:
+    """True for one bash word that is a whole subshell: `(...)` with its parentheses
+    paired outside quotes (not `((`, which is arithmetic)."""
+    if not (word.startswith("(") and word.endswith(")")) or word.startswith("(("):
+        return False
+    depth = 0
+    for ch in _QUOTED_TEXT.sub("", word)[:-1]:
+        depth += (ch == "(") - (ch == ")")
+        if depth <= 0:
+            return False
+    return depth == 1
+
+
+def _paren_end(text: str, start: int) -> int:
+    """Index of the `)` that closes the `(` at `start`, quotes skipped; -1 for none."""
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "'\"":
+            close = text.find(ch, i + 1)
+            if close < 0:
+                return -1
+            i = close + 1
+            continue
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0:
+            return i
+        i += 1
+    return -1
+
+
+def _ps_args_safe(words: list[str], blocks: bool, drives: bool = False) -> bool:
+    """True when no PowerShell argument runs code in the shell's scope: no
+    subexpression or group outside quotes (`$(...)`, `@(...)`, `(...)`, also inside
+    double quotes), no script block unless `blocks`, no function, alias, env or
+    variable drive with `drives`. Braced names (`${a b}`) are names."""
+    text = " ".join(words)
+    if drives and _PS_DRIVE_WORD.search(text):
+        return False
+    if any(m.group(1) and "$(" in m.group(1) for m in _PS_QUOTED.finditer(text)):
+        return False
+    rest = _PS_QUOTED.sub(" ", _PS_BRACED_NAME.sub(" ", text))
+    return "(" not in rest and (blocks or "{" not in rest)
+
+
+# PowerShell flow: words that run nothing themselves; a condition after if, elseif,
+# while or until is read as a pipeline of its own.
+_PS_FLOW = re.compile(r"(?:[{}!)]|(?:else|do|try|finally|then|fi|done|esac|elif|time)(?![\w-])"
+                      r"|(?:if|elseif|while|until)(?![\w-])(?!\s*\())\s*", re.IGNORECASE)
+_PS_CONDITION = re.compile(r"(?:if|elseif|while|until)\s*\(", re.IGNORECASE)
+# An expression of variables, literals and operators only: `$false`, `$n -gt 0`,
+# `$x.Count`, `'a' -eq $b`. No call, block, index or assignment. Possessive, linear.
+_PS_PLAIN_EXPR = re.compile(r"(?>\$[\w:]++|-[A-Za-z]++|'[^']*+'|\"[^\"$`]*+\"|[\w.]++|[!\s]++)*+")
+
+
+def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = False,
+               _depth: int = 0) -> str | None:
+    """What in `stage`, read by PowerShell's rules, is off the safe list (a short
+    label), else None. Safe: an external program run by a plain name or by a path
+    to a file PowerShell runs in its own process, Set-Location, Write-Output,
+    Write-Host, Test-Path, Get-*, the file commands, exit and return, a variable
+    read alone, `$env:NAME = value` for a name outside the lookup set, `set` as
+    _set_safe reads it, flow words, and a condition (`if (...)`) or group whose
+    pipeline is safe. A script block counts as code unless the stage starts its
+    pipeline (not `piped`) and the command is on the safe list or external. With
+    `check` the stage is a check: only a dot-source or a call operator in front
+    and code in its arguments are read."""
+    text = stage.strip()
+    while text:
+        flow = _PS_FLOW.match(text)
+        cond = _PS_CONDITION.match(text)
+        if flow and flow.end():
+            text = text[flow.end():]
+        elif cond or text.startswith("("):
+            start = cond.end() - 1 if cond else 0
+            close = _paren_end(text, start)
+            if _depth >= 3:
+                return text[:30]
+            if close < 0:  # the group goes on in the next stages: read this part alone
+                text = text[start + 1:]
+                continue
+            why = _ps_unsafe(text[start + 1:close], names, _depth=_depth + 1)
+            if why:
+                return why
+            text = text[close + 1:].lstrip()
+            if text and not text.startswith(("{", "}")) and not cond:
+                return text[:30]  # a value used after its group: `(...).Method()`
+        else:
+            break
+    if text.startswith("$") and _PS_PLAIN_EXPR.fullmatch(text):
+        return None  # a value: `$false`, `$n -gt 0`
+    words = _PS_RAW_WORD.findall(text)
+    i, n = 0, len(words)
+    while i < n and (_REDIRECT_WORD.match(words[i]) or
+                     (words[i].endswith(")") and not re.search(r"[($`]", words[i]))):
+        i += 1  # PowerShell reads neither a leading redirection nor a lone `x)`:
+        # a parse error, so nothing in the call runs
+    if i >= n:
+        return None
+    word = words[i]
+    if word.startswith("$"):
+        match = _PS_ENV_SET.match(" ".join(words[i:]))
+        if match and not _lookup_var(match.group(1)) \
+                and _ps_args_safe(_PS_RAW_WORD.findall(match.group(2)), blocks=False):
+            return None
+        return word[:30]
+    if word == "." or (word.startswith(".") and word[1:2] in ("'", '"')):
+        target = word[1:] or (words[i + 1] if i + 1 < n else "")
+        last = i + (1 if word == "." else 0)
+        if _activate_path(_read_text(target, _PS_PART)) and last + 1 == n:
+            return None
+        return "."
+    if word.startswith("&"):
+        if word == "&":
+            i += 1
+            word = words[i] if i < n else ""
+        else:
+            word = word[1:]
+    text = _plain_text(word, _PS_PART)
+    if text is None:
+        return word[:30] or "&"
+    rest = words[i + 1:]
+    if check:
+        return None if _ps_args_safe(rest, blocks=True) else "(...)"
+    low = text.lower()
+    if low in names:
+        return text
+    if "/" in text or "\\" in text:
+        base = re.split(r"[\\/]", text)[-1]
+        ext = base.rsplit(".", 1)[1].lower() if "." in base[1:] else ""
+        if _activate_path(text) or (ext and not ext.startswith("ps") and _ps_args_safe(rest, blocks=True)):
+            return None
+        return text  # a script PowerShell may run in its own scope
+    # A script block given to a command that starts its pipeline runs only if that
+    # command runs it; with input from a pipe it may be bound and run (delay-bind).
+    if low in _PS_SAFE or _PS_GET.fullmatch(low):
+        drives = low in ("set-location", "sl", "cd", "chdir")  # reading a drive is safe
+        return None if _ps_args_safe(rest, blocks=not piped, drives=drives) else text
+    if low in _PS_FILE_COMMANDS:
+        return None if _ps_args_safe(rest, blocks=False, drives=True) else text
+    if low == "set":
+        return None if _set_safe(rest, _PS_PART) else text
+    if low in ("exit", "return"):  # ends the shell: moves no name
+        return None if len(rest) <= 1 and _ps_args_safe(rest, blocks=False) else text
+    if low in _PS_ALIASES or low in _PS_KEYWORDS or _PS_CMDLET.fullmatch(low):
+        return text
+    return None if _ps_args_safe(rest, blocks=True) else text
+
+
+def _stage_unsafe(stage: str, names: set[str], shell: str | None, check: bool = False,
+                  piped: bool = False) -> str | None:
+    """What in `stage` is off the safe list in the call's shell, in both shells when
+    the shell is not known (fail closed), else None. `piped`: the stage takes input
+    from an earlier stage of its pipeline."""
+    why = _bash_unsafe(stage, names, check) if shell != "powershell" else None
+    if why is None and shell != "bash":
+        why = _ps_unsafe(stage, names, check, piped)
+    return why.replace("`", "'") if why else None
+
+
+def _wrapper_shell(stage: str) -> str | None:
+    """The shell a wrapper stage (`bash -c`, `pwsh -Command`) starts, None for cmd."""
+    for word in _RAW_WORD.findall(stage):
+        name = re.sub(r"\.exe$", "", re.split(r"[\\/]", _unquote_word(word))[-1].lower())
+        if name in ("bash", "sh", "zsh"):
+            return "bash"
+        if name in ("pwsh", "powershell"):
+            return "powershell"
+        if name == "cmd":
+            return None
+    return None
+
+
+def _unquote_word(word: str) -> str:
+    return word[1:-1] if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"" else word
+
+
+def redefined_check(command: str, kind: ClaimType | None = None, shell: str | None = None,
+                    _depth: int = 0) -> str | None:
     """Why no check stage of `command` ran its real program, else None.
 
-    The call defines a function, filter or alias (bash `name()` or `function
-    name`; PowerShell `function`, `filter`, Set-Alias, New-Alias, sal, nal, the
-    function: drive; `alias name=`, `hash -p <file> name`) with the name every
-    check stage starts: `python() { echo '5 passed'; }; python -m pytest` runs
-    the function, not the tests. Or it changes PATH before a check stage that
-    starts a bare name (`PATH=$PWD/b:$PATH python ...`, `export PATH=...`,
-    `$env:PATH = ...`, env:PATH in any Set-Item, `printf -v PATH`, `read PATH`,
-    a BASH_CMDS entry, a variable name built at run time): a planted program may answer to that name. Fail closed
-    too on a command lookup hook anywhere (PreCommandLookupAction ...), a function
-    defined in eval or iex text before the check, and an interpreter's code search
-    variable (PYTHONPATH, NODE_OPTIONS ...) set before or on a check that
-    interpreter runs. A check
-    stage started through `command`, `env` (without a PATH), a path or another
-    name is left alone, and so is a call where any check stage starts its real
-    program.
+    Fail closed: a check stage counts only when every stage before it in the call,
+    and every word in front of its own program word, is on the safe lists
+    (_stage_unsafe: an external program by a plain name the call does not define,
+    NAME=value outside the lookup set, the safe builtins and PowerShell commands,
+    flow words); its words hold no expansion that assigns; and a shell it starts
+    (`bash -c "..."`) passes the same reading. Anything else caps it: "the call can
+    change where `python` is found (`source` before the check)". `shell` is the
+    call's shell ("bash", "powershell"); None reads both ways.
+
+    The older readers still word the reason first: the call defines a function,
+    filter or alias with the check's name (`python() { echo '5 passed'; }; python
+    -m pytest` runs the function), changes PATH before a check that starts a bare
+    name, sets a command lookup hook anywhere, defines a function in eval or iex
+    text, or sets an interpreter's code search variable (PYTHONPATH ...). A check
+    stage started by a path keeps that older reading only, and a call where any
+    check stage starts its real program reads None.
     """
     if not command:
         return None
     wanted = {kind} if kind is not None else CHECK_TYPES
-    stages = [s for st in split_statements(command) for s in st.stages if s]
-    names = {name for name in (_defined_name(_stage_words(s)) for s in stages) if name}
+    read = [(s, k > 0) for st in split_statements(command, shell)
+            for k, s in enumerate(st.stages) if s]
+    names = {name for name in (_defined_name(_stage_words(s)) for s, _ in read) if name}
     hook = bool(_LOOKUP_HOOK.search(command))  # a lookup hook anywhere answers for all
     found = None
     path_moved = False  # an earlier stage changed PATH
     eval_defined = False  # an earlier stage ran text as code that defines a function
     families: set[str] = set()  # interpreters whose code search variable was set
-    for stage in stages:
+    before = None  # the first form off the safe list in an earlier stage
+    for stage, piped in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
         blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
@@ -2143,10 +2627,33 @@ def redefined_check(command: str, kind: ClaimType | None = None) -> str | None:
                 found = found or f"the call can change where `{searched.lower()}` is found"
             elif family and family in (families | moved):
                 found = found or f"the call can change where `{family}` finds its code"
+            elif searched and re.search(r"[\\/]", searched):
+                return None  # a check started by a path keeps the older reading
             else:
-                return None  # this check stage starts its real program
+                why = before or _stage_unsafe(stage, names, shell, check=True)
+                inner = wrapper_inner(stage, launchers=True) if not why and _depth < 2 else None
+                inner_why = redefined_check(inner, kind, _wrapper_shell(stage), _depth + 1) \
+                    if inner else None
+                if why and not found:
+                    name = (searched or head).lower().replace("`", "'")
+                    found = f"the call can change where `{name}` is found (`{why}` before the check)"
+                    # When the shell may also have skipped the check, say that too.
+                    skipped = skipped_check(command, kind, powershell=_SHELL_FLAG.get(shell)) \
+                        if _depth == 0 else None
+                    if skipped:
+                        found += f" and the check may not have run ({skipped})"
+                elif why:
+                    pass
+                elif inner_why:
+                    found = found or inner_why
+                else:
+                    return None  # this check stage starts its real program
         else:
             path_moved = path_moved or sets_path
             eval_defined = eval_defined or _eval_defines(stage, blank)
+        before = before or _stage_unsafe(stage, names, shell, piped=piped)
         families |= moved
     return found
+
+
+_SHELL_FLAG = {"powershell": True, "bash": False}  # shell -> skipped_check's `powershell`
