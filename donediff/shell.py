@@ -14,6 +14,7 @@ check (a command it cannot read counts as no evidence and no signal).
 
 from __future__ import annotations
 
+import bisect
 import os
 import re
 import stat
@@ -47,13 +48,60 @@ _WORD = re.compile(r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'])+""")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _PY_HEAD = re.compile(r"(?:python[0-9.]*|py)", re.IGNORECASE)
 _EXE_SUFFIX = re.compile(r"\.(?:exe|cmd|bat)$", re.IGNORECASE)
-_HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# A here-doc operator, `<<` or `<<-`, and the blanks after it; its delimiter word is
+# read by _heredoc_word. Any `<<` that is not `<<<` and not a shift inside (( )) opens one.
+_HEREDOC = re.compile(r"<<(-?)[ \t]*")
+_DELIMITER_END = frozenset(" \t\r\n;&|<>()")
+_ARITH_OPEN = re.compile(r"\(\(")
+_ARITH_CLOSE = re.compile(r"\)\)")
+# Shells that take only the first word after -c as the command (the rest are $0, $1 ...).
+_POSIX_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 # Interpreter options that may sit between python (or py) and -m.
 _PY_VERSION_FLAG = re.compile(r"^-(?:[0-9][0-9.]*(?:-(?:32|64))?|V:\S+)$")
 _PY_SINGLE_FLAGS = re.compile(r"^-[uBOEIsSbdqRP]+$")
 _PY_ARG_FLAGS = frozenset({"-X", "-W"})
 # timeout's options that take a value, before its duration.
 _TIMEOUT_ARG_FLAGS = frozenset({"-s", "-k", "--signal", "--kill-after"})
+
+
+def _heredoc_word(command: str, i: int) -> tuple[str, int] | None:
+    """The here-doc delimiter whose word starts at `i`, with quotes and backslashes
+    removed (any characters), and the index after the word; None when the reader cannot
+    read it: no word, an unclosed quote, or a `$(`, `${` or backquote in it."""
+    out: list[str] = []
+    n = len(command)
+    j = i
+    while j < n and command[j] not in _DELIMITER_END:
+        ch = command[j]
+        if ch == "\\":
+            if j + 1 >= n or command[j + 1] in "\r\n":
+                return None
+            out.append(command[j + 1])
+            j += 2
+        elif ch == "'":
+            close = command.find("'", j + 1)
+            if close < 0:
+                return None
+            out.append(command[j + 1:close])
+            j = close + 1
+        elif ch == '"':
+            k = j + 1
+            while k < n and command[k] != '"':
+                if command[k] == "`" or command.startswith(("$(", "${"), k):
+                    return None
+                if command[k] == "\\" and k + 1 < n and command[k + 1] in "$`\"\\":
+                    k += 1
+                out.append(command[k])
+                k += 1
+            if k >= n:
+                return None
+            j = k + 1
+        elif ch == "`" or command.startswith(("$(", "${"), j):
+            return None
+        else:
+            out.append(ch)
+            j += 1
+    return ("".join(out), j) if j > i else None
 
 
 @dataclass
@@ -81,6 +129,7 @@ def split_statements(command: str, shell: str | None = None, *,
     stages: list[str] = []
     buf: list[str] = []
     heredocs: list[tuple[str, bool]] = []
+    arith: tuple[list[int], list[int]] | None = None  # (( and )) positions, for `<<`
     started = False  # the current stage has a non-blank character
     last_blank = -1  # index in buf of the last space or tab between words, -1 for none
     args = False  # a word stands before last_blank: the current word is an argument
@@ -166,13 +215,19 @@ def split_statements(command: str, shell: str | None = None, *,
                 i = j + 1
                 continue
             unclosed_until = j  # no `}` on this line: read on char by char
-        if ch == "<" and command.startswith("<<", i) and not command.startswith("<<<", i):
-            match = _HEREDOC.match(command, i)
-            if match:
-                heredocs.append((match.group(3), match.group(1) == "-"))
-                buf.append(match.group())
-                i = match.end()
-                continue
+        if ch == "<" and command.startswith("<<", i) and not command.startswith("<<<", i) \
+                and command[i - 1:i] != "<":
+            if arith is None:  # where (( and )) stand, found once per call
+                arith = ([m.start() for m in _ARITH_OPEN.finditer(command)],
+                         [m.start() for m in _ARITH_CLOSE.finditer(command)])
+            if bisect.bisect(arith[0], i) <= bisect.bisect(arith[1], i):
+                op = _HEREDOC.match(command, i)
+                word = _heredoc_word(command, op.end())
+                if word is not None:  # a delimiter it cannot read opens nothing: `<<` stays
+                    heredocs.append((word[0], op.group(1) == "-"))
+                    buf.append(command[i:word[1]])
+                    i = word[1]
+                    continue
         if ch == "\n" and shell != "bash" and buf and (
                 buf[-1] == "`" or (buf[-1] == "\r" and len(buf) > 1 and buf[-2] == "`")):
             # A PowerShell line that ends in an unquoted backtick goes on on the next
@@ -425,7 +480,12 @@ def normalize_stage(stage: str, _depth: int = 0) -> str:
             rest = rest[2:]
     if (head in _SHELL_WRAPPERS and rest and rest[0].lower() in _WRAPPER_FLAGS
             and _depth < 2):
-        inner = _unquote(" ".join(rest[1:]))
+        # bash, sh and zsh run only the first word after -c (the rest are $0, $1 ...);
+        # PowerShell and cmd join every word into the command.
+        if head in _POSIX_SHELLS:
+            inner = _unquote(rest[1]) if len(rest) > 1 else ""
+        else:
+            inner = _unquote(" ".join(rest[1:]))
         statements = split_statements(inner)
         if statements and statements[0].stages:
             return normalize_stage(statements[0].stages[0], _depth + 1)
