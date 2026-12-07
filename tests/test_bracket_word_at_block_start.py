@@ -68,7 +68,9 @@ def test_command_inside_block_keeps_argument_mode(tmp_path):
 
 
 def test_argument_word_outside_block_stays_verified(tmp_path):
-    assert _verdict(tmp_path, _PS + "Write-Output [int]::MaxValue# ; " + _T) is Verdict.VERIFIED
+    # Was VERIFIED: a `#` kept as text now caps every check after it on its line in
+    # a PowerShell call (test_kept_hash_caps_later_check.py).
+    assert _verdict(tmp_path, _PS + "Write-Output [int]::MaxValue# ; " + _T) is Verdict.UNVERIFIED
 
 
 def test_many_braces_read_fast():

@@ -109,7 +109,7 @@ _UNVERIFIED_ARGUMENT_WORDS_STILL_COUNT = frozenset({
 })
 
 
-@pytest.mark.parametrize("shape", _GREEN)
+@pytest.mark.parametrize("shape", _GREEN[3:])
 def test_argument_words_still_count(tmp_path, shape):
     assert _verdict(tmp_path, _PS + shape + _T, "PowerShell") is (Verdict.UNVERIFIED if shape in _UNVERIFIED_ARGUMENT_WORDS_STILL_COUNT
         else Verdict.VERIFIED)
@@ -124,6 +124,13 @@ _REASON_BASH_READING_IS_UNCHANGED = frozenset({
     'Write-Output @{a=1} ; ',
     'Write-Output {1} ; ',
 })
+
+
+# _GREEN[:3] were VERIFIED above. A `#` kept as text now caps every check after it on
+# its line in a PowerShell call (test_kept_hash_caps_later_check.py).
+@pytest.mark.parametrize("shape", _GREEN[:3])
+def test_a_kept_hash_in_an_argument_word_now_caps_the_check(tmp_path, shape):
+    assert _verdict(tmp_path, _PS + shape + _T, "PowerShell") is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("shape", _RED + _GREEN)
@@ -141,7 +148,10 @@ def test_bash_reading_is_unchanged(shape):
     "Write-Output a.b# ; ",
 ])
 def test_bash_call_controls_still_count(tmp_path, shape):
-    assert _verdict(tmp_path, _SH + shape + _T, "Bash") is Verdict.VERIFIED
+    # Was VERIFIED: verify does not pass the call's shell to the reader, so a `#` kept
+    # as text caps a later check there as in a call whose shell is not known
+    # (test_kept_hash_caps_later_check.py; bash rules alone keep it: shell="bash").
+    assert _verdict(tmp_path, _SH + shape + _T, "Bash") is Verdict.UNVERIFIED
 
 
 def test_long_lines_are_linear():

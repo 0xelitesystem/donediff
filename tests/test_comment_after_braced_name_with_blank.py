@@ -49,9 +49,11 @@ def test_member_access_on_a_braced_name_with_a_blank_ends_the_token(tmp_path, co
 
 
 _KEEP = [
-    ("PowerShell", _PS + "Write-Output 'S' $?#; " + _T, Verdict.VERIFIED),       # K10
+    # K10 and K12 were VERIFIED: a `#` kept as text now caps every check after it on
+    # its line in a PowerShell call (test_kept_hash_caps_later_check.py).
+    ("PowerShell", _PS + "Write-Output 'S' $?#; " + _T, Verdict.UNVERIFIED),     # K10
     ("PowerShell", "python -m pytest -q -k a#b", Verdict.VERIFIED),             # K11
-    ("PowerShell", _PS + "Write-Output 5passed#; " + _T, Verdict.VERIFIED),     # K12
+    ("PowerShell", _PS + "Write-Output 5passed#; " + _T, Verdict.UNVERIFIED),   # K12
     ("PowerShell", _PS + "Write-Output ${s}.a# ; " + _T, Verdict.UNVERIFIED),   # M8
     ("PowerShell", _PS + "Write-Output $s?.a# ; " + _T, Verdict.UNVERIFIED),    # M13
     ("PowerShell", _PS + "Write-Output $s?.Length# ; " + _T, Verdict.UNVERIFIED),  # M19

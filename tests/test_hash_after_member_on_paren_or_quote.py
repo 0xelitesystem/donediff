@@ -55,11 +55,7 @@ def test_hash_after_member_access_on_paren_or_quote_is_a_comment(tmp_path, shape
 
 
 _GREEN = [
-    _PS + "Write-Output a.b# ; " + _T,
-    _PS + "Write-Output [int]::MaxValue# ; " + _T,
-    _PS + "Write-Output 'S' $?#; " + _T,                          # K10
     "python -m pytest -q -k a#b",                                  # K11
-    _PS + "Write-Output 5passed#; " + _T,                         # K12
 ]
 
 
@@ -78,6 +74,21 @@ _REASON_BASH_READING_IS_UNCHANGED = frozenset({
     'Write-Output $(1)?.c# ; ',
     'Write-Output (1)::c# ; ',
 })
+
+
+# Were in _GREEN (VERIFIED). A `#` kept as text now caps every check after it on its
+# line in a PowerShell call (test_kept_hash_caps_later_check.py).
+_CAPPED = [
+    _PS + "Write-Output a.b# ; " + _T,
+    _PS + "Write-Output [int]::MaxValue# ; " + _T,
+    _PS + "Write-Output 'S' $?#; " + _T,                          # K10
+    _PS + "Write-Output 5passed#; " + _T,                         # K12
+]
+
+
+@pytest.mark.parametrize("command", _CAPPED)
+def test_text_hashes_before_the_check_now_cap_it(tmp_path, command):
+    assert _verdict(tmp_path, command, "PowerShell") is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("shape", _SHAPES)

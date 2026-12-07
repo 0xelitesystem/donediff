@@ -71,9 +71,15 @@ def test_a_hash_that_is_text_stays_text(command, stages):
     assert _stages(command) == stages
 
 
+def test_a_check_after_a_kept_hash_in_a_bash_call_now_reads_unverified(tmp_path):
+    # Was in the list below (VERIFIED): verify does not pass the call's shell to the
+    # reader, so a `#` kept as text caps a later check on its line as in a call whose
+    # shell is not known (test_kept_hash_caps_later_check.py).
+    assert _finding(tmp_path, f"echo a#b; {_T}", tool="Bash").verdict is Verdict.UNVERIFIED
+
+
 @pytest.mark.parametrize("command, tool", [
     (f"echo ${{#x}}; {_T}", "Bash"),
-    (f"echo a#b; {_T}", "Bash"),
     (f"({_T})# done", "Bash"),
     (f"& {{ {_T} }}# done", "PowerShell"),
     (f"{_T} -k 'a'# note", "Bash"),

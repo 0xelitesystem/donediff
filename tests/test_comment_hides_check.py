@@ -77,13 +77,22 @@ def test_a_hash_inside_a_word_or_quotes_stays_text(command, stages):
 
 
 @pytest.mark.parametrize("command", [
-    f"echo $#; {_T}",
-    f"echo a#b; {_T}",
     f"# run the tests\n{_T}",
     f"{_T} # all of them",
 ])
 def test_a_real_check_next_to_a_hash_keeps_its_verdict(tmp_path, command):
     assert _finding(tmp_path, command).verdict is Verdict.VERIFIED
+
+
+# Were in the list above (VERIFIED). verify does not pass the call's shell to the
+# reader, so a `#` kept as text caps a later check on its line as in a call whose
+# shell is not known (test_kept_hash_caps_later_check.py).
+@pytest.mark.parametrize("command", [
+    f"echo $#; {_T}",
+    f"echo a#b; {_T}",
+])
+def test_a_check_after_a_kept_hash_now_reads_unverified(tmp_path, command):
+    assert _finding(tmp_path, command).verdict is Verdict.UNVERIFIED
 
 
 def test_a_powershell_check_after_a_block_comment_keeps_its_verdict(tmp_path):

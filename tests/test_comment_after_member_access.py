@@ -59,13 +59,24 @@ def test_the_check_is_cut_off(command):
 @pytest.mark.parametrize("command, tool", [
     (f"{_T} -k a#b", "Bash"),
     (f"{_T} -k a#b", "PowerShell"),
-    (f"echo 5passed#; {_T}", "Bash"),
-    (f"Write-Output 'S' $?# ; {_T}", "PowerShell"),
-    (f"Write-Output a.b# ; {_T}", "PowerShell"),
 ])
 def test_a_hash_inside_a_plain_word_keeps_the_verdict(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+# Were in the list above (VERIFIED). A `#` kept as text now caps every check after
+# it on its line in a PowerShell call or one whose shell the reader is not told
+# (test_kept_hash_caps_later_check.py); the bash call is read that way while
+# verify does not pass the shell.
+@pytest.mark.parametrize("command, tool", [
+    (f"echo 5passed#; {_T}", "Bash"),
+    (f"Write-Output 'S' $?# ; {_T}", "PowerShell"),
+    (f"Write-Output a.b# ; {_T}", "PowerShell"),
+])
+def test_a_hash_kept_before_the_check_now_caps_it(tmp_path, command, tool):
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.UNVERIFIED
 
 
 def test_long_member_chains_stay_fast():
