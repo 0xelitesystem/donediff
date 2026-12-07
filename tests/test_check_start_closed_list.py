@@ -202,6 +202,8 @@ def test_an_honest_form_off_the_list_with_its_summary_reads_verified(tmp_path, t
 # Forms on the closed list: each keeps VERIFIED with no summary.
 _PLAIN_BASH = [
     _T,
+    f"set +e; {_T}",
+    f"set -o errexit -o nounset; {_T}",
     f"cd src; {_T}",
     f"cd src\n{_T}",
     f"{_T} && echo done",
@@ -233,6 +235,7 @@ _PLAIN_BASH = [
 ]
 _PLAIN_POWERSHELL = [
     _T,
+    f"$ErrorActionPreference = 'Stop'\n{_T}",
     f"Set-Location src; {_T}",
     f"cd src\n{_T}",
     f"$env:CI = 'true'; {_T}",
@@ -256,14 +259,9 @@ def test_a_plain_powershell_sequence_keeps_its_verdict(tmp_path, command):
 
 # Calls this closed list reads as above, which the safe-forms rule
 # (test_only_safe_forms_before_check) caps at UNVERIFIED: the call can change where
-# `python` is found. Known over-strict: `set` with options and PowerShell
-# `$ErrorActionPreference` cannot change that, and the reason is wrong for them.
-# `pushd`, a function and a loop can (a relative PATH entry, a body that sets PATH
+# `python` is found. `pushd`, a function and a loop can (a relative PATH entry, a body that sets PATH
 # or defines `python`).
 _LOOKUP_CAPPED = [
-    pytest.param(_B, f"set +e; {_T}", "", False, id="wrong-reason-set-plus-e"),
-    pytest.param(_B, f"set -o errexit -o nounset; {_T}", "", False, id="wrong-reason-set-long-options"),
-    pytest.param(_P, f"$ErrorActionPreference = 'Stop'\n{_T}", "", False, id="wrong-reason-error-preference"),
     pytest.param(_B, f"pushd src; {_T}", "", False, id="pushd"),
     pytest.param(_B, f"f() {{ echo x; }}; f; {{ {_T}; }}", _SUMMARY, True, id="function-then-group"),
     pytest.param(_B, f"for f in a b; do echo $f; done; {{ {_T}; }}", _SUMMARY, True, id="loop-echo-then-group"),

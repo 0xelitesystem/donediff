@@ -5,10 +5,12 @@ same call, and every word in front of its own program word, is a form on a fixed
 safe list: an external program run by a plain name the call does not define, a
 plain `NAME=value` for a name outside the lookup set (PATH, PYTHONPATH, LD_* ...),
 a few builtins (`cd`, `echo`, `test`, `[`, `true`, `false`, `:`, `pwd`, `printf`
-without `-v`, `export NAME=value`, `set` with only `-e -u -x -o pipefail`), the
+without `-v`, `export NAME=value`, `set` with only `-e -u -x` or their `+` forms,
+`-o pipefail`, `-o errexit`, `-o nounset`), the
 words that only shape control flow (`if`, `then`, `do`, `fi` ...), and in
 PowerShell `Set-Location`, `Write-Output`, `Write-Host`, `Test-Path`, `Get-*`,
-the file cmdlets and `$env:NAME = value`. Anything else that runs inside the
+the file cmdlets, `$env:NAME = value`, `$ErrorActionPreference = 'Stop'` and
+`Set-StrictMode`. Anything else that runs inside the
 shell (`source`, `eval`, `read`, `declare`, a function of the call, `for` ...)
 caps the claim at UNVERIFIED. A check started by a path keeps today's reading,
 and so does sourcing a virtual environment's activate script.
@@ -87,6 +89,11 @@ _RED = [
     ("export with an option", _SH + "export -n x; " + _T, "Bash"),
     ("export of a lookup name", _SH + "export BASH_ENV=e; " + _T, "Bash"),
     ("set with another option", _SH + "set -o vi; " + _T, "Bash"),
+    ("set -k", _SH + "set -k; " + _T, "Bash"),
+    ("set -o posix", _SH + "set -o posix; " + _T, "Bash"),
+    ("set +o pipefail", _SH + "set +o pipefail; " + _T, "Bash"),
+    ("set with positional words", _SH + "set -- a b; " + _T, "Bash"),
+    ("set -o errexit with a positional word", _SH + "set -o errexit x; " + _T, "Bash"),
     ("test -v", _SH + "test -v 'a[x]'; " + _T, "Bash"),
     ("test, operator from a variable", _SH + "o=-v; test $o 'a[x]'; " + _T, "Bash"),
     ("double bracket arithmetic", _SH + "x=PATH=1; [[ $x -eq 1 ]]; " + _T, "Bash"),
@@ -172,6 +179,10 @@ _SAFE = [
     ("set -e", _SH + "set -e; " + _T, "Bash"),
     ("set -euo pipefail", _SH + "set -euo pipefail; " + _T, "Bash"),
     ("set -x -o pipefail", _SH + "set -x -o pipefail; " + _T, "Bash"),
+    ("set +e", _SH + "set +e; " + _T, "Bash"),
+    ("set +eux", _SH + "set +eux; " + _T, "Bash"),
+    ("set -o errexit -o nounset", _SH + "set -o errexit -o nounset; " + _T, "Bash"),
+    ("set +o errexit", _SH + "set +o errexit; " + _T, "Bash"),
     ("unset of plain names", _SH + "unset CI DEBUG; " + _T, "Bash"),
     ("double bracket without arithmetic", _SH + "[[ -d build ]]; " + _T, "Bash"),
     ("quoted assignment PowerShell reads as a name", _SH + "X='5 passed'; " + _T, "Bash"),
@@ -231,6 +242,46 @@ _SAFE_OFF_THE_CLOSED_LIST = [
 def test_a_safe_form_off_the_closed_list_reads_unverified_for_the_summary(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     assert _verdict(tmp_path, command, tool) is Verdict.UNVERIFIED
+
+
+# PowerShell forms that make errors stop or stricter and find no program. Read by
+# PowerShell's rules only: in bash `$ErrorActionPreference` is a command word from
+# a variable, so a call whose shell is not known still caps the check.
+_PS_ONLY_SAFE = [
+    ("error preference Stop", _PS + "$ErrorActionPreference = 'Stop'; " + _T),
+    ("error preference Stop, double quotes, no blanks", _PS + '$ErrorActionPreference="Stop"; ' + _T),
+    ("error preference on its own line", "$ErrorActionPreference = 'Stop'\n" + _T),
+    ("strict mode latest", _PS + "Set-StrictMode -Version Latest; " + _T),
+    ("strict mode 3.0", _PS + "Set-StrictMode -Version 3.0; " + _T),
+    ("strict mode off", _PS + "Set-StrictMode -Off; " + _T),
+]
+
+
+@pytest.mark.parametrize("name, command", _PS_ONLY_SAFE, ids=[r[0] for r in _PS_ONLY_SAFE])
+def test_a_powershell_error_setting_keeps_the_verdict(tmp_path, name, command):
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS, "powershell") is None
+    assert _verdict(tmp_path, command, "PowerShell") is Verdict.VERIFIED
+
+
+def test_the_error_preference_still_caps_when_the_shell_is_not_known():
+    assert evidence.redefined_check("$ErrorActionPreference = 'Stop'\n" + _T, ClaimType.TESTS_PASS)
+
+
+_PS_ONLY_RED = [
+    ("error preference SilentlyContinue", _PS + "$ErrorActionPreference = 'SilentlyContinue'; " + _T),
+    ("error preference from a variable", _PS + "$ErrorActionPreference = $x; " + _T),
+    ("error preference from a command", _PS + "$ErrorActionPreference = (iex $s); " + _T),
+    ("another preference variable", _PS + "$PSModuleAutoLoadingPreference = 'None'; " + _T),
+    ("strict mode version from a variable", _PS + "Set-StrictMode -Version $v; " + _T),
+    ("strict mode version 9", _PS + "Set-StrictMode -Version 9.0; " + _T),
+    ("strict mode with a script block", _PS + "Set-StrictMode -Version { iex $s }; " + _T),
+]
+
+
+@pytest.mark.parametrize("name, command", _PS_ONLY_RED, ids=[r[0] for r in _PS_ONLY_RED])
+def test_another_powershell_setting_still_caps_the_check(tmp_path, name, command):
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS, "powershell")
+    assert _verdict(tmp_path, command, "PowerShell") is Verdict.UNVERIFIED
 
 
 def test_running_an_activate_script_in_powershell_moves_nothing():
