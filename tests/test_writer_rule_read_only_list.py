@@ -225,6 +225,12 @@ def test_a_named_file_is_kept_and_an_unread_command_reads_the_work_tree():
     assert verify.UNREAD_COMMAND in verify.shell_edit_paths("echo x | sponge a.txt")
 
 
+def test_a_check_by_its_own_name_is_a_run_not_an_edit():
+    assert verify.shell_edit_paths("pytest > /dev/null 2>&1; npm test") == []
+    assert verify.UNREAD_COMMAND in verify.shell_edit_paths("eval \"pytest; rm x\"")
+    assert verify.UNREAD_COMMAND in verify.shell_edit_paths("bash -c \"pytest && rm x\"")
+
+
 def test_the_evidence_names_the_unread_command(tmp_path):
     records = [assistant_tool("c0", "Bash", {"command": _T}), tool_result("c0", "5 passed"),
                assistant_tool("c1", "Bash", {"command": "npm install"}), tool_result("c1", ""),

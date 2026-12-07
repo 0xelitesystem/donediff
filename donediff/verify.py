@@ -2017,11 +2017,27 @@ def _ungrouped(stage: str) -> str:
     return stage[start:end]
 
 
+def _plain_check_stage(stage: str) -> bool:
+    """True for a check (pytest, ruff check, tsc ...) started by its own first word:
+    a later run, read as today (a new run; a fixer through fixer_edit_paths), not
+    as an edit. A check inside a wrapper or after a launcher is not one."""
+    if not stage_types(stage) & CHECK_TYPES:
+        return False
+    first = _RAW_WORD.match(stage)
+    name = program(stage)
+    return first is not None and first.group().lower() == name and name not in _RUNS_TEXT
+
+
+# Programs that run text they are given as a command: never a plain check.
+_RUNS_TEXT = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "pwsh", "powershell", "cmd",
+                        "iex", "invoke-expression", "invoke-command", "icm", "xargs"})
+
+
 def _unread_stage(stage: str, shell: str | None) -> bool:
     """True when a stage may change a file no reader names: not read-only under
     the call's shell, or under either shell when it is not known."""
     stage = stage.strip()
-    if not stage:
+    if not stage or _plain_check_stage(stage):
         return False
     readings = (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True)
     return not all(_stage_read_only(stage, ps, shell) for ps in readings)
