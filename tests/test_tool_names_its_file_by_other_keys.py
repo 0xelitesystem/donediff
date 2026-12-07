@@ -1,9 +1,8 @@
 """A tool that names its file by `path`, `paths`, `filePath` or `destination` names it.
 
 The engine kept only `file_path` from a tool's input, so a write through an MCP tool
-(`mcp__filesystem__write_file` with `path`) read as an edit of the whole work tree, and
-another tool off the read-only list that names its file by one of these keys was no edit
-at all. Now the keys are kept: such a call after a passing check makes the claim STALE
+(`mcp__filesystem__write_file` with `path`) read as an edit of the whole work tree.
+Now the keys are kept: such a call after a passing check makes the claim STALE
 and the reason names the file. A value that is not a plain path (a list where one path
 is meant, a number, a blank) keeps the whole-tree reading. `target` is not read: no tool
 that sends it is known.
@@ -55,14 +54,14 @@ def test_every_path_in_paths_is_named(tmp_path):
     assert "app.py" in finding.evidence and "lib.py" in finding.evidence
 
 
-# A tool off the read-only list that is not an MCP tool was no edit when it named its file
-# by one of these keys: it is one now.
+# The keys only name the file of a call that is already an edit (an MCP tool off the
+# read-only list). Another tool that names its file only by one of them keeps today's
+# reading (no edit): making it one is a separate rule (a Goose text_editor view sends
+# `path` and only reads).
 @pytest.mark.parametrize("tool_input", [{"path": _APP, "content": "x"}, {"filePath": _APP},
                                         {"destination": _APP}, {"paths": [_APP]}])
-def test_another_writer_naming_its_file_is_an_edit(tmp_path, tool_input):
-    finding = _finding(tmp_path, "insert_content", tool_input)
-    assert finding.verdict is Verdict.STALE
-    assert "app.py" in finding.evidence
+def test_another_tool_naming_its_file_by_these_keys_keeps_todays_reading(tmp_path, tool_input):
+    assert _finding(tmp_path, "insert_content", tool_input).verdict is Verdict.VERIFIED
 
 
 # Not a plain path: the whole-tree reading stays (never VERIFIED).

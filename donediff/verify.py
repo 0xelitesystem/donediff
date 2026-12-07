@@ -490,11 +490,10 @@ class Timeline:
             if event.is_file_edit():
                 edits.append((key, event))
             elif event.tool_action == OTHER and not read_only_tool(event.tool_name) and (
-                    event.file_path or event.tool_name.lower().startswith("mcp__")
-                    or tool_paths(event) is not None):
+                    event.file_path or event.tool_name.lower().startswith("mcp__")):
                 # A tool off the read-only list that names a file, or an MCP tool:
-                # an edit for staleness, not for "done". A file named by another
-                # key (path, filePath ...) is named; else the whole work tree.
+                # an edit for staleness, not for "done". An MCP tool's file named
+                # by another key (path, filePath ...) is named; else the whole tree.
                 named = [] if event.file_path else (tool_paths(event) or [])
                 tool_edits.extend((key, _shell_edit(event, path)) for path in named)
                 if not named:
