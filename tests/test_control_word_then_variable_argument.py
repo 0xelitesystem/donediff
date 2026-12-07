@@ -72,7 +72,8 @@ def test_variable_argument_after_control_word_keeps_the_verdict(tmp_path, comman
     "while read l; do printf '%s' \"$l\"; done < list.txt; " + _T,
 ])
 def test_a_loop_head_or_read_before_the_check_now_caps_it(tmp_path, command):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    # Was None: the closed list of forms that always start a check refuses both: a reason now.
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is not None
     assert _verdict(tmp_path, _SH + command) is Verdict.UNVERIFIED
 
 

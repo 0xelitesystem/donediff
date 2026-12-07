@@ -89,6 +89,13 @@ def test_a_check_after_a_kept_hash_in_a_bash_call_now_reads_unverified(tmp_path)
     assert _finding(tmp_path, f"echo a#b; {_T}", tool="Bash").verdict is Verdict.UNVERIFIED
 
 
+# Was VERIFIED with no summary: `${#x}` is off the closed list of forms that always
+# start a check.
+_UNVERIFIED_REAL_CHECK_NEXT_TO_SUCH_A_HASH = frozenset({
+    f"echo ${{#x}}; {_T}",
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f"echo ${{#x}}; {_T}", "Bash"),
     (f"{_T} -k 'a'# note", "PowerShell"),
@@ -97,7 +104,8 @@ def test_a_check_after_a_kept_hash_in_a_bash_call_now_reads_unverified(tmp_path)
     (f"{_T}", "PowerShell"),
 ])
 def test_a_real_check_next_to_such_a_hash_keeps_its_verdict(tmp_path, command, tool):
-    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+    assert _finding(tmp_path, command, tool=tool).verdict is (
+        Verdict.UNVERIFIED if command in _UNVERIFIED_REAL_CHECK_NEXT_TO_SUCH_A_HASH else Verdict.VERIFIED)
 
 
 @pytest.mark.parametrize("text", [

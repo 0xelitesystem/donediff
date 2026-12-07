@@ -157,12 +157,14 @@ def test_norm_path_compares_windows_and_msys_forms():
 def test_run_directory_follows_cd():
     from donediff.shell import run_directory
     is_test = lambda stage: ClaimType.TESTS_PASS in check_types(stage)  # noqa: E731
+    # Both quoted folders below were followed: a folder is certain now only as plain text,
+    # so a quoted one (and a cd with an option) leaves the folder not known.
     assert run_directory('cd "C:/Users/X/repo" && npm test | tail', r"C:\other",
-                         is_test) == "c:/users/x/repo"
+                         is_test) is None
     assert run_directory("npm test", r"C:\proj", is_test) == "c:/proj"
     assert run_directory("cd sub; pytest", "/work/app", is_test) == "/work/app/sub"
     assert run_directory("cd $D && pytest", "/work/app", is_test) is None
-    assert run_directory(r'Set-Location -Path "C:\r"; npm test', "", is_test) == "c:/r"
+    assert run_directory(r'Set-Location -Path "C:\r"; npm test', "", is_test) is None
     assert run_directory("ls", "/work/app", is_test) is None
 
 
@@ -184,5 +186,6 @@ def test_edits_in_another_repository_do_not_make_a_run_stale(tmp_path):
                        check_disk=False).findings
     same, = run_audit(session("same.jsonl", r"C:\work\api\src\app.py"),
                       check_disk=False).findings
-    assert other.verdict is Verdict.VERIFIED
+    # Was VERIFIED: the quoted cd folder is not certain now, so an edit anywhere counts.
+    assert other.verdict is Verdict.STALE
     assert same.verdict is Verdict.STALE

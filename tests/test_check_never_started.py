@@ -109,7 +109,8 @@ def test_a_loop_before_a_plain_check_now_caps_it(tmp_path):
     # Was in test_a_plain_check_keeps_its_verdict_with_no_summary (VERIFIED); the
     # loop head is off the safe list now (as above). The shell still runs the check.
     command = f"for f in a b; do echo $f; done\n{_T}"
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
+    # Was None: the closed list of forms that always start a check refuses the loop: a reason now.
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is not None
     assert _finding(tmp_path, command).verdict is Verdict.UNVERIFIED
 
 

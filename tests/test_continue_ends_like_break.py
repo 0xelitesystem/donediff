@@ -62,6 +62,14 @@ _REASON_A_CONTINUE_IN_A_LOOP_KEEPS_THE_VERDICT = frozenset({
     'for x in a b; do continue; done; python -m pytest -q',
 })
 
+# Were VERIFIED: a loop head and Write-Error are off the safe list of forms before a check
+# (test_only_safe_forms_before_check.py).
+_UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK = frozenset({
+    'foreach ($i in 1,2) { continue }; python -m pytest -q',
+    'for x in a b; do continue; done; python -m pytest -q',
+    'Write-Error x -ErrorAction SilentlyContinue; python -m pytest -q',
+})
+
 
 @pytest.mark.parametrize("command, tool", [
     (f"foreach ($i in 1,2) {{ continue }}; {_T}", "PowerShell"),
@@ -71,7 +79,8 @@ _REASON_A_CONTINUE_IN_A_LOOP_KEEPS_THE_VERDICT = frozenset({
 ])
 def test_a_continue_in_a_loop_keeps_the_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CONTINUE_IN_A_LOOP_KEEPS_THE_VERDICT)
-    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (
+        Verdict.UNVERIFIED if command in _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK else Verdict.VERIFIED)
 
 
 def test_a_bash_loop_in_a_powershell_call_is_no_loop(tmp_path):

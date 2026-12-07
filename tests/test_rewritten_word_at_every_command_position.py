@@ -136,8 +136,11 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
     (f"function Get-Thing {{ 'x' }}; {_T}", "PowerShell"),
 ])
 def test_forms_off_the_safe_list_now_cap_the_check(tmp_path, command, tool):
-    assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
-                                  powershell=tool == "PowerShell") is None
+    # Was None for all: the closed list of forms that always start a check refuses
+    # all but `$x = 1` (the same inputs as in _REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT).
+    assert (evidence.skipped_check(command, ClaimType.TESTS_PASS,
+                                   powershell=tool == "PowerShell") is None) is (
+        command not in _REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT)
     assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
                     tool).verdict is Verdict.UNVERIFIED
 

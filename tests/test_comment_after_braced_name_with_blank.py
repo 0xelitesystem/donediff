@@ -59,7 +59,9 @@ _KEEP = [
     ("PowerShell", _PS + "Write-Output $s?.Length# ; " + _T, Verdict.UNVERIFIED),  # M19
     ("PowerShell", _PS + "Write-Output ${s}.a.b# ; " + _T, Verdict.UNVERIFIED),    # M20
     ("PowerShell", _PS + "Write-Output ${s}.a<# ; " + _T + " #>", Verdict.UNVERIFIED),  # M21
-    ("PowerShell", _PS + "Write-Output ${a b} ; " + _T, Verdict.VERIFIED),
+    # Was VERIFIED: `${a b}` before the check is off the closed list of forms that
+    # always start a check, and another command printed the summary.
+    ("PowerShell", _PS + "Write-Output ${a b} ; " + _T, Verdict.UNVERIFIED),
 ]
 
 

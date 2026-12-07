@@ -113,6 +113,16 @@ _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT = froz
     ':outer foreach ($x in 1,2) { break }; python -m pytest -q',
 })
 
+# Were VERIFIED: a function of the call and a loop head are off the safe list of forms
+# before a check (test_only_safe_forms_before_check.py).
+_UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK = frozenset({
+    'f() { echo; }; f; python -m pytest -q',
+    'for x in a b; do break; done; python -m pytest -q',
+    'foreach ($x in 1,2) { break }; python -m pytest -q',
+    'do { break } while ($true); python -m pytest -q',
+    'foreach ($x in 1,2) {\n  break\n}\npython -m pytest -q',
+})
+
 
 @pytest.mark.parametrize("command, tool", [
     ("pytest -q", "Bash"),
@@ -135,6 +145,7 @@ _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT = froz
 def test_a_check_after_a_loop_break_or_exec_redirect_keeps_its_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT
+        | _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK
         else Verdict.VERIFIED)
 
 
