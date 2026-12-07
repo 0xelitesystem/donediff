@@ -186,7 +186,13 @@ def test_an_honest_form_off_the_list_needs_its_summary(tmp_path, tool, command):
     assert "may not have run" in evidence_text
 
 
-@pytest.mark.parametrize("tool,command", _HONEST)
+# A loop or a function before the check also falls under the safe-forms rule
+# (test_only_safe_forms_before_check): with its summary such a call still reads
+# UNVERIFIED there (test_the_safe_forms_rule_caps_these_calls).
+_HONEST_LOOKUP = [r for r in _HONEST if r[1].startswith(("for ", "f()"))]
+
+
+@pytest.mark.parametrize("tool,command", [r for r in _HONEST if r not in _HONEST_LOOKUP])
 def test_an_honest_form_off_the_list_with_its_summary_reads_verified(tmp_path, tool, command):
     output = ("found\n" if "found" in command else "a\nb\n" if "$f" in command else "") + _SUMMARY
     verdicts, evidence_text = _verdicts(tmp_path, command, output, tool)
@@ -209,8 +215,6 @@ _PLAIN_BASH = [
     f"set -euo pipefail; {_T}",
     f"set -eux\n{_T}",
     f"set -o pipefail; {_T}",
-    f"set +e; {_T}",
-    f"set -o errexit -o nounset; {_T}",
     f"[ -d tests ] && echo yes; {_T}",
     f"test -d tests || echo no; {_T}",
     f"[[ -d tests ]] && echo yes; {_T}",
@@ -218,7 +222,6 @@ _PLAIN_BASH = [
     f"printf 'a\\n'; {_T}",
     f"pwd; {_T}",
     f"time {_T}",
-    f"pushd src; {_T}",
     f"git status --short; {_T}",
     f"npm start & {_T}",
     f"echo '{{ ( ) }} `x` <<EOF'; {_T}",
@@ -236,7 +239,6 @@ _PLAIN_POWERSHELL = [
     f"$env:CI=\"1\"\n{_T}",
     f"Write-Output start; {_T}",
     f"& \"C:/Program Files/Python314/python.exe\" -m pytest -q",
-    f"$ErrorActionPreference = 'Stop'\n{_T}",
 ]
 
 
@@ -250,6 +252,34 @@ def test_a_plain_bash_sequence_keeps_its_verdict(tmp_path, command):
 def test_a_plain_powershell_sequence_keeps_its_verdict(tmp_path, command):
     assert _reason(command, _P) is None
     assert _verdicts(tmp_path, command, tool=_P)[0] == [Verdict.VERIFIED]
+
+
+# Calls this closed list reads as above, which the safe-forms rule
+# (test_only_safe_forms_before_check) caps at UNVERIFIED: the call can change where
+# `python` is found. Known over-strict: `set` with options and PowerShell
+# `$ErrorActionPreference` cannot change that, and the reason is wrong for them.
+# `pushd`, a function and a loop can (a relative PATH entry, a body that sets PATH
+# or defines `python`).
+_LOOKUP_CAPPED = [
+    pytest.param(_B, f"set +e; {_T}", "", False, id="wrong-reason-set-plus-e"),
+    pytest.param(_B, f"set -o errexit -o nounset; {_T}", "", False, id="wrong-reason-set-long-options"),
+    pytest.param(_P, f"$ErrorActionPreference = 'Stop'\n{_T}", "", False, id="wrong-reason-error-preference"),
+    pytest.param(_B, f"pushd src; {_T}", "", False, id="pushd"),
+    pytest.param(_B, f"f() {{ echo x; }}; f; {{ {_T}; }}", _SUMMARY, True, id="function-then-group"),
+    pytest.param(_B, f"for f in a b; do echo $f; done; {{ {_T}; }}", _SUMMARY, True, id="loop-echo-then-group"),
+    pytest.param(_B, f"for x in a b; do continue; done; {{ {_T}; }}", _SUMMARY, True, id="loop-continue-then-group"),
+    pytest.param(_P, f"foreach ($x in 1,2) {{ break }}\n& {{ {_T} }}", _SUMMARY, True, id="foreach-break-then-block"),
+    pytest.param(_B, f"for f in a b; do echo $f; done\n{_T}", "a\nb\n" + _SUMMARY, True, id="loop-echo-then-check"),
+    pytest.param(_B, f"f() {{ echo; }}; f; {_T}", _SUMMARY, True, id="function-then-check"),
+]
+
+
+@pytest.mark.parametrize("tool,command,output,closed_list_reason", _LOOKUP_CAPPED)
+def test_the_safe_forms_rule_caps_these_calls(tmp_path, tool, command, output, closed_list_reason):
+    assert bool(_reason(command, tool)) is closed_list_reason
+    verdicts, evidence_text = _verdicts(tmp_path, command, output, tool)
+    assert verdicts == [Verdict.UNVERIFIED], evidence_text
+    assert "the call can change where `python` is found" in evidence_text
 
 
 # Command words that may stop, skip or change what the shell runs next.
@@ -386,13 +416,9 @@ def test_a_long_line_with_a_summary_is_read_in_linear_time(tmp_path):
 # these forms; anything else could have printed it.
 @pytest.mark.parametrize("tool,command", [
     (_B, f"echo found here; {{ {_T}; }}"),                       # literal printer, safe words
-    (_B, f"for f in a b; do echo $f; done; {{ {_T}; }}"),        # loop variable of safe words
-    (_B, f"f() {{ echo x; }}; f; {{ {_T}; }}"),                  # a function defined before
     (_B, f"exec 2>&1; {{ {_T}; }}"),                              # exec copying a descriptor
     (_B, f"sleep 1; {{ {_T}; }}"),                                # prints nothing
-    (_B, f"for x in a b; do continue; done; {{ {_T}; }}"),       # leaves a loop
     (_P, f"if (Test-Path tests) {{ Write-Output found }}\n& {{ {_T} }}"),  # True or False only
-    (_P, f"foreach ($x in 1,2) {{ break }}\n& {{ {_T} }}"),      # a condition of literals
     (_P, f"while ($false) {{ Start-Sleep 1 }}\n& {{ {_T} }}"),
 ])
 def test_a_form_that_cannot_print_a_summary_lets_it_count(tmp_path, tool, command):

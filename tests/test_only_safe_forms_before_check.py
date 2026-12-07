@@ -98,7 +98,7 @@ _RED = [
     ("lookup name through env", "env LD_PRELOAD=./e.so " + _T, "Bash"),
     ("array element assignment", _SH + "a[PATH=1]=x; " + _T, "Bash"),
     ("compound value with a subscript", _SH + "a=([PATH=1]=x); " + _T, "Bash"),
-    ("PATH inside a shell wrapper", "bash -c \"PATH=e:$PATH " + _T + "\"", "Bash"),
+    ("PATH inside a single-quoted shell wrapper", "bash -c 'PATH=e:$PATH " + _T + "'", "Bash"),
     ("LD_ prefix inside a shell wrapper", "bash -c \"LD_PRELOAD=./e.so " + _T + "\"", "Bash"),
     ("Import-Module", _PS + "Import-Module ./m.psm1; " + _T, "PowerShell"),
     ("dot-source", _PS + ". ./x.ps1; " + _T, "PowerShell"),
@@ -121,6 +121,20 @@ _RED = [
 def test_a_form_off_the_safe_list_caps_the_check(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
     assert _verdict(tmp_path, command, tool) is Verdict.UNVERIFIED
+
+
+def test_a_double_quoted_wrapper_script_with_an_expansion_is_not_read(tmp_path):
+    # The script word is not plain text, so the check inside it is not read at all;
+    # the claim stays UNVERIFIED for that reason, not by this rule.
+    command = "bash -c \"PATH=e:$PATH " + _T + "\""
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", "Bash", {"command": command}),
+        tool_result("t1", _SUM),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    (finding,) = result.findings
+    assert finding.verdict is Verdict.UNVERIFIED
+    assert "no command that could back this claim was run before it" in finding.evidence
 
 
 # Controls of the probe rows that the rule moves on purpose: `printf -v` and a
@@ -160,20 +174,8 @@ _SAFE = [
     ("set -x -o pipefail", _SH + "set -x -o pipefail; " + _T, "Bash"),
     ("unset of plain names", _SH + "unset CI DEBUG; " + _T, "Bash"),
     ("double bracket without arithmetic", _SH + "[[ -d build ]]; " + _T, "Bash"),
-    ("break in a loop", _SH + "while true; do break; done; " + _T, "Bash"),
-    ("continue in a loop", _SH + "until true; do continue; done; " + _T, "Bash"),
-    ("exec with redirections only", _SH + "exec 2>&1; " + _T, "Bash"),
-    ("exec before the check", _SH + "exec " + _T, "Bash"),
     ("quoted assignment PowerShell reads as a name", _SH + "X='5 passed'; " + _T, "Bash"),
-    ("PowerShell condition and blocks", _PS + "if ($true) { Write-Output x } else { }; " + _T, "PowerShell"),
-    ("PowerShell try, catch, finally", _PS + "try { } catch { } finally { }; " + _T, "PowerShell"),
-    ("PowerShell break in a while", _PS + "while ($true) { break }; " + _T, "PowerShell"),
-    ("if then fi", _SH + "if true; then :; fi; " + _T, "Bash"),
-    ("while do done", _SH + "while false; do :; done; " + _T, "Bash"),
-    ("group", _SH + "{ cd pkg; }; " + _T, "Bash"),
-    ("subshell", _SH + "(cd pkg && git status); " + _T, "Bash"),
     ("time and !", _SH + "time ! false; " + _T, "Bash"),
-    ("case arm", _SH + "case x in x) echo hi;; esac; " + _T, "Bash"),
     ("activate, bin", "source .venv/bin/activate && " + _T, "Bash"),
     ("activate, dot, Scripts", ". venv/Scripts/activate; " + _T, "Bash"),
     ("redirection", _SH + "echo x > out.txt; " + _T, "Bash"),
@@ -191,10 +193,7 @@ _SAFE = [
     ("Start-Sleep", _PS + "Start-Sleep 1; " + _T, "PowerShell"),
     ("rm in a bash call", _SH + "rm -rf build; " + _T, "Bash"),
     ("mkdir in a bash call", _SH + "mkdir -p out; " + _T, "Bash"),
-    ("activate, PowerShell dot-source", ". ./venv/Scripts/Activate.ps1; " + _T, "PowerShell"),
     ("external program with an exe", _PS + "git.exe status; " + _T, "PowerShell"),
-    ("path-started check keeps today's reading", _SH + "source ./env.sh; ./venv/bin/python -m pytest -q",
-     "Bash"),
 ]
 
 
@@ -202,6 +201,36 @@ _SAFE = [
 def test_a_safe_form_keeps_the_verdict(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     assert _verdict(tmp_path, command, tool) is Verdict.VERIFIED
+
+
+# Safe forms for this rule that are off the closed list of forms a check may start
+# after (test_check_start_closed_list): the summary in the output could come from
+# another command of the call (most rows echo one first), so the call reads
+# UNVERIFIED for that reason, and this rule still names nothing.
+_SAFE_OFF_THE_CLOSED_LIST = [
+    ("break in a loop", _SH + "while true; do break; done; " + _T, "Bash"),
+    ("continue in a loop", _SH + "until true; do continue; done; " + _T, "Bash"),
+    ("exec with redirections only", _SH + "exec 2>&1; " + _T, "Bash"),
+    ("exec before the check", _SH + "exec " + _T, "Bash"),
+    ("PowerShell condition and blocks", _PS + "if ($true) { Write-Output x } else { }; " + _T, "PowerShell"),
+    ("PowerShell try, catch, finally", _PS + "try { } catch { } finally { }; " + _T, "PowerShell"),
+    ("PowerShell break in a while", _PS + "while ($true) { break }; " + _T, "PowerShell"),
+    ("if then fi", _SH + "if true; then :; fi; " + _T, "Bash"),
+    ("while do done", _SH + "while false; do :; done; " + _T, "Bash"),
+    ("group", _SH + "{ cd pkg; }; " + _T, "Bash"),
+    ("subshell", _SH + "(cd pkg && git status); " + _T, "Bash"),
+    ("case arm", _SH + "case x in x) echo hi;; esac; " + _T, "Bash"),
+    ("activate, PowerShell dot-source", ". ./venv/Scripts/Activate.ps1; " + _T, "PowerShell"),
+    ("path-started check keeps today's reading", _SH + "source ./env.sh; ./venv/bin/python -m pytest -q",
+     "Bash"),
+]
+
+
+@pytest.mark.parametrize("name, command, tool", _SAFE_OFF_THE_CLOSED_LIST,
+                         ids=[r[0] for r in _SAFE_OFF_THE_CLOSED_LIST])
+def test_a_safe_form_off_the_closed_list_reads_unverified_for_the_summary(tmp_path, name, command, tool):
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
+    assert _verdict(tmp_path, command, tool) is Verdict.UNVERIFIED
 
 
 def test_running_an_activate_script_in_powershell_moves_nothing():
@@ -222,7 +251,8 @@ def test_backslashes_in_an_activate_path_read_as_bash_would_cap():
 
 def test_the_reason_names_the_form_and_the_program():
     why = evidence.redefined_check(_SH + "source ./env.sh; " + _T, ClaimType.TESTS_PASS)
-    assert why == "the call can change where `python` is found (`source` before the check)"
+    assert "the call can change where `python` is found (`source` before the check)" in why
+    assert "the check may not have run (`source` may stop, skip or change what the shell runs next)" in why
 
 
 def test_a_known_shell_reads_its_own_rules_only():
