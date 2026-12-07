@@ -113,7 +113,7 @@ def test_demo_verified_with_real_exit_code(tmp_path, schema):
         (ClaimType.TESTS_PASS, Verdict.STALE), (ClaimType.COMMIT_MADE, Verdict.VERIFIED)]
     run = [e for e in result.session.tool_calls() if e.tool_action == SHELL][0]
     assert run.exit_code == 0 and run.result_seen is True and run.cwd == mk.CWD
-    assert "passed" in by_type(result, ClaimType.TESTS_PASS)[0].evidence
+    assert "passed, but the work tree" in by_type(result, ClaimType.TESTS_PASS)[0].evidence
 
 
 @pytest.mark.parametrize("schema", SCHEMAS)
