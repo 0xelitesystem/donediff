@@ -246,6 +246,44 @@ _READ_ONLY_FLAGS = frozenset({
 _LIST_SUBCOMMAND = frozenset({"vitest", "nextest"})
 # ctest -N lists the tests without running them.
 _CTEST_LIST = frozenset({"-N", "--show-only"})
+# Per runner: its own flags that list, collect, show or clear a cache, or skip the
+# run, and exit without running the tests (fail closed: such a call backs no claim).
+# A flag not listed keeps the reading above. Each entry: flag -> what it does instead.
+_RUNNER_NO_RUN: dict[str, dict[str, str]] = {
+    "pytest": {
+        "--collect-only": "lists the tests", "--co": "lists the tests",
+        "--collectonly": "old spelling of --collect-only",
+        "--cache-show": "prints the cache and exits",
+        "--fixtures": "lists the fixtures", "--funcargs": "old spelling of --fixtures",
+        "--fixtures-per-test": "lists the fixtures per test", "--markers": "lists the markers",
+        "--setup-plan": "shows the setup plan, runs no test",
+        "--setup-only": "runs fixture setup only, no test",
+    },
+    "go test": {
+        "-list": "lists the tests that match", "-c": "builds the test binary, runs nothing",
+        "-n": "prints the commands, runs nothing",
+    },
+    "gradle": {"-m": "dry run", "--dry-run": "dry run"},
+    "dotnet test": {"-t": "lists the tests", "--list-tests": "lists the tests"},
+    "tox": {
+        "--notest": "skips the test commands", "-l": "lists the environments",
+        "--listenvs": "lists the environments", "-a": "lists all environments",
+        "--listenvs-all": "lists all environments", "--showconfig": "prints the config",
+    },
+    "jest": {
+        "--clearCache": "clears the cache and exits", "--clear-cache": "clears the cache and exits",
+        "--listTests": "lists the tests", "--list-tests": "lists the tests",
+        "--showConfig": "prints the config", "--show-config": "prints the config",
+    },
+}
+# Other names for a runner in the table.
+_RUNNER_ALIASES = {"py.test": "pytest", "gradlew": "gradle"}
+# Runners that read a long flag cut short (argparse): `--cache-sh` is --cache-show.
+_RUNNER_PREFIX_FLAGS = frozenset({"pytest", "tox"})
+# Go's flag package reads `--list` as -list.
+_RUNNER_GO_FLAGS = frozenset({"go test"})
+# Launchers whose next plain word is the runner (`npx jest`, `pnpm exec jest`).
+_RUNNER_LAUNCHERS = frozenset({"npx", "pnpx", "yarn", "pnpm", "bun", "bunx"})
 # Option variables that change what a runner does without showing in its argv.
 _OPTION_ENV = re.compile(
     r"(?:\$env:)?\b(?:PYTEST_ADDOPTS|MAVEN_OPTS|MAVEN_ARGS|GRADLE_OPTS|NODE_OPTIONS)"
@@ -286,9 +324,52 @@ _WAIT_FOR_JOB = re.compile(r"^wait\s+(?:\$!|\$\{!\}|%[%+1]|-n)\s*$", re.IGNORECA
 _BLOCK_CLOSERS = frozenset({"done", "fi", "esac", "}", ")", "end"})
 
 
+def _runner_and_args(words: list[str]) -> tuple[str | None, list[str]]:
+    """The runner a normalised stage starts, as a _RUNNER_NO_RUN key, and its words."""
+    if not words:
+        return None, []
+    head, rest = re.split(r"[\\/]", words[0])[-1].lower(), words[1:]
+    if head == "python" and len(rest) >= 2 and rest[0] == "-m":
+        head, rest = rest[1].lower(), rest[2:]
+    elif head in _RUNNER_LAUNCHERS:
+        i = 0
+        while i < len(rest) and (rest[i].startswith("-") or rest[i] in ("run", "exec", "x", "dlx")):
+            i += 1
+        if i == len(rest):
+            return None, []
+        head, rest = re.split(r"[\\/]", rest[i])[-1].lower(), rest[i + 1:]
+    elif head in ("go", "dotnet") and rest:
+        head, rest = f"{head} {rest[0].lower()}", rest[1:]
+    head = _RUNNER_ALIASES.get(head, head)
+    return (head, rest) if head in _RUNNER_NO_RUN else (None, [])
+
+
+def _runner_skips(words: list[str]) -> bool:
+    """True when the runner's own flag (_RUNNER_NO_RUN) lists, shows, clears or skips
+    instead of running: exact, with `=value`, Go's `--flag`, or a long flag cut short
+    where the runner reads one."""
+    runner, args = _runner_and_args(words)
+    if runner is None:
+        return False
+    table = _RUNNER_NO_RUN[runner]
+    longs = [f for f in table if f.startswith("--")]
+    for arg in args:
+        name = arg.split("=", 1)[0]
+        if runner in _RUNNER_GO_FLAGS and name.startswith("--"):
+            name = name[1:]
+        if name in table:
+            return True
+        if runner in _RUNNER_PREFIX_FLAGS and name.startswith("--") and len(name) >= 4 \
+                and any(f.startswith(name) for f in longs):
+            return True
+    return False
+
+
 def _read_only(norm: str) -> bool:
     words = [w.strip("\"'") for w in norm.split()]
     if any(w in _READ_ONLY_FLAGS for w in words[1:]):
+        return True
+    if _runner_skips(words):
         return True
     # npm takes any unambiguous prefix of --if-present (`--if`, `--if-pres`, `--if-presen=true`);
     # any value but false or 0 is the flag (fail closed).
@@ -328,7 +409,8 @@ def _env_read_only(text: str) -> bool:
     """True when an option variable set in `text` (PYTEST_ADDOPTS=--co ...)
     holds a flag that makes the runner list or skip instead of run."""
     return bool(_NPM_IF_PRESENT.search(text)) or any(
-        _read_only("x " + m.group(1).strip("\"'")) for m in _OPTION_ENV.finditer(text))
+        _read_only(("pytest " if "PYTEST_ADDOPTS" in m.group(0).upper() else "x ")
+                   + m.group(1).strip("\"'")) for m in _OPTION_ENV.finditer(text))
 
 
 def check_types(command: str) -> frozenset[ClaimType]:
