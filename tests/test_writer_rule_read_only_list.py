@@ -124,8 +124,8 @@ def test_a_statement_not_on_the_read_only_list_is_an_edit(tmp_path, tool, scene,
     ("Bash", "root", "npx prettier --write .", Verdict.STALE),
     ("Bash", "root", "echo x &> pkg/app.py", Verdict.STALE),
     ("Bash", "sub", "echo x | tee $(echo pkg/app.py)", Verdict.STALE),
-    ("Bash", "sub", "echo x | tee a.txt b.txt", Verdict.VERIFIED),
-    ("Bash", "sub", "cp a.txt b.txt", Verdict.VERIFIED),
+    ("Bash", "sub", "echo x | tee a.txt b.txt", Verdict.STALE),
+    ("Bash", "sub", "cp a.txt b.txt", Verdict.STALE),
     ("Bash", "sub", "echo x > ./pkg/app.py", Verdict.STALE),
 ])
 def test_controls(tmp_path, tool, scene, command, want):

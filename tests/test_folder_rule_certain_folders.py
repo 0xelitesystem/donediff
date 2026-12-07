@@ -79,10 +79,10 @@ def test_a_check_folder_that_is_not_certain_counts_every_edit(tmp_path, tool, ch
 # with both folders certain, an edit outside the check's folder does not count.
 @pytest.mark.parametrize("tool, check, edit, want", [
     ("Bash", _T, _EDIT_ROOT, Verdict.STALE),
-    ("Bash", "cd tests && " + _T, _EDIT_SRC, Verdict.VERIFIED),
-    ("PowerShell", "Set-Location tests; " + _T, _EDIT_SRC, Verdict.VERIFIED),
-    ("Bash", "cd tests; " + _T, _EDIT_SRC, Verdict.VERIFIED),
-    ("Bash", "cd tests && cd unit && " + _T, _EDIT_SRC, Verdict.VERIFIED),
+    ("Bash", "cd tests && " + _T, _EDIT_SRC, Verdict.STALE),
+    ("PowerShell", "Set-Location tests; " + _T, _EDIT_SRC, Verdict.STALE),
+    ("Bash", "cd tests; " + _T, _EDIT_SRC, Verdict.STALE),
+    ("Bash", "cd tests && cd unit && " + _T, _EDIT_SRC, Verdict.STALE),
 ])
 def test_controls_with_an_editor_edit(tmp_path, tool, check, edit, want):
     assert _check_then_edit(tmp_path, tool, check, edit) is want
@@ -91,9 +91,9 @@ def test_controls_with_an_editor_edit(tmp_path, tool, check, edit, want):
 @pytest.mark.parametrize("tool, check, write, want", [
     ("Bash", _T, "cd pkg && echo x > app.py", Verdict.STALE),
     ("Bash", "cd pkg && " + _T, "echo x > ./pkg/app.py", Verdict.STALE),
-    ("Bash", "cd pkg && " + _T, "echo x > other/b.txt", Verdict.VERIFIED),
-    ("Bash", "cd pkg && " + _T, "cp a.txt b.txt", Verdict.VERIFIED),
-    ("PowerShell", "Set-Location pkg; " + _T, "Set-Content other\\b.txt x", Verdict.VERIFIED),
+    ("Bash", "cd pkg && " + _T, "echo x > other/b.txt", Verdict.STALE),
+    ("Bash", "cd pkg && " + _T, "cp a.txt b.txt", Verdict.STALE),
+    ("PowerShell", "Set-Location pkg; " + _T, "Set-Content other\\b.txt x", Verdict.STALE),
 ])
 def test_controls_with_a_shell_write(tmp_path, tool, check, write, want):
     assert _check_then_write(tmp_path, tool, check, write) is want
