@@ -379,3 +379,53 @@ def test_a_long_line_with_a_summary_is_read_in_linear_time(tmp_path):
     verdicts, _ = _verdicts(tmp_path, command, "found\n" + _SUMMARY)
     assert time.perf_counter() - started < 10
     assert verdicts == [Verdict.VERIFIED]
+
+
+# The summary test's safe list (verify._stage_prints_no_summary): for a check off the
+# closed list, a summary in the output counts when every other statement is one of
+# these forms; anything else could have printed it.
+@pytest.mark.parametrize("tool,command", [
+    (_B, f"echo found here; {{ {_T}; }}"),                       # literal printer, safe words
+    (_B, f"for f in a b; do echo $f; done; {{ {_T}; }}"),        # loop variable of safe words
+    (_B, f"f() {{ echo x; }}; f; {{ {_T}; }}"),                  # a function defined before
+    (_B, f"exec 2>&1; {{ {_T}; }}"),                              # exec copying a descriptor
+    (_B, f"sleep 1; {{ {_T}; }}"),                                # prints nothing
+    (_B, f"for x in a b; do continue; done; {{ {_T}; }}"),       # leaves a loop
+    (_P, f"if (Test-Path tests) {{ Write-Output found }}\n& {{ {_T} }}"),  # True or False only
+    (_P, f"foreach ($x in 1,2) {{ break }}\n& {{ {_T} }}"),      # a condition of literals
+    (_P, f"while ($false) {{ Start-Sleep 1 }}\n& {{ {_T} }}"),
+])
+def test_a_form_that_cannot_print_a_summary_lets_it_count(tmp_path, tool, command):
+    assert _reason(command, tool)
+    verdicts, evidence_text = _verdicts(tmp_path, command, _SUMMARY, tool)
+    assert verdicts == [Verdict.VERIFIED], evidence_text
+
+
+@pytest.mark.parametrize("tool,command", [
+    (_B, f"echo ok; {{ {_T}; }}"),                                # a pass marker word
+    (_B, f"echo 5; {{ {_T}; }}"),                                 # a digit
+    (_B, f"echo -e x; {{ {_T}; }}"),                              # an option
+    (_B, f"echo $x; {{ {_T}; }}"),                                # a variable not set here
+    (_B, f"echo passed; {{ {_T}; }}"),
+    (_B, f"echo *; {{ {_T}; }}"),                                 # file names
+    (_B, f"f; f() {{ echo x; }}; {{ {_T}; }}"),                  # called before it is defined
+    (_B, f"for f in a b; do echo $f; done; f=5; {{ {_T}; }}"),   # the variable set again
+    (_B, f"for f in 1 2; do echo $f; done; {{ {_T}; }}"),        # the loop holds digits
+    (_B, f"exec >log.txt; {{ {_T}; }}"),                          # output moved away
+    (_B, f"cat summary.txt; {{ {_T}; }}"),
+    (_B, f"{{ {_T}; }} | echo '{_SUMMARY}'"),                     # a printer after the check
+    (_B, f"{{ {_T}; }} | grep passed"),                           # not a verbatim filter
+    (_P, f"if (Get-Content s.txt) {{ }}\n& {{ {_T} }}"),
+    (_P, f"switch (1) {{ 1 {{ break }} }}\n& {{ {_T} }}"),        # a bare number prints
+])
+def test_a_form_that_could_print_a_summary_keeps_it_from_counting(tmp_path, tool, command):
+    assert _reason(command, tool)
+    verdicts, evidence_text = _verdicts(tmp_path, command, _SUMMARY, tool)
+    assert verdicts == [Verdict.UNVERIFIED], evidence_text
+
+
+def test_a_listed_shape_keeps_the_narrow_summary_test(tmp_path):
+    # An exit word or an untaken branch is a listed shape: only _quiet_statement forms
+    # let a summary count there, as before.
+    assert _verdicts(tmp_path, f"echo found; if false; then {_T}; fi", _SUMMARY)[0] == [Verdict.UNVERIFIED]
+    assert _verdicts(tmp_path, f"echo break; {_T}", _SUMMARY)[0] == [Verdict.UNVERIFIED]

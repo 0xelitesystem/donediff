@@ -296,6 +296,13 @@ _FUNC_HEADER = re.compile(r"(?<![\w-])(?:function[ \t]+([A-Za-z_][\w-]*+)(?:[ \t
 _LOOP_HEAD = re.compile(r"(?<![\w-])for[ \t]+([A-Za-z_]\w*+)[ \t]+in[ \t]+([^;\n]*)")
 _PIECE_WORD = re.compile(r"""(?:'[^']*'|"[^"]*"|[^\s'"])+""")
 _VAR_WORD = re.compile(r"\"?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})\"?")
+# Print nothing: leave a loop, or wait.
+_SILENT_WORDS = frozenset({"break", "continue", "sleep", "start-sleep"})
+# A PowerShell condition or loop list in the ( ) after these words is read, not printed,
+# when it holds only variables, literals, operators, commas and `in`.
+_CONDITION_HEADS = frozenset({"foreach", "for", "while", "until", "if", "elseif", "switch"})
+_CONDITION_PIECE = re.compile(
+    r"(?:\$\w++|\$\{\w++\}|\d++|-\w++|'[^']*+'|\"[^\"$`]*+\"|in\b|[,!\s])*+")
 _MAX_LOOP_HEADS = 20  # loop variables followed per call; past that, none is
 
 
@@ -353,7 +360,7 @@ def _piece_prints_no_summary(piece: str, loops: dict[str, bool], funcs: dict[str
     name = words[0].lower()
     if funcs.get(name, at) < at:
         return True  # a function this call defined before: its body is read as pieces too
-    if name in _BOOLEAN_PRINTERS:
+    if name in _BOOLEAN_PRINTERS or name in _SILENT_WORDS:
         return True
     if name == "exec":
         return all(_FD_COPY.fullmatch(w) for w in words[1:])
@@ -381,7 +388,14 @@ def _stage_prints_no_summary(stage: str, loops: dict[str, bool], funcs: dict[str
     if re.search(r"[$@<>]\(|`", stage):
         return False
     text = _FUNC_HEADER.sub(" ", stage)
-    return all(_piece_prints_no_summary(p, loops, funcs, at) for p in _pieces(text))
+    head = ""  # the last word of the piece before, for a condition in ( )
+    for piece in _pieces(text):
+        if not (head in _CONDITION_HEADS and _CONDITION_PIECE.fullmatch(piece)) \
+                and not _piece_prints_no_summary(piece, loops, funcs, at):
+            return False
+        words = piece.split()
+        head = words[-1].lower() if words else ""
+    return True
 
 
 def _not_started(run: Event, kind: ClaimType | None) -> str | None:
