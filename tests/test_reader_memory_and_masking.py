@@ -492,7 +492,7 @@ _READERS_I4 = [(_goose_session, "tool"), (_goose_session, "text_editor"),
 def test_unmodelled_tool_keeps_only_read_keys(tmp_path, make, where):
     reader, path = make(tmp_path, 1, where, _UNMODELLED)
     calls = reader.parse(path).tool_calls()
-    view = {"command": "view"} if where == "text_editor" else {}  # "command" is a read key
+    view = {"command": "view", "path": "a.py"} if where == "text_editor" else {}  # "command" is a read key
     assert len(calls) == 1 and calls[0].tool_input == {**view, "file_path": "notes.md"}
 
 
@@ -503,5 +503,5 @@ def test_padding_in_an_unmodelled_tool_is_not_kept(tmp_path, make, where):
     session, kept = _kept(reader, path)
     assert len(session.tool_calls()) == 8
     assert kept < 2 * 1024 * 1024, kept  # 8 held pads were ~30 MB
-    view = {"command": "view"} if where == "text_editor" else {}
+    view = {"command": "view", "path": "a.py"} if where == "text_editor" else {}
     assert all(e.tool_input == view for e in session.tool_calls())
