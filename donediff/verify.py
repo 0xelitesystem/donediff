@@ -51,7 +51,8 @@ from .evidence import (
 )
 from .gitstate import GitError, GitRepo
 from .models import (
-    EDIT, MULTI_EDIT, NOTEBOOK_EDIT, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session, Source, Verdict,
+    EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
+    Source, Verdict, read_only_tool,
 )
 from .parser import epoch
 from .redact import redact_secrets
@@ -343,6 +344,7 @@ class Timeline:
         edits: list[tuple[tuple, Event]] = []
         rewound: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         shells: list[tuple[tuple, Event]] = []
+        tool_edits: list[tuple[tuple, Event]] = []
         for key, event in self._all_tool_calls():
             for claim_type in event.check_types:
                 # A rewound run is never evidence for a claim, only a cap on one.
@@ -350,6 +352,12 @@ class Timeline:
                     claim_type, []).append((key, event))
             if event.is_file_edit():
                 edits.append((key, event))
+            elif event.tool_action == OTHER and not read_only_tool(event.tool_name) and (
+                    event.file_path or event.tool_name.lower().startswith("mcp__")):
+                # A tool off the read-only list that names a file, or an MCP tool
+                # (no path is kept for it): an edit for staleness, not for "done".
+                tool_edits.append((key, event if event.file_path
+                                   else _shell_edit(event, UNREAD_TOOL)))
             if event.command:
                 shells.append((key, event))
         shells.sort(key=lambda pair: pair[0])
@@ -368,7 +376,8 @@ class Timeline:
         # check's own call only writes after its last check statement count,
         # keyed just after the run: `pytest > log.txt` changes no code, but
         # `pytest && echo x > app.py` changes app.py after the tests passed.
-        changes = list(edits)
+        changes = list(edits) + tool_edits
+        self._not_for_done = {id(e) for _, e in tool_edits}
         per_kind: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         for key, event in shells:
             if not event.check_types & CHECK_TYPES:
@@ -494,7 +503,7 @@ class Timeline:
         """last_edit, leaving out the commands off the read-only list
         (UNREAD_COMMAND): those alone are no edit for "done"."""
         for i in range(bisect.bisect_left(self._change_keys, claim_key) - 1, -1, -1):
-            if self._changes[i].file_path != UNREAD_COMMAND:
+            if not self._not_a_done_edit(self._changes[i]):
                 return self._change_keys[i], self._changes[i]
         return None
 
@@ -508,7 +517,11 @@ class Timeline:
         lo = bisect.bisect_right(self._change_keys, start)
         hi = bisect.bisect_left(self._change_keys, claim_key)
         return next((self._changes[i] for i in range(lo, hi)
-                     if self._changes[i].file_path == UNREAD_COMMAND), None)
+                     if self._not_a_done_edit(self._changes[i])), None)
+
+    def _not_a_done_edit(self, change: Event) -> bool:
+        """A command off the read-only list, or a tool off the read-only tool list."""
+        return change.file_path == UNREAD_COMMAND or id(change) in self._not_for_done
 
     def writes_before(self, claim_key, restrict) -> list[Event]:
         hi = bisect.bisect_left(self._edit_keys, claim_key)
@@ -873,7 +886,8 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
             if found.verdict is Verdict.VERIFIED and unread is not None:
                 return _found(claim, ctx, Verdict.STALE,
                               f"`{_short(run.command)}` passed after the final edit, but "
-                              f"`{_short(unread.command)}` (not on the read-only list) ran "
+                              f"`{_short(unread.command or unread.tool_name)}` (not on the "
+                              f"read-only list) ran "
                               f"afterwards with no re-run before the claim", run)
             return found
     return _unverified(claim, ctx,
@@ -1137,8 +1151,11 @@ WORK_TREE = "$(the work tree)"
 # The work tree, changed by a statement that is not on the read-only list
 # (_unread_stage): an edit for staleness, but on its own no edit for "done".
 UNREAD_COMMAND = "$(the work tree: a command not on the read-only list)"
+# The work tree, changed by an MCP tool off the read-only tool list (no path is kept).
+UNREAD_TOOL = "$(the work tree: a tool not on the read-only list)"
 _EDIT_LABELS = {UNKNOWN_FILE: "a file a one-liner wrote", WORK_TREE: "the work tree",
-                UNREAD_COMMAND: "the work tree (a command not on the read-only list)"}
+                UNREAD_COMMAND: "the work tree (a command not on the read-only list)",
+                UNREAD_TOOL: "the work tree (a tool not on the read-only list)"}
 # Interpreter one-liners and the flag that carries their code.
 _ONE_LINER_FLAGS = {"python": ("-c",), "node": ("-e", "--eval", "-p", "--print"),
                     "perl": ("-e", "-E"), "ruby": ("-e",), "php": ("-r",)}

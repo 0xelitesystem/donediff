@@ -32,6 +32,33 @@ CLAUDE_CODE_ACTIONS = {
     "MultiEdit": MULTI_EDIT, "NotebookEdit": NOTEBOOK_EDIT,
 }
 FILE_ACTIONS = (WRITE, EDIT, MULTI_EDIT, NOTEBOOK_EDIT)
+# Tools that only read, list, search or plan (lowercase names): any other tool call
+# (action OTHER) counts as an edit after a passing check when its input names a
+# file, or when it is an MCP tool (mcp__server__name: the readers keep no path for
+# it). The agents' own tools, by the names their readers record:
+READ_ONLY_TOOLS = frozenset({
+    # Claude Code
+    "read", "grep", "glob", "ls", "notebookread", "webfetch", "websearch", "todowrite",
+    "todoread", "bashoutput", "taskoutput", "toolsearch", "listmcpresourcestool",
+    "readmcpresourcetool",
+    # Gemini, Qwen, Cline, Codex, Goose, OpenCode read and search tools
+    "read_file", "read_many_files", "list_directory", "list_files", "search_file_content",
+    "grep_search", "glob_search", "web_fetch", "google_web_search", "view", "view_image",
+    "list", "codebase_search", "list_code_definition_names", "search_files", "update_plan",
+})
+# An MCP tool's last part that starts with one of these only reads.
+READ_ONLY_TOOL_PREFIXES = ("read_", "list_", "get_", "search_", "find_", "view_", "stat",
+                           "directory_tree")
+
+
+def read_only_tool(name: str) -> bool:
+    """True for a tool on the read-only list: by its whole name, or for an MCP
+    tool (mcp__server__name) by its last part's name or prefix."""
+    low = (name or "").lower()
+    if low.startswith("mcp__"):
+        last = low.rsplit("__", 1)[-1]
+        return last in READ_ONLY_TOOLS or last.startswith(READ_ONLY_TOOL_PREFIXES)
+    return low in READ_ONLY_TOOLS
 
 
 @dataclass
