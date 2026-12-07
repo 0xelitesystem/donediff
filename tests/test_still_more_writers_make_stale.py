@@ -79,12 +79,20 @@ def test_more_spellings_after_a_passing_run_are_stale(tmp_path, tool, edit):
     ("Bash", "7z t backup.7z"),
     ("PowerShell", "[IO.File]::ReadAllText('src/app.py')"),
     ("PowerShell", "[IO.File]::Exists('src/app.py')"),
+])
+def test_reads_stay_no_edit(tmp_path, tool, edit):
+    assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
+
+
+# Round 10, fail closed (writers): off the read-only list, these read STALE
+# after a passing check now (prettier and eslint run config files and plugins from the tree; pre-commit install writes a hook).
+@pytest.mark.parametrize("tool, edit", [
     ("Bash", "yarn prettier --check src"),
     ("Bash", "pnpm exec eslint src"),
     ("Bash", "pre-commit install"),
 ])
-def test_reads_stay_no_edit(tmp_path, tool, edit):
-    assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
+def test_reads_off_the_read_only_list_are_stale(tmp_path, tool, edit):
+    assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.STALE
 
 
 def test_writer_targets_are_named():

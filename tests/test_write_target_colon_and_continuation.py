@@ -19,7 +19,7 @@ import pytest
 from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
 from donediff import cli
 from donediff.models import Verdict
-from donediff.verify import shell_edit_paths
+from donediff.verify import UNREAD_COMMAND, shell_edit_paths
 
 _T = "python -m pytest -q"
 _SUMMARY = "5 passed in 0.12s"
@@ -70,7 +70,7 @@ def test_known_targets_stay_stale(tmp_path, tool, write):
 
 def test_a_root_target_is_read_as_before():
     assert shell_edit_paths("Set-Content -Path 'a.txt' x") == ["a.txt"]
-    assert shell_edit_paths("Set-Content -Path:'a.txt' x") == ["a.txt"]
+    assert shell_edit_paths("Set-Content -Path:'a.txt' x") == ["a.txt", UNREAD_COMMAND]
 
 
 def test_many_quotes_stay_fast():

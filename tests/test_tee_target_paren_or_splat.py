@@ -20,7 +20,7 @@ import pytest
 from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
 from donediff import cli
 from donediff.models import Verdict
-from donediff.verify import WORK_TREE, shell_edit_paths
+from donediff.verify import UNREAD_COMMAND, WORK_TREE, shell_edit_paths
 
 _T = "python -m pytest -q"
 _SUMMARY = "5 passed in 0.12s"
@@ -70,9 +70,9 @@ def test_known_tee_targets_stay_stale(tmp_path, tool, write):
 
 def test_tee_object_is_read_by_name():
     # The file named after the path flag, not the `-Object` part of the name.
-    assert shell_edit_paths("'x' | Tee-Object -FilePath 'a.txt'") == ["a.txt"]
-    assert shell_edit_paths("'x' | Tee-Object -LiteralPath:b.txt") == ["b.txt"]
-    assert shell_edit_paths("'x' | Tee-Object c.txt") == ["c.txt"]
+    assert shell_edit_paths("'x' | Tee-Object -FilePath 'a.txt'") == ["a.txt", UNREAD_COMMAND]
+    assert shell_edit_paths("'x' | Tee-Object -LiteralPath:b.txt") == ["b.txt", UNREAD_COMMAND]
+    assert shell_edit_paths("'x' | Tee-Object c.txt") == ["c.txt", UNREAD_COMMAND]
     assert shell_edit_paths("'x' | tee ('a.txt')") == [WORK_TREE]
     assert shell_edit_paths("'x' | Tee-Object @p") == [WORK_TREE]
     assert shell_edit_paths("echo x | tee log.txt") == ["log.txt"]

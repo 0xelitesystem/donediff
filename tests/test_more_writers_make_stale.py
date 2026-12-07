@@ -87,9 +87,7 @@ def test_more_spellings_after_a_passing_run_are_stale(tmp_path, tool, edit):
     ("Bash", "black --diff src"),
     ("Bash", "ruff check ."),
     ("Bash", "ruff format --check ."),
-    ("Bash", "prettier --check src"),
     ("Bash", "eslint src"),
-    ("Bash", "cargo fmt --check"),
     ("Bash", "gofmt -l ."),
     ("Bash", "isort --check-only src"),
     ("Bash", "unzip -l backup.zip"),
@@ -103,9 +101,19 @@ def test_reads_stay_no_edit(tmp_path, tool, edit):
     assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
 
 
+# Round 10, fail closed (writers): off the read-only list, these read STALE
+# after a passing check now (prettier runs a config file from the tree, cargo an alias).
+@pytest.mark.parametrize("tool, edit", [
+    ("Bash", "prettier --check src"),
+    ("Bash", "cargo fmt --check"),
+])
+def test_reads_off_the_read_only_list_are_stale(tmp_path, tool, edit):
+    assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.STALE
+
+
 def test_writer_targets_are_named():
     paths = verify.shell_edit_paths
-    assert paths("rsync -a backup/ src/") == ["src/"]
+    assert paths("rsync -a backup/ src/") == ["src/", verify.UNREAD_COMMAND]
     assert paths("ln -sf a.py b.py") == ["b.py"]
     assert paths("truncate -s 0 a.py b.py") == ["a.py", "b.py"]
     assert sorted(paths("Rename-Item src/a.py b.py")) == ["src/a.py", "src/b.py"]
@@ -113,5 +121,5 @@ def test_writer_targets_are_named():
     assert paths("ni a.py -Value 'x'") == ["a.py"]
     assert paths("New-Item -Path src -Name a.py") == ["src/a.py"]
     assert paths("git switch main") == [verify.WORK_TREE]
-    assert paths("tar -xf a.tar -C out") == ["out"]
-    assert paths("unzip a.zip -d out") == ["out"]
+    assert paths("tar -xf a.tar -C out") == ["out", verify.UNREAD_COMMAND]
+    assert paths("unzip a.zip -d out") == ["out", verify.UNREAD_COMMAND]

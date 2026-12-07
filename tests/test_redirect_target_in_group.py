@@ -44,9 +44,9 @@ def test_the_written_file_is_named_without_the_bracket(tmp_path, command):
 @pytest.mark.parametrize("command, paths", [
     ("(echo x > src/app.py)", ["src/app.py"]),
     ("{ echo x > src/app.py;}", ["src/app.py"]),
-    ("echo x > ${OUT}", ["${OUT}"]),
-    ("echo x > $(mktemp)", ["$(mktemp)"]),
-    ("echo x > 'odd)'", ["odd)"]),
+    ("echo x > ${OUT}", ["${OUT}", verify.UNREAD_COMMAND]),
+    ("echo x > $(mktemp)", ["$(mktemp)", verify.UNREAD_COMMAND]),
+    ("echo x > 'odd)'", ["odd)", verify.UNREAD_COMMAND]),
 ])
 def test_redirect_targets(command, paths):
     assert verify.shell_edit_paths(command) == paths

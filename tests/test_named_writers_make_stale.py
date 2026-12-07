@@ -81,10 +81,6 @@ def test_more_writers_after_a_passing_run_are_stale(tmp_path, tool, edit):
     ("Bash", "git stash list"),
     ("Bash", "git apply --check fix.diff"),
     ("Bash", "patch --dry-run -p1 < fix.diff"),
-    ("Bash", "perl -ne 'print if /x/' src/app.py"),
-    ("Bash", "awk '{print}' src/app.py"),
-    ("Bash", "python -c \"print(open('src/app.py').read())\""),
-    ("Bash", "node -e \"console.log(1)\""),
     ("Bash", "cat src/app.py"),
     ("Bash", "echo cp a b"),
     ("PowerShell", "Get-Content src/app.py"),
@@ -93,14 +89,26 @@ def test_reads_stay_no_edit(tmp_path, tool, edit):
     assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
 
 
+# Round 10, fail closed (writers): off the read-only list, these read STALE
+# after a passing check now (they run code from their own program text).
+@pytest.mark.parametrize("tool, edit", [
+    ("Bash", "perl -ne 'print if /x/' src/app.py"),
+    ("Bash", "awk '{print}' src/app.py"),
+    ("Bash", "python -c \"print(open('src/app.py').read())\""),
+    ("Bash", "node -e \"console.log(1)\""),
+])
+def test_reads_off_the_read_only_list_are_stale(tmp_path, tool, edit):
+    assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.STALE
+
+
 def test_writer_targets_are_named():
     paths = verify.shell_edit_paths
     assert paths("cp a.py b.py") == ["b.py"]
     assert paths("cp -t dest a.py") == ["dest"]
     assert sorted(paths("mv a.py b.py")) == ["a.py", "b.py"]
     assert paths("dd if=a of=b.bin bs=1") == ["b.bin"]
-    assert paths("perl -pi -e 's/a/b/' x.pl y.pl") == ["x.pl", "y.pl"]
-    assert paths("awk -i inplace '{print}' z.txt") == ["z.txt"]
+    assert paths("perl -pi -e 's/a/b/' x.pl y.pl") == ["x.pl", "y.pl", verify.UNREAD_COMMAND]
+    assert paths("awk -i inplace '{print}' z.txt") == ["z.txt", verify.UNREAD_COMMAND]
     assert paths("rm -f a.py b.py") == ["a.py", "b.py"]
     assert paths("Remove-Item -Path a.py -Force") == ["a.py"]
     assert paths("Copy-Item -Path a.py -Destination b.py") == ["b.py"]

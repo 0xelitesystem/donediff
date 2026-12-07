@@ -68,12 +68,20 @@ def test_a_powershell_write_after_a_passing_run_is_stale(tmp_path, edit):
     "git status 2>/dev/null",
     "git log --oneline -3 2>&1",
     "sed -n '1,5p' src/app.py",
-    "sed 's/a/b/' src/app.py",
     "grep -o def src/app.py",
     "echo 'a > b'",
 ])
 def test_reads_and_null_writes_are_no_edit(tmp_path, command):
     assert _tests_verdict(tmp_path, command).verdict is Verdict.VERIFIED
+
+
+# Round 10, fail closed (writers): off the read-only list, these read STALE
+# after a passing check now (sed without -n can run a w or e command).
+@pytest.mark.parametrize("command", [
+    "sed 's/a/b/' src/app.py",
+])
+def test_sed_without_n_is_stale(tmp_path, command):
+    assert _tests_verdict(tmp_path, command).verdict is Verdict.STALE
 
 
 def test_the_checks_own_log_file_is_no_edit(tmp_path):
@@ -108,7 +116,7 @@ def test_done_after_a_shell_write_and_a_passing_run_verifies(tmp_path):
 def test_shell_edit_paths_reads_the_targets():
     paths = getattr(verify, "shell_edit_paths", None)
     assert paths is not None
-    assert paths("sed -i -e 's/a/b/' a.py b.py") == ["a.py", "b.py"]
-    assert paths("sed -ri 's/a/b/' c.py") == ["c.py"]
+    assert paths("sed -i -e 's/a/b/' a.py b.py") == ["a.py", "b.py", verify.UNREAD_COMMAND]
+    assert paths("sed -ri 's/a/b/' c.py") == ["c.py", verify.UNREAD_COMMAND]
     assert paths("pytest > /dev/null 2>&1; echo hi > NUL") == []
     assert paths("echo x > out.txt") == ["out.txt"]

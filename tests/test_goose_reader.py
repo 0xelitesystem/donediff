@@ -125,8 +125,10 @@ def test_detect_cross_readers_and_auto(tmp_path, monkeypatch):
 
 def test_demo_verified_with_real_exit_code(tmp_path):
     result = audit(mk.demo(tmp_path / "sessions.db"))
+    # Round 10, fail closed (writers): the git commit after the passing run is off the
+    # read-only list (a hook may rewrite files), so the tests claim reads STALE.
     assert [(f.claim.type, f.verdict) for f in result.findings] == [
-        (ClaimType.TESTS_PASS, Verdict.VERIFIED), (ClaimType.COMMIT_MADE, Verdict.VERIFIED)]
+        (ClaimType.TESTS_PASS, Verdict.STALE), (ClaimType.COMMIT_MADE, Verdict.VERIFIED)]
     run = [e for e in result.session.tool_calls() if e.tool_action == SHELL][0]
     assert run.exit_code == 0 and run.result_seen and run.cwd == mk.CWD
     assert result.session.version == "schema 18"
