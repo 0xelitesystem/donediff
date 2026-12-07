@@ -116,4 +116,5 @@ def test_a_summary_after_a_function_that_may_end_the_call_is_no_proof(tmp_path):
     # The function may have printed the summary itself: the check may never have run.
     finding = _finding(tmp_path, f"f() {{ return 0; }}; f; {_T}", _SUMMARY)
     assert finding.verdict is Verdict.UNVERIFIED
-    assert "another command" in finding.evidence
+    assert "may not have run" in finding.evidence
+    assert "another program may have answered" in finding.evidence
