@@ -1572,7 +1572,7 @@ def _ro_sed(args: list[str]) -> bool:
         if not operands:
             return False
         scripts = operands[:1]
-    return quiet and all(_SED_READ_ONLY_SCRIPT.fullmatch(s) for s in scripts)
+    return quiet and all(_SED_READ_ONLY_SCRIPT.fullmatch(s.strip()) for s in scripts)
 
 
 def _ro_patch(args: list[str]) -> bool:
@@ -1673,9 +1673,10 @@ _SED_REGEX = r"/(?:[^/\\\n]|\\.)*/[IM]*"
 _SED_ADDRESS = rf"(?:\d+(?:~\d+)?|\$|{_SED_REGEX})"
 _SED_COMMAND = (r"(?:[pPl=dDnN]|[qQ]\d*"
                 r"|s/(?:[^/\\\n]|\\.)*/(?:[^/\\\n]|\\.)*/[gpiImM0-9]*)")
-_SED_PIECE = (rf"[ \t]*(?:{_SED_ADDRESS}[ \t]*(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+)[ \t]*)?)?"
-              rf"!?[ \t]*{_SED_COMMAND}[ \t]*")
-_SED_READ_ONLY_SCRIPT = re.compile(rf"{_SED_PIECE}(?:[;\n]{_SED_PIECE})*;?[ \t\n]*")
+# No two runs of blanks touch (a piece starts with blanks, its command ends it): linear.
+_SED_PIECE = (rf"[ \t\n]*(?:{_SED_ADDRESS}[ \t]*(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+)[ \t]*)?)?"
+              rf"(?:![ \t]*)?{_SED_COMMAND}")
+_SED_READ_ONLY_SCRIPT = re.compile(rf"{_SED_PIECE}(?:[ \t]*[;\n]{_SED_PIECE})*[ \t]*;?")
 _PATCH_FLAGS = frozenset({"--dry-run", "-R", "--reverse", "-s", "--silent", "--quiet", "-N",
                           "--forward", "-f", "--force", "-t", "--batch", "-l",
                           "--ignore-whitespace", "--verbose"})

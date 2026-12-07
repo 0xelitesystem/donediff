@@ -574,6 +574,7 @@ FOLDER_WORDS = re.compile(r"(?<![\w-])(?:cd|chdir|pushd|popd|set-location|sl|pus
 # (no quote, escape, pattern, brace, variable or ~).
 _PLAIN_CD = frozenset({"cd", "chdir", "set-location", "sl"})
 _PLAIN_FOLDER = re.compile(r"[\w./:+@%-]+")
+_MAX_CDS = 64  # more plain cds before a check than this: the folder counts as not known
 _DRIVE_MSYS = re.compile(r"^/([A-Za-z])(?=/|$)")
 _DRIVE = re.compile(r"^[A-Za-z]:/")
 
@@ -760,6 +761,8 @@ def run_directory(command: str, cwd: str, is_target) -> str | None:
             if (len(statement.stages) == 1 and statement.op in ("&&", ";", "\n")
                     and len(words) == 2 and words[0].lower() in _PLAIN_CD
                     and _PLAIN_FOLDER.fullmatch(words[1]) and not words[1].startswith("-")):
-                current = norm_path(words[1], current)
                 followed += 1
+                if followed > _MAX_CDS:
+                    return None  # not certain, and a path grown cd by cd is slow to join
+                current = norm_path(words[1], current)
     return None

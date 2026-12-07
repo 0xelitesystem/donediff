@@ -273,6 +273,7 @@ def test_done_after_a_passing_check_then_an_unread_command_is_stale(tmp_path):
     "echo x " + "> a " * 6000, "git " + "--no-pager " * 3000 + "log",
     "sed -n '" + "/a/p;" * 6000 + "' f", "echo " + "\"$" * 10000,
     "echo x" + ")" * 32000, "( " * 16000 + "ls", "{ " * 16000 + "ls" + " }" * 100,
+    "sed -n '" + " " * 32000 + "p' f", "sed -n '" + "1~2,+3 p ; " * 3000 + "w' f",
 ], ids=lambda text: f"{text[:12]}-{len(text)}")
 def test_long_input_stays_fast(text):
     start = time.perf_counter()

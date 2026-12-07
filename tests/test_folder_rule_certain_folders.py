@@ -113,6 +113,7 @@ def test_run_directory_reads_only_plain_leading_cds():
 @pytest.mark.parametrize("text", [
     "cd " + "a/" * 16000 + " && pytest", "cd a && " * 4000 + "pytest",
     "echo " + "pushd " * 6000, "cd " + "'a'" * 10000 + " && pytest",
+    "cd a; " * 8000 + "pytest",
 ], ids=lambda text: f"{text[:10]}-{len(text)}")
 def test_long_input_stays_fast(text):
     start = time.perf_counter()
