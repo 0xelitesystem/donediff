@@ -18,7 +18,8 @@ import bisect
 import os
 import re
 import stat
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 # Programs whose job is to page or filter output. As the last stage of a
@@ -112,6 +113,10 @@ class Statement:
     op: str
     start: int = 0  # span of the statement in the command, operator excluded
     end: int = 0
+    # Per stage, under PowerShell rules: where the first `#` the scanner kept as text
+    # stands in the stage (0 when one stood earlier on the same line), -1 for none.
+    # A check after such a `#` may sit in a comment PowerShell reads there.
+    marks: list[int] = field(default_factory=list)
 
 
 def split_statements(command: str, shell: str | None = None, *,
@@ -123,10 +128,16 @@ def split_statements(command: str, shell: str | None = None, *,
     one in a PowerShell call and, failing closed, when the shell is not known; in a
     bash call it is text, and so it is for an unknown shell with `keep_text` (the
     scans for exit words, rewritten words and write targets keep the text after it).
-    Outside a bash call a line that ends in an unquoted backtick is joined to the next."""
+    Outside a bash call a line that ends in an unquoted backtick is joined to the next.
+
+    Under PowerShell rules every character PowerShell reads as whitespace is a blank
+    between words (_ps_blank), and each stage records in `marks` where an unquoted `#`
+    kept as text stands, so a reader can cap a check after it (rule: a kept `#` caps
+    every check after it on its line, whichever way PowerShell reads it)."""
     ps_comments = not (shell == "bash" or (shell is None and keep_text))
     statements: list[Statement] = []
     stages: list[str] = []
+    marks: list[int] = []
     buf: list[str] = []
     heredocs: list[tuple[str, bool]] = []
     arith: tuple[list[int], list[int]] | None = None  # (( and )) positions, for `<<`
@@ -136,12 +147,22 @@ def split_statements(command: str, shell: str | None = None, *,
     named = False  # the stage's first word names a command (PowerShell argument mode)
     arg_word = False  # the current word is read in argument mode (see _word_start)
     unclosed_until = -1  # a `${` before this index has no `}` on its line
+    stage_hash = -1  # length of buf at the first kept `#` of the stage, -1 for none
+    line_hash = False  # a kept `#` stood in an earlier stage of this line
     stmt_start = 0
     i, n = 0, len(command)
 
+    def blank(ch: str) -> bool:
+        return ch in " \t" or (ps_comments and _ps_blank(ch))
+
     def end_stage() -> None:
-        nonlocal started, last_blank, args, named, arg_word
-        stages.append("".join(buf).strip())
+        nonlocal started, last_blank, args, named, arg_word, stage_hash, line_hash
+        raw = "".join(buf)
+        stages.append(raw.strip())
+        lead = len(raw) - len(raw.lstrip())
+        marks.append(0 if line_hash else max(0, stage_hash - lead) if stage_hash >= 0 else -1)
+        line_hash = line_hash or stage_hash >= 0
+        stage_hash = -1
         buf.clear()
         started = False
         last_blank, args = -1, False
@@ -158,12 +179,12 @@ def split_statements(command: str, shell: str | None = None, *,
             arg_word = named and not _OPERATOR_WORD.fullmatch(word)
 
     def end_statement(op: str, at: int) -> None:
-        nonlocal stages, stmt_start
+        nonlocal stages, marks, stmt_start
         end_stage()
         if any(stages):
             statements.append(Statement(stages=stages, op=op,
-                                        start=stmt_start, end=at))
-        stages = []
+                                        start=stmt_start, end=at, marks=marks))
+        stages, marks = [], []
         stmt_start = at + len(op)
 
     while i < n:
@@ -234,7 +255,7 @@ def split_statements(command: str, shell: str | None = None, *,
             # line (`Set-Content `` ` `` newline `-Path x`): one statement, read as a blank.
             if buf[-1] == "\r":
                 buf.pop()
-            if started and len(buf) > 1 and buf[-2] not in (" ", "\t"):
+            if started and len(buf) > 1 and not blank(buf[-2]):
                 end_word("".join(buf[last_blank + 1:-1]).strip())
             buf[-1] = " "
             if started:
@@ -244,6 +265,7 @@ def split_statements(command: str, shell: str | None = None, *,
             continue
         if ch == "\n":
             end_statement("\n", i)
+            line_hash = False
             i += 1
             # Skip here-doc bodies opened on the line that just ended.
             for word, strip_tabs in heredocs:
@@ -262,6 +284,8 @@ def split_statements(command: str, shell: str | None = None, *,
             eol = command.find("\n", i)
             i = n if eol < 0 else eol
             continue
+        if ch == "#" and ps_comments and stage_hash < 0:
+            stage_hash = sum(len(part) for part in buf)  # kept as text: mark it
         two = command[i:i + 2]
         if two in ("&&", "||"):
             end_statement(two, i)
@@ -279,9 +303,9 @@ def split_statements(command: str, shell: str | None = None, *,
             end_statement("&", i)
             i += 1
             continue
-        if ch in " \t":
+        if blank(ch):
             if started:
-                if buf and buf[-1] not in (" ", "\t"):
+                if buf and not blank(buf[-1]):
                     end_word("".join(buf[last_blank + 1:]).strip())
                 args = True
             last_blank = len(buf)
@@ -291,6 +315,14 @@ def split_statements(command: str, shell: str | None = None, *,
         i += 1
     end_statement("", n)
     return statements
+
+
+def _ps_blank(ch: str) -> bool:
+    """True for a character PowerShell reads as whitespace between words: tab,
+    space, vertical tab, form feed, U+0085, U+00A0 and the Unicode space separators.
+    Not Python's whole isspace(): PowerShell keeps U+001C-U+001F, U+2028 and U+2029
+    inside a word, so a `#` after one stays text (and caps a later check: marks)."""
+    return len(ch) == 1 and (ch in "\t\x0b\x0c\x85" or unicodedata.category(ch) == "Zs")
 
 
 # PowerShell number literals: 1, 1.5e3, 0x1F, 10kb, 7L, 2.5d.
@@ -307,7 +339,8 @@ _MEMBER_CHARS = _NAME_CHARS | frozenset(".")
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
                 args: bool = False, powershell: bool = True, arg_word: bool = False) -> bool:
     """True when a `#` or `<#` next would start a comment: at the start of the stage,
-    after a space or tab, right after `(`; with `powershell` (a PowerShell
+    after a space or tab (with `powershell` any PowerShell blank, _ps_blank), right
+    after `(`; with `powershell` (a PowerShell
     call, or the shell not known: fail closed) also right after `)`, `{` (not `${`)
     or `}`, or right after a closing quote (PowerShell reads `'x'# ...` and `(...)# ...`
     as a comment). Without it (bash) every other `#` is text.
@@ -330,7 +363,7 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     if not buf:
         return False
     last = buf[-1]
-    if last in (" ", "\t", "("):
+    if last in (" ", "\t", "(") or (powershell and _ps_blank(last)):
         return True
     if not powershell:
         # bash: a `#` inside a word is text, after a `)` too (`$(echo a)#`, `$((1))#`).

@@ -2573,6 +2573,12 @@ def _unquote_word(word: str) -> str:
     return word[1:-1] if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"" else word
 
 
+# Rule for a `#` the scanner keeps as text in a PowerShell call (or one whose shell
+# is not known): it caps every check after it on its line, whichever way PowerShell
+# reads it (a comment hides the check; text lets it run: over-strict, the safe side).
+_HASH_BEFORE = "PowerShell may read the `#` before the check as a comment"
+
+
 def redefined_check(command: str, kind: ClaimType | None = None, shell: str | None = None,
                     _depth: int = 0) -> str | None:
     """Why no check stage of `command` ran its real program, else None.
@@ -2584,7 +2590,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     flow words); its words hold no expansion that assigns; and a shell it starts
     (`bash -c "..."`) passes the same reading. Anything else caps it: "the call can
     change where `python` is found (`source` before the check)". `shell` is the
-    call's shell ("bash", "powershell"); None reads both ways.
+    call's shell ("bash", "powershell"); None reads both ways. In a PowerShell call or
+    one whose shell is not known, an unquoted `#` kept as text before a check on its
+    line caps that check too (split_statements marks it): _HASH_BEFORE.
 
     The older readers still word the reason first: the call defines a function,
     filter or alias with the check's name (`python() { echo '5 passed'; }; python
@@ -2597,16 +2605,16 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     if not command:
         return None
     wanted = {kind} if kind is not None else CHECK_TYPES
-    read = [(s, k > 0) for st in split_statements(command, shell)
-            for k, s in enumerate(st.stages) if s]
-    names = {name for name in (_defined_name(_stage_words(s)) for s, _ in read) if name}
+    read = [(s, k > 0, m) for st in split_statements(command, shell)
+            for k, (s, m) in enumerate(zip(st.stages, st.marks)) if s]
+    names = {name for name in (_defined_name(_stage_words(s)) for s, *_ in read) if name}
     hook = bool(_LOOKUP_HOOK.search(command))  # a lookup hook anywhere answers for all
     found = None
     path_moved = False  # an earlier stage changed PATH
     eval_defined = False  # an earlier stage ran text as code that defines a function
     families: set[str] = set()  # interpreters whose code search variable was set
     before = None  # the first form off the safe list in an earlier stage
-    for stage, piped in read:
+    for stage, piped, mark in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
         blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
@@ -2615,7 +2623,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
             head = words[0].lower() if words else ""
             searched = _searched_name(words)
             family = _check_family(stage)
-            if head in names:
+            if mark >= 0 and not stage_types(stage[:mark]) & wanted:
+                found = found or _HASH_BEFORE  # a kept `#` before it on its line
+            elif head in names:
                 found = found or f"the call redefines `{head}`"
             elif hook:
                 found = found or (f"the call can change where `{head}` is found "
