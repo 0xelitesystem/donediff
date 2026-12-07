@@ -56,7 +56,8 @@ from .models import (
 from .parser import epoch
 from .redact import redact_secrets
 from .shell import (
-    base_name, command_words, confined, is_remote_path, named_status, norm_path, normalize_stage,
+    FOLDER_WORDS, base_name, command_words, confined, is_remote_path, named_status, norm_path,
+    normalize_stage,
     program,
     run_directory, split_statements, starts_command, windows_drive,
 )
@@ -502,7 +503,14 @@ class Timeline:
 
 
 def _inside(edit: Event, folder: str | None) -> bool:
+    """True when the edit counts for a check run in `folder` (None: every edit
+    counts). A shell write is read as outside only when its folder and path are
+    both certain: no folder-change word anywhere in its call, and a path of plain
+    text (no pattern, brace, quote, variable, ~, or outside PowerShell a backslash)."""
     if folder is None:
+        return True
+    if edit.command and (FOLDER_WORDS.search(edit.command) or not _PLAIN_TARGET[
+            edit.run_shell == "powershell"].fullmatch(edit.file_path)):
         return True
     path = norm_path(edit.file_path, norm_path(edit.cwd) if edit.cwd else None)
     return path is None or path == folder or path.startswith(folder.rstrip("/") + "/")

@@ -566,6 +566,14 @@ def named_status(command: str, is_target, _depth: int = 0) -> tuple[bool, bool, 
 
 
 _CD_COMMANDS = frozenset({"cd", "chdir", "pushd", "set-location", "sl"})
+# Every folder-change word, anywhere in a call (in a group, a wrapper, a string):
+# the folder of a check or a write is certain only with none but plain leading cds.
+FOLDER_WORDS = re.compile(r"(?<![\w-])(?:cd|chdir|pushd|popd|set-location|sl|push-location"
+                          r"|pop-location)(?![\w-])", re.IGNORECASE)
+# The cd words run_directory follows, and a folder they may name: plain text only
+# (no quote, escape, pattern, brace, variable or ~).
+_PLAIN_CD = frozenset({"cd", "chdir", "set-location", "sl"})
+_PLAIN_FOLDER = re.compile(r"[\w./:+@%-]+")
 _DRIVE_MSYS = re.compile(r"^/([A-Za-z])(?=/|$)")
 _DRIVE = re.compile(r"^[A-Za-z]:/")
 
@@ -732,20 +740,26 @@ def norm_path(path: str, base: str | None = None) -> str | None:
 def run_directory(command: str, cwd: str, is_target) -> str | None:
     """The folder the first stage matching `is_target` runs in, or None.
 
-    Follows `cd`, `pushd` and `Set-Location` from the call's working
-    directory, in order. None when that cannot be told (no known start,
-    a variable in the path, or no matching stage).
+    Follows only plain leading `cd <folder>` (or `chdir`, `Set-Location`,
+    `sl`) statements, each alone before `&&`, `;` or a new line, from the
+    call's working directory. None when the folder is not certain: no known
+    start, no matching stage, a folder that is not plain text, or any other
+    folder-change word anywhere in the call (`pushd`, `popd`, a cd in a group,
+    a wrapper or a pipe, a cd with an option or a redirect, `cd x || ...`).
     """
     current = norm_path(cwd) if cwd else None
+    words_in_call = len(FOLDER_WORDS.findall(command))
+    followed = 0
     for statement in split_statements(command):
         for stage in statement.stages:
             if not stage:
                 continue
             if is_target(stage):
-                return current
-            words = _WORD.findall(normalize_stage(stage))
-            if words and words[0] in _CD_COMMANDS:
-                args = [w for w in words[1:] if not w.startswith("-")
-                        and w.lower() != "/d"]
-                current = norm_path(args[-1], current) if args else None
+                return current if followed == words_in_call else None
+            words = _WORD.findall(stage.strip())
+            if (len(statement.stages) == 1 and statement.op in ("&&", ";", "\n")
+                    and len(words) == 2 and words[0].lower() in _PLAIN_CD
+                    and _PLAIN_FOLDER.fullmatch(words[1]) and not words[1].startswith("-")):
+                current = norm_path(words[1], current)
+                followed += 1
     return None
