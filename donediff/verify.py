@@ -468,6 +468,26 @@ class Timeline:
         hi = bisect.bisect_left(self._change_keys, claim_key)
         return (self._change_keys[hi - 1], self._changes[hi - 1]) if hi else None
 
+    def last_named_edit(self, claim_key) -> tuple[tuple, Event] | None:
+        """last_edit, leaving out the commands off the read-only list
+        (UNREAD_COMMAND): those alone are no edit for "done"."""
+        for i in range(bisect.bisect_left(self._change_keys, claim_key) - 1, -1, -1):
+            if self._changes[i].file_path != UNREAD_COMMAND:
+                return self._change_keys[i], self._changes[i]
+        return None
+
+    def unread_after(self, claim_type: ClaimType, run: Event, claim_key) -> Event | None:
+        """The first command off the read-only list after `run` (a run of
+        `claim_type`) and before the claim, else None."""
+        keys, events = self._runs.get(claim_type, ([], []))
+        start = next((k for k, e in zip(keys, events) if e is run), None)
+        if start is None:
+            return None
+        lo = bisect.bisect_right(self._change_keys, start)
+        hi = bisect.bisect_left(self._change_keys, claim_key)
+        return next((self._changes[i] for i in range(lo, hi)
+                     if self._changes[i].file_path == UNREAD_COMMAND), None)
+
     def writes_before(self, claim_key, restrict) -> list[Event]:
         hi = bisect.bisect_left(self._edit_keys, claim_key)
         return [self._edits[i] for i in range(hi)
@@ -798,7 +818,9 @@ def _verify_file_created(timeline: Timeline, claim: Claim, ctx: _Context,
 
 def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Finding:
     """'Done/fixed/working' is only as good as the checks run after the last edit."""
-    last_edit = timeline.last_edit(ctx.key, ctx.restrict)
+    # A command off the read-only list is no edit for "done" on its own; after
+    # a passing check it makes the claim STALE, as for a tests claim.
+    last_edit = timeline.last_named_edit(ctx.key)
     if last_edit is None:
         return _unverified(claim, ctx,
                            "no file edits precede this claim; nothing to check it against")
@@ -815,9 +837,16 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
             doubt = _no_proof(run, claim_type)
             if doubt:
                 return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
-            return _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
+            found = _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
                 claim, ctx, Verdict.VERIFIED,
                 f"verified after final edit by `{_short(run.command)}`", run))
+            unread = timeline.unread_after(claim_type, run, ctx.key)
+            if found.verdict is Verdict.VERIFIED and unread is not None:
+                return _found(claim, ctx, Verdict.STALE,
+                              f"`{_short(run.command)}` passed after the final edit, but "
+                              f"`{_short(unread.command)}` (not on the read-only list) ran "
+                              f"afterwards with no re-run before the claim", run)
+            return found
     return _unverified(claim, ctx,
                        "no test/build/typecheck ran between the final edit and this claim")
 
@@ -1076,7 +1105,11 @@ _GIT_READ_ONLY = frozenset({"list", "show", "--check", "--stat", "--numstat", "-
 # keeps norm_path from resolving them, so they count inside any folder.
 UNKNOWN_FILE = "$(a file a one-liner wrote)"
 WORK_TREE = "$(the work tree)"
-_EDIT_LABELS = {UNKNOWN_FILE: "a file a one-liner wrote", WORK_TREE: "the work tree"}
+# The work tree, changed by a statement that is not on the read-only list
+# (_unread_stage): an edit for staleness, but on its own no edit for "done".
+UNREAD_COMMAND = "$(the work tree: a command not on the read-only list)"
+_EDIT_LABELS = {UNKNOWN_FILE: "a file a one-liner wrote", WORK_TREE: "the work tree",
+                UNREAD_COMMAND: "the work tree (a command not on the read-only list)"}
 # Interpreter one-liners and the flag that carries their code.
 _ONE_LINER_FLAGS = {"python": ("-c",), "node": ("-e", "--eval", "-p", "--print"),
                     "perl": ("-e", "-E"), "ruby": ("-e",), "php": ("-r",)}
@@ -1386,20 +1419,634 @@ def _named_writer_paths(stage: str, _depth: int = 0) -> list[str]:
     return []
 
 
+# -- fail closed: after a passing check only a read-only statement leaves it fresh --
+# A stage is read-only when its command word, read the way the shell reads it with
+# nothing in front of it but plain NAME=value words, is on the list below with its
+# flags, and it holds no code (a substitution, a group, a block) and no redirect but
+# to the null device or a numbered stream. Any other stage is an edit: of the files
+# a reader names for a known writer (_NAMED_WRITERS, plain words only), else of the
+# whole work tree (UNREAD_COMMAND). A miss on the list makes a claim STALE, never
+# VERIFIED. An entry goes on only when, with the flags it is listed with, it cannot
+# write a file or change which program a name starts; a form that can run code or
+# write through its own program text (python -c, node -e, perl, awk, sed without
+# -n) or that runs project code (prettier and eslint config files, cargo aliases)
+# stays off.
+
+
+def _ro_any(args: list[str]) -> bool:
+    return True
+
+
+def _ro_none_of(*bad: str):
+    """A checker that refuses a long option in `bad`, with a value after `=` or
+    shortened to a prefix of three letters or more (`--outp=x` is `--output=x`)."""
+    def check(args: list[str]) -> bool:
+        return not any(len(key) > 3 and any(b.startswith(key) for b in bad)
+                       for key in (a.split("=", 1)[0] for a in args if a.startswith("--")))
+    return check
+
+
+def _ro_find(args: list[str]) -> bool:
+    return not any(a in _FIND_ACTIONS or a.startswith("-fprint") for a in args)
+
+
+def _ro_less(args: list[str]) -> bool:
+    # -o/-O and --log-file write a log file and a `+` command may save one: only
+    # these display options
+    return all(not a.startswith(("-", "+")) or re.fullmatch(r"-[NSRFXi]+", a) for a in args)
+
+
+def _ro_printf(args: list[str]) -> bool:  # bash printf -v (or -vNAME) sets a variable
+    return not any(a.startswith("-v") for a in args)
+
+
+def _ro_git(args: list[str]) -> bool:
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        a = args[i]
+        if a in _GIT_PLAIN_OPTIONS or a.startswith(("--git-dir=", "--work-tree=")):
+            i += 1
+        elif a == "-C" and i + 1 < len(args):
+            i += 2
+        elif a in ("--version", "--help") and i == len(args) - 1:
+            return True
+        else:
+            return False  # -c, --exec-path, --config-env ... can start another program
+    if i >= len(args):
+        return True  # bare `git` prints its usage
+    sub, rest = args[i], args[i + 1:]
+    if sub in ("help", "version") or rest == ["--help"]:
+        return True
+    check = _GIT_READ_ONLY_SUBCOMMANDS.get(sub)
+    return check is not None and check(rest)
+
+
+def _ro_git_grep(rest: list[str]) -> bool:  # -O / --open-files-in-pager start a program
+    return _ro_none_of("--open-files-in-pager")(rest) and not any(
+        re.fullmatch(r"-[A-Za-z]*O.*", a) for a in rest)
+
+
+def _ro_git_branch(rest: list[str]) -> bool:
+    listing = "--list" in rest or "-l" in rest
+    return all(a in _GIT_BRANCH_LIST or a.startswith(_GIT_BRANCH_VALUE)
+               or (listing and not a.startswith("-")) for a in rest)
+
+
+def _ro_sed(args: list[str]) -> bool:
+    quiet, scripts, operands = False, [], []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            operands.extend(args[i + 1:])
+            break
+        if a in ("-e", "--expression"):
+            if i + 1 >= len(args):
+                return False
+            scripts.append(args[i + 1])
+            i += 2
+            continue
+        if a.startswith("--expression="):
+            scripts.append(a.split("=", 1)[1])
+        elif a in _SED_PLAIN_FLAGS:
+            quiet = quiet or a in ("-n", "--quiet", "--silent")
+        elif re.fullmatch(r"-[nErszu]+e?", a):  # bundled short flags, `e` last takes the script
+            quiet = quiet or "n" in a
+            if a.endswith("e"):
+                if i + 1 >= len(args):
+                    return False
+                scripts.append(args[i + 1])
+                i += 1
+        elif a.startswith("-"):
+            return False  # -i, -f, -l, -c and every flag not listed
+        else:
+            operands.append(a)
+        i += 1
+    if not scripts:
+        if not operands:
+            return False
+        scripts = operands[:1]
+    return quiet and all(_SED_READ_ONLY_SCRIPT.fullmatch(s) for s in scripts)
+
+
+def _ro_patch(args: list[str]) -> bool:
+    return "--dry-run" in args and all(
+        not a.startswith("-") or a in _PATCH_FLAGS or re.fullmatch(r"-p\d+|--strip=\d+", a)
+        for a in args)
+
+
+def _ro_has(*needed: str):
+    """A checker that needs one of `needed` among the arguments."""
+    def check(args: list[str]) -> bool:
+        return any(a in needed for a in args)
+    return check
+
+
+def _ro_gofmt(args: list[str]) -> bool:
+    return all(not a.startswith("-") or a in ("-l", "-d", "-e", "-s") for a in args)
+
+
+def _ro_unzip(args: list[str]) -> bool:
+    flags = [a for a in args if a.startswith("-")]
+    return bool(flags) and all(re.fullmatch(r"-[ltvZzpqC]+", a) for a in flags) and any(
+        set(a) & set("ltvZzp") for a in flags)
+
+
+def _ro_tar(args: list[str]) -> bool:
+    listed = False
+    for k, a in enumerate(args):
+        if ":" in a:
+            return False  # host:file runs a remote shell
+        if a in ("--list", "--verbose", "--gzip", "--gunzip", "--bzip2", "--xz") \
+                or a.startswith("--file="):
+            listed = listed or a == "--list"
+            continue
+        short = a[1:] if re.fullmatch(r"-[A-Za-z]+", a) else a if k == 0 else ""
+        if short and set(short) <= set("tvzjJf"):
+            listed = listed or "t" in short
+            continue
+        if a.startswith("-"):
+            return False
+    return listed
+
+
+def _ro_rsync(args: list[str]) -> bool:
+    dry = False
+    for a in args:
+        if ":" in a:
+            return False  # a remote side runs a remote shell
+        if a == "--dry-run":
+            dry = True
+        elif re.fullmatch(r"-[avnrlptgoDzhciuP]+", a):
+            dry = dry or "n" in a
+        elif a.startswith("-") and a not in _RSYNC_LONG \
+                and not a.startswith(("--exclude=", "--include=")):
+            return False  # -e, --rsh, --log-file, --write-batch ...
+    return dry
+
+
+def _ro_7z(args: list[str]) -> bool:
+    return args[:1] in (["l"], ["t"]) and all(
+        not a.startswith("-") or a in ("-slt", "-ba", "-r", "-r-") or a.startswith(("-t", "-p"))
+        for a in args[1:])
+
+
+def _ro_pip(args: list[str]) -> bool:
+    return args[:1] in (["list"], ["show"], ["freeze"], ["--version"], ["-V"]) and all(
+        not a.startswith("-") or a.split("=", 1)[0] in _PIP_FLAGS for a in args[1:])
+
+
+def _ro_npm(args: list[str]) -> bool:
+    return args[:1] in (["ls"], ["list"], ["ll"], ["la"], ["view"], ["info"], ["show"],
+                        ["v"], ["--version"], ["-v"]) and all(
+        not a.startswith("-") or a.split("=", 1)[0] in _NPM_FLAGS for a in args[1:])
+
+
+def _ro_exactly(*forms: tuple[str, ...]):
+    """A checker for a program allowed only with one of these argument lists."""
+    def check(args: list[str]) -> bool:
+        return tuple(args) in forms
+    return check
+
+
+_FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls"})
+_GIT_PLAIN_OPTIONS = frozenset({"--no-pager", "-P", "--paginate", "-p", "--no-optional-locks",
+                                "--literal-pathspecs", "--no-replace-objects"})
+_GIT_BRANCH_LIST = frozenset({"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-l",
+                              "--list", "--show-current", "--color", "--no-color", "-q",
+                              "--column", "--no-column", "-i", "--ignore-case"})
+_GIT_BRANCH_VALUE = ("--sort=", "--format=", "--contains=", "--no-contains=", "--merged=",
+                     "--no-merged=", "--points-at=")
+_SED_PLAIN_FLAGS = frozenset({"-n", "--quiet", "--silent", "-E", "-r", "--regexp-extended",
+                              "-s", "--separate", "-z", "--null-data", "-u", "--unbuffered",
+                              "--posix", "--debug", "--sandbox"})
+# A sed script that only prints: addresses (a line, `$`, /regex/, ranges, steps) and
+# the commands p P l = q Q d D n N, or s/a/b/ with the flags g p i I m M and a count;
+# never w, W, e, r, R or s///w or s///e. Pieces are split by `;` or a newline.
+_SED_REGEX = r"/(?:[^/\\\n]|\\.)*/[IM]*"
+_SED_ADDRESS = rf"(?:\d+(?:~\d+)?|\$|{_SED_REGEX})"
+_SED_COMMAND = (r"(?:[pPl=dDnN]|[qQ]\d*"
+                r"|s/(?:[^/\\\n]|\\.)*/(?:[^/\\\n]|\\.)*/[gpiImM0-9]*)")
+_SED_PIECE = (rf"[ \t]*(?:{_SED_ADDRESS}[ \t]*(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+)[ \t]*)?)?"
+              rf"!?[ \t]*{_SED_COMMAND}[ \t]*")
+_SED_READ_ONLY_SCRIPT = re.compile(rf"{_SED_PIECE}(?:[;\n]{_SED_PIECE})*;?[ \t\n]*")
+_PATCH_FLAGS = frozenset({"--dry-run", "-R", "--reverse", "-s", "--silent", "--quiet", "-N",
+                          "--forward", "-f", "--force", "-t", "--batch", "-l",
+                          "--ignore-whitespace", "--verbose"})
+_RSYNC_LONG = frozenset({"--dry-run", "--archive", "--verbose", "--recursive", "--delete",
+                         "--stats", "--itemize-changes", "--progress", "--checksum",
+                         "--human-readable", "--compress", "--update"})
+_PIP_FLAGS = frozenset({"-v", "--verbose", "-q", "--quiet", "-f", "--files", "-o", "--outdated",
+                        "-u", "--uptodate", "--format", "--not-required", "-l", "--local",
+                        "--user", "--all", "--exclude-editable", "--include-editable", "-e",
+                        "--editable", "--path"})
+_NPM_FLAGS = frozenset({"--all", "-a", "--json", "--long", "-l", "--parseable", "-p",
+                        "--global", "-g", "--depth", "--omit", "--include", "--prod",
+                        "--production", "--link"})
+
+# The read-only list: program name (lowercase, `.exe` dropped) -> a checker of its
+# arguments (quotes removed). One group per line kind; adding a command is one line.
+_READ_ONLY_PROGRAMS = {
+    # list, show or print files and text; no option of theirs writes a file
+    **dict.fromkeys(("ls", "dir", "cat", "type", "head", "tail", "more", "wc", "grep", "egrep",
+                     "fgrep", "echo", "pwd", "which", "where", "whoami", "date", "printenv",
+                     "true", "false"), _ro_any),
+    # end a block or the script: they run nothing (`if ...; then pytest; fi`)
+    **dict.fromkeys(("fi", "done", "esac", "exit", "return"), _ro_any),
+    # change the folder later statements run in; no file is written (rule 2 reads them)
+    **dict.fromkeys(("cd", "pushd", "popd", "chdir", "set-location", "sl", "push-location",
+                     "pop-location"), _ro_any),
+    "less": _ro_less,  # not -o/-O/--log-file
+    "rg": _ro_none_of("--pre"),  # --pre starts a program per file
+    "find": _ro_find,  # not -exec, -execdir, -ok, -okdir, -delete, -fprint*, -fls
+    "printf": _ro_printf,  # not -v
+    "env": _ro_exactly(()),  # only with nothing after it (with a command it starts it)
+    # git: status, diff, log, show, branch lists, remote -v, rev-parse, ls-files, blame,
+    # grep, stash list/show, apply --check, rm --cached/-n, mv -n, --help (_ro_git)
+    "git": _ro_git,
+    "pip": _ro_pip, "pip3": _ro_pip,  # list, show, freeze, --version
+    "npm": _ro_npm,  # ls, view, --version
+    # interpreters only with --version (any code they run could write)
+    **dict.fromkeys(("python", "python3", "py"), _ro_exactly(("--version",), ("-V",))),
+    "node": _ro_exactly(("--version",), ("-v",)),
+    "sed": _ro_sed,  # only -n with a script of p, =, l, q, d, n, s///p and the like
+    "patch": _ro_patch,  # only --dry-run
+    # formatters in check mode: their config is data only (black, isort: TOML/INI,
+    # no plugin code from the tree), and these flags never write the files back
+    "black": _ro_has("--check", "--diff"),
+    "isort": _ro_has("--check-only", "--check", "-c", "--diff", "--df"),
+    "gofmt": _ro_gofmt,  # -l, -d, -e, -s only (no -w, no -cpuprofile)
+    # archives listed or tested, never extracted
+    "unzip": _ro_unzip, "tar": _ro_tar, "rsync": _ro_rsync,  # rsync: -n, no -e, no host:
+    "7z": _ro_7z, "7za": _ro_7z, "7zr": _ro_7z,  # l or t
+    # PowerShell cmdlets that read, list or print (a block, group or call in their
+    # arguments is code and makes the stage unread before this list is looked at)
+    **dict.fromkeys(("get-childitem", "gci", "get-content", "gc", "select-string", "sls",
+                     "test-path", "get-location", "gl", "write-output", "write", "write-host",
+                     "get-item", "gi", "resolve-path", "rvpa", "measure-object", "measure",
+                     "format-table", "ft", "format-list", "fl", "format-wide", "fw",
+                     "format-custom", "out-host", "oh", "out-null", "out-string",
+                     "select-object", "select"), _ro_any),
+}
+# _ro_git's subcommands: name -> checker of the words after it.
+_GIT_READ_ONLY_SUBCOMMANDS = {
+    "status": _ro_any, "rev-parse": _ro_any, "ls-files": _ro_any, "blame": _ro_any,
+    **dict.fromkeys(("diff", "log", "show"), _ro_none_of("--output")),  # --output writes
+    "grep": _ro_git_grep, "branch": _ro_git_branch,
+    "remote": lambda r: r in ([], ["-v"], ["--verbose"]),
+    "stash": lambda r: r[:1] in (["list"], ["show"]),
+    "apply": lambda r: _ro_none_of("--apply")(r) and any(
+        a in ("--check", "--stat", "--numstat", "--summary") for a in r),
+    "rm": lambda r: any(a in ("--cached", "-n", "--dry-run")
+                        or re.fullmatch(r"-[frq]*n[frq]*", a) for a in r),
+    "mv": lambda r: any(a in ("-n", "--dry-run") or re.fullmatch(r"-[fkv]*n[fkv]*", a) for a in r),
+    "rebase": lambda r: r == ["--show-current-patch"],
+}
+# Leading NAME=value words that change nothing but how text is printed. PATH,
+# PAGER, LD_PRELOAD, GIT_* and the like can start another program: not listed.
+_PRINT_ONLY_NAMES = frozenset({"LC_ALL", "LANG", "LANGUAGE", "TZ", "TERM", "NO_COLOR",
+                               "CLICOLOR", "FORCE_COLOR", "COLUMNS", "LINES"})
+_LEADING_ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
+# Known writers whose files the readers name (cp, mv, rm, tee, Set-Content ...):
+# their named files stand in for the work tree when every word is plain text and
+# every option is one the readers know.
+_NAMED_WRITERS = (_COPY_PROGRAMS | _MOVE_PROGRAMS | _REMOVE_PROGRAMS | _PS_PATH_WRITERS
+                  | _RENAMERS | frozenset({"ln", "truncate", "dd", "tee", "tee-object",
+                                           "out-file", "set-content", "add-content"}))
+_WRITER_FLAGS_BASH = re.compile(r"-[frRvpaiuns]+|-t|--(?:force|recursive|verbose|append|"
+                                r"no-clobber|interactive|archive)|--")
+_WRITER_FLAGS_PS = frozenset({"-path", "-literalpath", "-lp", "-destination", "-value", "-force",
+                              "-recurse", "-append", "-nonewline", "-encoding", "-filepath",
+                              "-inputobject", "-name", "-newname", "-itemtype", "-type",
+                              "-passthru", "-noclobber"})
+_PS_VALUE_WORDS = frozenset({"-value", "-inputobject", "-encoding"})
+# A PowerShell assignment to a plain variable, and a value that runs nothing.
+_PS_ASSIGNMENT = re.compile(r"\$([A-Za-z_]\w*)\s*=(?!=)\s*(.*)", re.DOTALL)
+_PS_LITERAL = re.compile(r"'[^']*'|\"[^\"$`]*\"|[+-]?\d+(?:\.\d+)?|\$(?:true|false|null)",
+                         re.IGNORECASE)
+# .NET calls that only read a file or test it.
+_IO_FILE_READ = re.compile(
+    r"\[\s*(?:system\s*\.\s*)?io\s*\.\s*(?:file|directory)\s*\]\s*::\s*"
+    r"(?:exists|readalltext|readalllines|readallbytes|readlines)\s*\(\s*"
+    r"(?:'[^']*'|\"[^\"$`]*\"|\$[A-Za-z_]\w*)"
+    r"(?:\s*,\s*(?:'[^']*'|\"[^\"$`]*\"|\$[A-Za-z_]\w*|\[[\w.]+\]::\w+))?\s*\)",
+    re.IGNORECASE)
+# .NET calls that write the files _IO_FILE_CALL names: literal or variable arguments
+# only (a variable path is UNKNOWN_FILE there), nothing after the call.
+_IO_ARG = r"(?:'[^']*'|\"[^\"$`]*\"|\$[A-Za-z_]\w*)"
+_IO_FILE_WRITE = re.compile(
+    r"\[\s*(?:system\s*\.\s*)?io\s*\.\s*file\s*\]\s*::\s*"
+    r"(?:write\w*|append\w*|copy|move|delete|replace)\s*\(\s*"
+    rf"{_IO_ARG}(?:\s*,\s*{_IO_ARG}){{0,3}}\s*\)", re.IGNORECASE)
+# Redirect targets that are no file (the brief's list: the null device, $null, NUL).
+_NULL_TARGETS = frozenset({"/dev/null", "$null", "nul"})
+_PLAIN_TARGET = {False: re.compile(r"[\w./:+,=@%-]+"), True: re.compile(r"[\w./\\:+,=@%-]+")}
+_RAW_WORD = re.compile(r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'])+""")  # as shell._WORD
+_PLAIN_NAME = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+_REFLOG = re.compile(r"@\{[\w.:+-]*\}")  # git's HEAD@{1}, @{u} (bash only)
+
+
+def _scan_stage(stage: str, ps: bool) -> tuple[bool, list[str]]:
+    """(holds code, the targets of its writing redirects) for one stage read
+    under bash rules or PowerShell rules. Code is a command or process
+    substitution, a backquote (bash), a group, a block, a subexpression or a call
+    (`$(`, `` ` ``, `<(`, `(`, `{`); a bare `${name}` is no code. A redirect writes
+    unless its target is the null device or a numbered stream (`2>&1`, `>&2`);
+    `<`, `<<` and `<<<` only read. One pass: linear in the stage."""
+    targets: list[str] = []
+    i, n = 0, len(stage)
+    while i < n:
+        ch = stage[i]
+        if ch == "`":
+            if not ps:
+                return True, targets  # bash command substitution
+            i += 2  # PowerShell escape
+            continue
+        if ch == "\\" and not ps:
+            i += 2
+            continue
+        if ch == "'":
+            close = stage.find("'", i + 1)
+            if close < 0:
+                return True, targets
+            i = close + 1
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n and stage[j] != '"':
+                if stage[j] == ("`" if ps else "\\"):
+                    j += 2
+                    continue
+                if stage[j] == "`" or stage.startswith("$(", j):
+                    return True, targets
+                j += 1
+            if j >= n:
+                return True, targets
+            i = j + 1
+            continue
+        if ch == "$" and stage.startswith("${", i):
+            name = _PLAIN_NAME.match(stage, i)
+            if name is None:
+                return True, targets
+            i = name.end()
+            continue
+        if ch == "@" and not ps and stage.startswith("@{", i):
+            ref = _REFLOG.match(stage, i)
+            if ref is None:
+                return True, targets
+            i = ref.end()
+            continue
+        if ch in "(){}":
+            return True, targets
+        if ch == "<":
+            if stage.startswith("<<<", i):
+                i += 3
+            elif stage.startswith(("<<", "<&"), i):
+                i += 2
+            elif stage.startswith("<>", i):
+                end, target = _redirect_target(stage, i + 2, ps)
+                if target is None:
+                    return True, targets
+                targets.append(target)
+                i = end
+            else:
+                i += 1
+            continue
+        if ch == ">":
+            j = i + 1
+            if stage.startswith((">", "|"), j):
+                j += 1
+            dup = stage.startswith("&", j)
+            end, target = _redirect_target(stage, j + dup, ps)
+            if target is None:
+                return True, targets
+            if not (dup and re.fullmatch(r"\d+|-", target)) \
+                    and target.lower() not in _NULL_TARGETS:
+                targets.append(target)
+            i = end
+            continue
+        i += 1
+    return False, targets
+
+
+def _redirect_target(stage: str, at: int, ps: bool) -> tuple[int, str | None]:
+    """(end, the word a redirect writes to) from `at`; None when it holds code."""
+    n = len(stage)
+    while at < n and stage[at] in " \t":
+        at += 1
+    start = at
+    while at < n and stage[at] not in " \t|;&<>(){}":
+        ch = stage[at]
+        if ch in "'\"":
+            close = stage.find(ch, at + 1)
+            if close < 0:
+                return n, None
+            if ch == '"' and ("$(" in stage[at:close] or "`" in stage[at:close]):
+                return n, None
+            at = close + 1
+            continue
+        if ch == "`" and not ps:
+            return n, None
+        at += 2 if ch == ("`" if ps else "\\") else 1
+    if at < n and stage[at] in "(){}" or stage.startswith("$(", start):
+        return n, None
+    return at, stage[start:at]
+
+
+def _read_word(word: str, ps: bool) -> tuple[str, bool]:
+    """(the word with its quotes and escapes removed, True when it is plain text
+    the shell passes as written: no expansion, and under bash no pattern)."""
+    out: list[str] = []
+    plain = True
+    i, n = 0, len(word)
+    escape = "`" if ps else "\\"
+    while i < n:
+        ch = word[i]
+        if ch == escape:
+            out.append(word[i + 1:i + 2])
+            i += 2
+            continue
+        if ch == "$" and not ps and word.startswith("$'", i):
+            close = word.find("'", i + 2)
+            close = n if close < 0 else close
+            inner = word[i + 2:close]
+            plain = plain and "\\" not in inner  # an ANSI-C escape is not read here
+            out.append(inner)
+            i = close + 1
+            continue
+        if ch == "'":
+            close = word.find("'", i + 1)
+            close = n if close < 0 else close
+            out.append(word[i + 1:close])
+            i = close + 1
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n and word[j] != '"':
+                if word[j] == escape:
+                    out.append(word[j + 1:j + 2])
+                    j += 2
+                    continue
+                if word[j] in "$`":
+                    plain = False
+                out.append(word[j])
+                j += 1
+            i = j + 1
+            continue
+        if ch in "$`" or (not ps and ch in "*?[]{}~"):
+            plain = False
+        out.append(ch)
+        i += 1
+    return "".join(out), plain
+
+
+def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
+    """True when the stage, read under one shell's rules, changes no file the
+    readers cannot name (see the section comment)."""
+    stage = _ungrouped(stage)
+    if not stage:
+        return True  # a group's bracket alone
+    if ps:
+        assigned = _PS_ASSIGNMENT.fullmatch(stage)
+        if assigned:
+            if assigned.group(1).lower().startswith("ps"):
+                return False  # preference variables
+            stage = assigned.group(2).strip()
+            if not stage:
+                return True
+    if _IO_FILE_READ.fullmatch(stage) or _IO_FILE_WRITE.fullmatch(stage):
+        # A .NET read, or a write whose paths _io_file_paths names (a path in a
+        # variable is UNKNOWN_FILE); under bash the `(` is a syntax error: nothing runs.
+        return True
+    if ps and _PS_LITERAL.fullmatch(stage):
+        return True  # a PowerShell string or number
+    code, targets = _scan_stage(stage, ps)
+    if code:
+        return False
+    named: list[str] | None = None
+    if targets:
+        named = _shell_write_paths(stage, shell) + _named_writer_paths(stage)
+        if not all(_PLAIN_TARGET[ps].fullmatch(t) and t in named for t in targets):
+            return False
+    words = _RAW_WORD.findall(stage)
+    if not ps:
+        while words:
+            assignment = _LEADING_ASSIGNMENT.fullmatch(words[0])
+            if not assignment:
+                break
+            value, plain = _read_word(assignment.group(2), ps)
+            if assignment.group(1) not in _PRINT_ONLY_NAMES or not plain:
+                return False
+            words = words[1:]
+        if not words:
+            return True  # only print settings
+    if not words:
+        return False
+    # A quoted first word under PowerShell runs as that command only after `&` or
+    # `.` (split off as a statement end); read either way it names that command.
+    name, plain = _read_word(words[0], ps)
+    if not plain:
+        return False
+    name = name.lower()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    if "/" in name or "\\" in name:
+        return False  # a program from a folder, maybe the work tree's own
+    read = [_read_word(w, ps) for w in words[1:]]
+    check = _READ_ONLY_PROGRAMS.get(name)
+    if not ps and shell is None and "-" in name and (check or name in _NAMED_WRITERS):
+        return True  # a cmdlet name runs nothing under bash; the PowerShell reading decides
+    if check is not None:
+        if check is _ro_any:
+            return True
+        return all(plain for _, plain in read) and check([text for text, _ in read])
+    if name in _NAMED_WRITERS:
+        return _named_writer_plain(stage, words[1:], read, ps, named, shell is None)
+    return False
+
+
+def _named_writer_plain(stage: str, raw: list[str], read: list[tuple[str, bool]], ps: bool,
+                        named: list[str] | None, either: bool = False) -> bool:
+    """True when a known writer's words are all plain and its options all known, and
+    the readers name at least one file it writes: those names then stand for it."""
+    value_next = False
+    for word, (text, plain) in zip(raw, read):
+        if value_next:
+            value_next = False
+            continue
+        if text.startswith("-") and len(text) > 1:
+            # Each shell's own options; with the shell not known, an option either knows.
+            in_ps = text.lower() in _WRITER_FLAGS_PS
+            in_bash = bool(_WRITER_FLAGS_BASH.fullmatch(text))
+            if not (in_ps if ps else in_bash) and not (either and (in_ps or in_bash)):
+                return False
+            value_next = in_ps and text.lower() in _PS_VALUE_WORDS
+        # The readers compare words as written: one quoted whole is read, any other
+        # quote, escape, pattern or expansion is not (`pk\g`, `p''kg`, `$f`).
+        if not plain or text not in (word, word[1:-1] if word[:1] in "'\"" else None):
+            return False
+    if named is None:
+        named = _shell_write_paths(stage, "powershell" if ps else "bash") + \
+            _named_writer_paths(stage)
+    return bool(named)  # the null device named counts: `tee -a /dev/null` writes no file
+
+
+def _ungrouped(stage: str) -> str:
+    """The stage without the brackets of a group around it: a leading `(` or `{ `
+    and trailing `)` or `}` that close more than the stage opens (`(echo x > a)`,
+    `{ echo x > a;}` split into `{ echo x > a` and `}`). The words inside are read
+    as any other stage; a bracket left inside is code."""
+    start, end = 0, len(stage)
+    while start < end:
+        ch = stage[start]
+        if ch in " \t" or (ch == "(" and stage[start + 1:start + 2] != "(") or (
+                ch == "{" and stage[start + 1:start + 2] in ("", " ", "\t")):
+            start += 1
+        else:
+            break
+    body = stage[start:end]
+    opened = {")": body.count("("), "}": body.count("{")}
+    closed = {")": body.count(")"), "}": body.count("}")}
+    while end > start and stage[end - 1] in ")} \t":
+        ch = stage[end - 1]
+        if ch in ")}":
+            if closed[ch] <= opened[ch]:
+                break
+            closed[ch] -= 1
+        end -= 1
+    return stage[start:end]
+
+
+def _unread_stage(stage: str, shell: str | None) -> bool:
+    """True when a stage may change a file no reader names: not read-only under
+    the call's shell, or under either shell when it is not known."""
+    stage = stage.strip()
+    if not stage:
+        return False
+    readings = (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True)
+    return not all(_stage_read_only(stage, ps, shell) for ps in readings)
+
+
 def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None) -> list[str]:
     """Files a shell command changes: the targets _shell_write_paths reads
     (redirects, tee, Out-File, Set-Content, Add-Content, output flags), the
     files of `sed -i` and of the named writers (_named_writer_paths: cp, mv,
     rm, dd, perl -i, git apply ... and interpreter one-liners), without the
-    null device and the standard streams. `shell`: the call's shell (None = not
-    known); the text after a PowerShell-only `#` is kept outside a PowerShell call."""
+    null device and the standard streams; plus UNREAD_COMMAND once when a stage
+    is not on the read-only list and no reader names what it writes
+    (_unread_stage). `shell`: the call's shell (None = not known); the text
+    after a PowerShell-only `#` is kept outside a PowerShell call."""
     paths = [p for p in _shell_write_paths(command, shell)
              if p.lower() not in _NO_FILE_TARGETS and not p.startswith(("(", "="))]
+    unread = False
     for statement in split_statements(command, shell, keep_text=True):
         for stage in (s for s in statement.stages if s):
             paths.extend(_sed_in_place_paths(stage))
             paths.extend(p for p in _named_writer_paths(stage, _depth)
                          if p.lower() not in _NO_FILE_TARGETS)
+            unread = unread or _unread_stage(stage, shell)
+    if unread and WORK_TREE not in paths and UNKNOWN_FILE not in paths:
+        paths.append(UNREAD_COMMAND)  # (the whole tree, unless a reader counted it already)
     return paths
 
 
