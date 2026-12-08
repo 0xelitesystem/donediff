@@ -2260,7 +2260,7 @@ _BASH_SAFE_BUILTINS = frozenset({
     "test", "[",                                 # without -v or -R (a subscript may assign)
     "printf",                                    # without -v (it assigns)
     "export",                                    # only NAME=value, NAME outside the lookup set
-    "set",                                       # only -e, -u, -x, -o pipefail
+    "set",                                       # only -e -u -x (+ too), -o pipefail, errexit, nounset
     "unset",                                     # lane seed: only plain names, none in the lookup set
     "[[",                                        # lane seed: no arithmetic operator, -v or -R
     "exit", "return",                            # lane seed: end the shell; a code word at most
@@ -2270,8 +2270,11 @@ _BASH_SAFE_BUILTINS = frozenset({
 # Words that only shape control flow and run nothing (lane seed, both shells).
 _FLOW_SAFE = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until",
                         "{", "}", "!", "time", "esac"})
-_SET_FLAGS = re.compile(r"-[eux]+")              # set -e, -u, -x, together too
+_SET_FLAGS = re.compile(r"[-+][eux]+")           # set -e, -u, -x, together too, and the + forms
 _SET_PIPEFAIL = re.compile(r"-[eux]*o")          # ... and -o (or -euo) followed by pipefail
+_SET_LONG = re.compile(r"[-+]o")                 # ... and -o or +o followed by one of these:
+_SET_LONG_NAMES = ("errexit", "nounset")
+_STRICT_VERSIONS = frozenset({"latest", "1", "1.0", "2", "2.0", "3", "3.0"})
 # An expansion that may assign a variable in the current shell, wherever its word
 # stands: arithmetic ($((x=1)), $[x=1]); a braced one that assigns (${x:=v}), has a
 # subscript or an offset (both arithmetic: ${a[i=1]}, ${x:i}), is indirect or a
@@ -2397,19 +2400,34 @@ def _activate_path(text: str | None) -> bool:
 
 
 def _set_safe(rest: list[str], parts: re.Pattern) -> bool:
-    """True for `set` words that are only -e, -u, -x and -o pipefail. PowerShell reads
-    `set` as Set-Variable, where none of these words is a parameter: it sets nothing."""
+    """True for `set` words that are only -e, -u, -x (or +e, +u, +x), -o pipefail, and
+    -o or +o with errexit or nounset: they change how errors end the shell, never where
+    a program is found. PowerShell reads `set` as Set-Variable: `-o` there is no single
+    parameter (an error, nothing is set), and `+e` or `+o` names a variable no lookup reads."""
     i = 0
     while i < len(rest):
         text = _read_text(rest[i], parts)
         if text is not None and _SET_PIPEFAIL.fullmatch(text) and i + 1 < len(rest) \
                 and _read_text(rest[i + 1], parts) == "pipefail":
             i += 2
+        elif text is not None and _SET_LONG.fullmatch(text) and i + 1 < len(rest) \
+                and _read_text(rest[i + 1], parts) in _SET_LONG_NAMES:
+            i += 2
         elif text is not None and _SET_FLAGS.fullmatch(text):
             i += 1
         else:
             return False
     return True
+
+
+def _strict_mode_safe(rest: list[str]) -> bool:
+    """True for PowerShell `Set-StrictMode -Off` or `-Version` with a fixed version:
+    it makes errors stricter and finds no program."""
+    texts = [_read_text(w, _PS_PART) for w in rest]
+    if any(t is None for t in texts):
+        return False
+    low = [t.lower() for t in texts]
+    return low == ["-off"] or (len(low) == 2 and low[0] == "-version" and low[1] in _STRICT_VERSIONS)
 
 
 def _bash_builtin_safe(name: str, rest: list[str]) -> bool:
@@ -2599,8 +2617,9 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
     label), else None. Safe: an external program run by a plain name or by a path
     to a file PowerShell runs in its own process, Set-Location, Write-Output,
     Write-Host, Test-Path, Get-*, the file commands, exit and return, a variable
-    read alone, `$env:NAME = value` for a name outside the lookup set, `set` as
-    _set_safe reads it, flow words, and a condition (`if (...)`) or group whose
+    read alone, `$env:NAME = value` for a name outside the lookup set,
+    `Set-StrictMode` as _strict_mode_safe reads it,
+    `set` as _set_safe reads it, flow words, and a condition (`if (...)`) or group whose
     pipeline is safe. A script block counts as code unless the stage starts its
     pipeline (not `piped`) and the command is on the safe list or external. With
     `check` the stage is a check: only a dot-source or a call operator in front
@@ -2685,6 +2704,8 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
         return None if _ps_args_safe(rest, blocks=False, drives=True) else text
     if low == "set":
         return None if _set_safe(rest, _PS_PART) else text
+    if low == "set-strictmode":
+        return None if _strict_mode_safe(rest) else text
     if low in ("exit", "return", "break", "continue"):  # leaves the shell or a loop
         return None if len(rest) <= 1 and _ps_args_safe(rest, blocks=False) else text
     if low in _PS_ALIASES or low in _PS_KEYWORDS or _PS_CMDLET.fullmatch(low):
