@@ -2306,6 +2306,10 @@ def _unread_stage(stage: str, shell: str | None) -> bool:
 # A PowerShell call operator with one quoted word and nothing after it.
 _CALLED_LITERAL = re.compile(
     r"""(?<![&>])&[ \t]*(?:'[^']*'|"[^"]*")[ \t]*(?:$|[;\r\n|})]|&&|\|\|)""", re.M)
+# A double-quoted part that holds `\"`: bash reads an escaped quote, PowerShell a
+# closing one (`\` is text there). When the shell is not known it may be read either
+# way, so the call is an unread command (fail closed). `\\` is skipped as one pair.
+_BACKSLASH_QUOTE = re.compile(r'"(?:[^"\\]|\\[^"])*\\"')
 
 
 def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None) -> list[str]:
@@ -2328,6 +2332,7 @@ def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None)
     # cannot see what runs: an unread command too (fail closed).
     outside_bash = shell != "bash"
     unread = outside_bash and bool(_CALLED_LITERAL.search(command) or _CURLY_QUOTE.search(command))
+    unread = unread or (shell is None and bool(_BACKSLASH_QUOTE.search(command)))
     for statement in split_statements(command, shell, keep_text=True):
         first = next((s for s in statement.stages if s), "")
         before = command[:statement.start].rstrip()

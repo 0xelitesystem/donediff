@@ -129,12 +129,16 @@ def split_statements(command: str, shell: str | None = None, *,
     bash call it is text, and so it is for an unknown shell with `keep_text` (the
     scans for exit words, rewritten words and write targets keep the text after it).
     Outside a bash call a line that ends in an unquoted backtick is joined to the next.
+    In a PowerShell call the backtick is the escape, inside and outside double quotes,
+    and `\\` is plain text (`Write-Output "a\\"; x` runs x); otherwise `\\` escapes.
 
     Under PowerShell rules every character PowerShell reads as whitespace is a blank
     between words (_ps_blank), and each stage records in `marks` where an unquoted `#`
     kept as text stands, so a reader can cap a check after it (rule: a kept `#` caps
     every check after it on its line, whichever way PowerShell reads it)."""
     ps_comments = not (shell == "bash" or (shell is None and keep_text))
+    ps = shell == "powershell"
+    escape = "`" if ps else "\\"  # PowerShell escapes with the backtick, in and out of "..."
     statements: list[Statement] = []
     stages: list[str] = []
     marks: list[int] = []
@@ -195,9 +199,12 @@ def split_statements(command: str, shell: str | None = None, *,
             close = command.find("#>", i + 2)
             i = n if close < 0 else close + 2
             continue
-        if ch in "\\'\"@<":
+        if ch in "\\'\"@<" or (ch == "`" and ps):
             started = True
-        if ch == "\\" and i + 1 < n:
+        if ch == escape and i + 1 < n and not (ps and command[i + 1] in "\r\n"):
+            # An escaped character is text. In a PowerShell call the escape is the
+            # backtick and `\` is plain text; a backtick at the end of a line is the
+            # line join read below.
             buf.append(command[i:i + 2])
             i += 2
             continue
@@ -210,7 +217,7 @@ def split_statements(command: str, shell: str | None = None, *,
         if ch == '"':
             j = i + 1
             while j < n and command[j] != '"':
-                j += 2 if command[j] == "\\" else 1
+                j += 2 if command[j] == escape else 1
             buf.append(command[i:j + 1])
             i = j + 1
             continue
