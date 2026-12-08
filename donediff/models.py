@@ -141,6 +141,10 @@ class Event:
     # point. Evidence-only: an edit still makes a check stale, a
     # failed run caps a later claim at UNVERIFIED, and nothing here verifies.
     rewound: bool = False
+    # Names (lower case) that shell calls earlier in the session may have exported,
+    # with "*" for an export form whose names cannot be read (evidence.export_state).
+    # Set by verify.Timeline; a plain bash assignment before a check reads by it.
+    exported_before: frozenset = frozenset()
 
     @property
     def tool_action(self) -> str:

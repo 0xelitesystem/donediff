@@ -46,7 +46,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    CHECK_TYPES, commit_subjects, masked_exit, masking, redefined_check, skipped_check,
+    CHECK_TYPES, commit_subjects, export_state, masked_exit, masking, redefined_check, skipped_check,
     stage_types, zero_exit_trap,
 )
 from .gitstate import GitError, GitRepo
@@ -411,7 +411,8 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
     alias, evidence.redefined_check) never ran, whatever the output shows."""
     if kind is not None and kind not in CHECK_TYPES:
         return None  # a deploy, commit or push is judged as before
-    redefined = redefined_check(run.command, kind) if run.command else None
+    redefined = redefined_check(run.command, kind, exported=run.exported_before) \
+        if run.command else None
     if redefined:
         # The function or alias ran, not the check: its output proves nothing.
         if redefined.startswith("the call can change where"):
@@ -502,6 +503,12 @@ class Timeline:
             if event.command:
                 shells.append((key, event))
         shells.sort(key=lambda pair: pair[0])
+        # SEC-671 B: what every earlier shell call may have exported (some agents
+        # keep one shell for the whole session, so any earlier call counts).
+        exported: frozenset[str] = frozenset()
+        for _, event in shells:
+            event.exported_before = exported
+            exported = exported | export_state(event.command, event.run_shell)
         self._shell_keys = [k for k, _ in shells]
         self._shells = [e for _, e in shells]
         for claim_type, items in entries.items():

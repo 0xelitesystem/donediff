@@ -2242,6 +2242,37 @@ _SAFE_VARS = frozenset({
 })
 _SAFE_PREFIXES = ("lc_",)                         # locale categories
 
+# SEC-671 B: a plain bash assignment (`NAME=v;` alone in its statement) hands NAME to
+# no program unless NAME is already exported. Bash exports every name it inherited,
+# and a transcript cannot show that environment, so a plain assignment off the allow
+# list is safe only when NAME is not one that loads code or finds a program (this
+# loader list: exact spellings, as bash keeps case), no export form named it earlier
+# in the session, and no earlier form exports names donediff cannot read (eval,
+# source or `.`, `export "$n"`, set -a). Residual (README, Low): a code-loading
+# name off this list that the user's own environment already exports.
+_PLAIN_LOADERS = frozenset({
+    "PATH", "Path", "PATHEXT", "PathExt", "CDPATH", "HOME", "USERPROFILE",
+    "APPDATA", "LOCALAPPDATA", "COMSPEC", "ComSpec", "PSMODULEPATH", "PSModulePath",
+    "BASH_ENV", "ENV", "PS4", "PROMPT_COMMAND", "IFS", "SHELLOPTS", "BASHOPTS",
+    "BASH_ALIASES", "BASH_CMDS",
+    "RUBYLIB", "RUBYOPT", "PERL5LIB", "PERL5OPT",
+    "GOFLAGS", "GOPATH", "GOROOT", "GOBIN", "GOENV", "GOTOOLCHAIN", "GOEXPERIMENT",
+    "RUSTC_WRAPPER", "RUSTC", "RUSTFLAGS", "RUSTDOCFLAGS",
+    "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH",
+    "DOTNET_STARTUP_HOOKS",
+})
+_PLAIN_LOADER_PREFIXES = ("LD_", "DYLD_", "GEM_", "BUNDLE_", "PYTHON", "PYTEST_", "NODE_",
+                          "NPM_CONFIG_", "GIT_", "CARGO_", "DOTNET_", "XDG_")
+# A value the shell runs as code when it assigns (or later, `PS4='$(...)'; set -x`).
+_RUNS_IN_VALUE = re.compile(r"\$\(|`|\$\{|<\(")
+_OPAQUE_EXPORT = "*"  # in an export state: an export form whose names cannot be read
+
+
+def _plain_loader(name: str) -> bool:
+    """True for a name on the plain-assignment loader list (any case for npm_config_)."""
+    return name in _PLAIN_LOADERS or name.startswith(_PLAIN_LOADER_PREFIXES) \
+        or name.upper().startswith("NPM_CONFIG_")
+
 # Every word that runs inside bash: its builtins and reserved words (bash manual 4.1,
 # 4.2, 3.2.5). A plain command name not here is an external program.
 _BASH_IN_SHELL = frozenset({
@@ -2359,6 +2390,83 @@ def _lookup_var(name: str, exact: bool = False) -> bool:
     case, so `path=x` counts too). `exact` is kept for callers and no longer narrows."""
     low = name.lower()
     return not (low in _SAFE_VARS or low.startswith(_SAFE_PREFIXES))
+
+
+def _plain_assignments(words: list[str]) -> bool:
+    """True when the raw bash `words` are only NAME=value words (a compound value
+    `a=(x y)` may span words): a plain assignment statement that runs no program."""
+    i, n = 0, len(words)
+    while i < n:
+        assign = _ASSIGNMENT_WORD.match(words[i])
+        if not assign:
+            return False
+        value = words[i][assign.end():]
+        i += 1
+        if value.startswith("(") and not value.endswith(")"):
+            while i < n and not words[i].endswith(")"):
+                i += 1
+            i += 1
+    return n > 0
+
+
+def _plain_unsafe(word: str, assign: re.Match, exported: frozenset[str]) -> bool:
+    """SEC-671 B for one plain bash assignment word: True when it may change what a
+    later program receives or runs code (see _PLAIN_LOADERS)."""
+    if _RUNS_IN_VALUE.search(word[assign.end():]):
+        return True  # whatever the name, however quoted
+    name = word[:assign.end()].rstrip("+=")
+    if not _lookup_var(name):
+        return False  # on the allow list
+    return _plain_loader(name) or _OPAQUE_EXPORT in exported or name.lower() in exported
+
+
+_EXPORTERS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+_PS_ENV_NAME = re.compile(r"\benv:\\?([A-Za-z_]\w*\b)?", re.IGNORECASE)
+_PS_SET_ENV_CALL = re.compile(r"setenvironmentvariable\s*\(\s*(['\"])?([A-Za-z_]\w*)?",
+                              re.IGNORECASE)
+
+
+def export_state(command: str, shell: str | None = None) -> frozenset[str]:
+    """The names (lower case) that `command` may export for later calls, read in
+    both shells when the shell is not known; _OPAQUE_EXPORT when it holds an export
+    form whose names cannot be read (eval, source or `.`, a quoted or `$` name after
+    export, set -a or -o allexport, a PowerShell env: name that is not plain)."""
+    found: set[str] = set()
+    for st in split_statements(command, shell):
+        for stage in st.stages:
+            if not stage:
+                continue
+            words = _RAW_WORD.findall(stage)
+            i = 0
+            while i < len(words) and (words[i].lstrip("({!") == "" or words[i] in _FLOW_SAFE
+                                      or _ASSIGNMENT_WORD.match(words[i])):
+                i += 1
+            head = _unquote_word(words[i].lstrip("({")) if i < len(words) else ""
+            rest = words[i + 1:]
+            if head in ("eval", "source", "."):
+                found.add(_OPAQUE_EXPORT)
+            elif head == "set" and any(re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", w) for w in rest) \
+                    or head == "set" and "allexport" in rest:
+                found.add(_OPAQUE_EXPORT)
+            elif head in _EXPORTERS:
+                flags = "".join(w for w in rest if w.startswith(("-", "+")))
+                if head == "export" or "x" in flags:
+                    for w in rest:
+                        if w.startswith(("-", "+")):
+                            continue
+                        match = re.fullmatch(r"([A-Za-z_]\w*)(?:\+?=.*)?", w, re.DOTALL)
+                        if match:
+                            found.add(match.group(1).lower())
+                        else:
+                            found.add(_OPAQUE_EXPORT)
+    for match in _PS_ENV_NAME.finditer(command):
+        found.add(match.group(1).lower() if match.group(1) else _OPAQUE_EXPORT)
+    for match in _PS_SET_ENV_CALL.finditer(command):
+        if match.group(1) and match.group(2):
+            found.add(match.group(2).lower())
+        else:
+            found.add(_OPAQUE_EXPORT)
+    return frozenset(found)
 
 
 def _read_text(word: str, parts: re.Pattern) -> str | None:
@@ -2483,7 +2591,8 @@ def _test_safe(texts: list[str | None]) -> bool:
     return all(t is not None for t in texts)
 
 
-def _bash_unsafe(stage: str, names: set[str], check: bool = False) -> str | None:
+def _bash_unsafe(stage: str, names: set[str], check: bool = False,
+                 exported: frozenset[str] = frozenset()) -> str | None:
     """What in `stage`, read by bash's rules, is off the safe list (a short label for
     the reason), else None. Every word is read for an assigning expansion and a
     lookup-set NAME=; then the words in front of the program word (flow words, a
@@ -2491,9 +2600,16 @@ def _bash_unsafe(stage: str, names: set[str], check: bool = False) -> str | None
     `check` the stage is a check: its program word must be plain text and no word
     that runs inside the shell (its program is the check, read elsewhere)."""
     words = _RAW_WORD.findall(stage)
+    # SEC-671 B: a statement of plain assignments hands nothing to a program unless
+    # the name is already exported (_plain_unsafe); every other NAME= (a prefix to a
+    # program, export's words) goes through the allow list.
+    plain = not check and _plain_assignments(words)
     for word in words:
         assign = _ASSIGNMENT_WORD.match(word)
-        if _assigning_word(word) or (assign and _lookup_var(word[:assign.end()].rstrip("+="), True)):
+        if _assigning_word(word):
+            return word[:30]
+        if assign and (_plain_unsafe(word, assign, exported) if plain
+                       else _lookup_var(word[:assign.end()].rstrip("+="), True)):
             return word[:30]
     i, n = 0, len(words)
     word = ""
@@ -2714,11 +2830,12 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
 
 
 def _stage_unsafe(stage: str, names: set[str], shell: str | None, check: bool = False,
-                  piped: bool = False) -> str | None:
+                  piped: bool = False, exported: frozenset[str] = frozenset()) -> str | None:
     """What in `stage` is off the safe list in the call's shell, in both shells when
     the shell is not known (fail closed), else None. `piped`: the stage takes input
-    from an earlier stage of its pipeline."""
-    why = _bash_unsafe(stage, names, check) if shell != "powershell" else None
+    from an earlier stage of its pipeline. `exported`: export_state of everything
+    the session ran before this stage."""
+    why = _bash_unsafe(stage, names, check, exported) if shell != "powershell" else None
     if why is None and shell != "bash":
         why = _ps_unsafe(stage, names, check, piped)
     return why.replace("`", "'") if why else None
@@ -2754,7 +2871,7 @@ _CURLY_BEFORE = "PowerShell reads the curly quote before the check as a quote ma
 
 
 def redefined_check(command: str, kind: ClaimType | None = None, shell: str | None = None,
-                    _depth: int = 0) -> str | None:
+                    _depth: int = 0, exported: frozenset[str] = frozenset()) -> str | None:
     """Why no check stage of `command` ran its real program, else None.
 
     Fail closed: a check stage counts only when every stage before it in the call,
@@ -2767,6 +2884,8 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     call's shell ("bash", "powershell"); None reads both ways. In a PowerShell call or
     one whose shell is not known, an unquoted `#` kept as text before a check on its
     line caps that check too (split_statements marks it): _HASH_BEFORE.
+    `exported` is export_state of the calls the session ran before this one: a plain
+    bash assignment before the check reads by it (SEC-671 B, _plain_unsafe).
 
     The older readers still word the reason first: the call defines a function,
     filter or alias with the check's name (`python() { echo '5 passed'; }; python
@@ -2790,6 +2909,7 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     eval_defined = False  # an earlier stage ran text as code that defines a function
     families: set[str] = set()  # interpreters whose code search variable was set
     before = None  # the first form off the safe list in an earlier stage
+    state = set(exported)  # names exported before this stage (SEC-671 B)
     for stage, piped, mark, curled in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
@@ -2818,10 +2938,11 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
             elif searched and re.search(r"[\\/]", searched):
                 return None  # a check started by a path keeps the older reading
             else:
-                why = before or _stage_unsafe(stage, names, shell, check=True)
+                why = before or _stage_unsafe(stage, names, shell, check=True,
+                                              exported=frozenset(state))
                 inner = wrapper_inner(stage, launchers=True) if not why and _depth < 2 else None
-                inner_why = redefined_check(inner, kind, _wrapper_shell(stage), _depth + 1) \
-                    if inner else None
+                inner_why = redefined_check(inner, kind, _wrapper_shell(stage), _depth + 1,
+                                            frozenset(state)) if inner else None
                 if why and not found:
                     name = (searched or head).lower().replace("`", "'")
                     found = f"the call can change where `{name}` is found (`{why}` before the check)"
@@ -2839,7 +2960,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
         else:
             path_moved = path_moved or sets_path
             eval_defined = eval_defined or _eval_defines(stage, blank)
-        before = before or _stage_unsafe(stage, names, shell, piped=piped)
+        before = before or _stage_unsafe(stage, names, shell, piped=piped,
+                                         exported=frozenset(state))
+        state |= export_state(stage, shell)
         families |= moved
     return found
 
