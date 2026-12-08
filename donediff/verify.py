@@ -46,7 +46,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    _CURLY_QUOTE, CHECK_TYPES, commit_subjects, export_state, masked_exit, masking, redefined_check,
+    _CURLY_QUOTE, CHECK_TYPES, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, zero_exit_trap,
 )
 from .gitstate import GitError, GitRepo
@@ -2353,9 +2353,13 @@ def fixer_edit_paths(command: str) -> list[str]:
 # empties its folder.
 _RUN_WRITE_PREFIXES = ("--update", "--snapshot-update", "--force-regen", "--basetemp",
                        "--inline-snapshot")
-# Flags by which a check writes a report or a cache to the path they name.
-_PATH_FLAGS = ("--junitxml", "--junit-xml", "--report-log", "--html", "--cache-dir",
-               "--outputfile", "--output-file", "--coveragedirectory")
+# Flags by which a check writes a report or a cache to the path they name, as
+# _flag_key spells them (inner `-` removed, cut at `=` or `.`): `--junit-xml`,
+# `--coverage-directory` and `--outputFile.junit=` match too.
+_PATH_FLAG_KEYS = frozenset({"--junitxml", "--reportlog", "--html", "--cachedir", "--outputfile",
+                             "--coveragedirectory", "--cachedirectory"})
+# A PowerShell splat (`@args`): the array or table it names may hold any flag.
+_SPLAT = re.compile(r"@\w")
 # `-u` writes snapshots after a script runner or in a stage that names one of these.
 _SCRIPT_STARTERS = frozenset({"npm", "npx", "yarn", "pnpm", "bun"})
 _U_PROGRAMS = frozenset({"jest", "vitest", "playwright"})
@@ -2364,8 +2368,10 @@ _PREFIX_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 
 def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
     """The stage's words (lower case) as bash and as PowerShell pass them, quotes
-    and escapes removed, and True when a word holds an expansion (`$F`, a command
-    substitution, or a pattern at its start) that may become any flag. A group's
+    and escapes removed, and True when a word holds an expansion that may become any
+    flag: `$F`, a command substitution, brace expansion anywhere (`-{u,u}`), a
+    pattern in a word that starts with one or with `-` (`--snap*`), or, under
+    PowerShell, a splat (`@a`). `tests/test_*.py` and a quoted `'a*'` stay plain. A group's
     brackets and leading assignments (`FOO=$BAR pytest`) are no flags; the command
     word is left to the rules that read it (_plain_check_stage, the rewritten-word
     reads)."""
@@ -2379,8 +2385,8 @@ def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
         for n, raw in enumerate(raws):
             text, plain = _read_word(raw, ps)
             words.append(text.lower())
-            if n and not plain and ("$" in raw or (not ps and "`" in raw)
-                                    or text[:1] in "*?[{"):
+            if n and (_brace_expansion(raw) or (ps and _SPLAT.match(text)) or not plain and (
+                    "$" in raw or (not ps and "`" in raw) or text[:1] in "-*?[{")):
                 expanded = True
         readings.append(words)
     return readings, expanded
@@ -2391,13 +2397,20 @@ def _bare_name(word: str) -> str:
     return re.sub(r"\.(?:exe|cmd|bat)$", "", word.replace("\\", "/").rsplit("/", 1)[-1])
 
 
+def _flag_key(word: str) -> str:
+    """A flag spelled one way (`--coverage-directory=src` -> `--coveragedirectory`,
+    `--outputfile.junit=x` -> `--outputfile`): inner `-` removed, cut at `=` or `.`."""
+    match = re.match(r"(-+)([^=.]*)", word)
+    return match.group(1) + match.group(2).replace("-", "") if match else word
+
+
 def _names_a_path(words: list[str]) -> bool:
     """True when a flag in `words` writes a report or a cache to a named path:
-    --junitxml, --html, --cache-dir, --outputFile ..., --cov-report with a
-    `:path`, -o / --override-ini cache_dir=, and eslint's -o."""
+    --junitxml, --html, --cache-dir, --outputFile ... in any spelling _flag_key
+    reads, --cov-report with a `:path`, -o / --override-ini cache_dir=, and eslint's -o."""
     for i, word in enumerate(words):
         following = words[i + 1] if i + 1 < len(words) else ""
-        if word in _PATH_FLAGS or word.startswith(tuple(f + "=" for f in _PATH_FLAGS)):
+        if _flag_key(word) in _PATH_FLAG_KEYS:
             return True
         if word == "--cov-report" and ":" in following \
                 or word.startswith("--cov-report=") and ":" in word:
