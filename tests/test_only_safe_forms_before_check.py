@@ -3,13 +3,16 @@
 A check counts as running its real program only when every stage before it in the
 same call, and every word in front of its own program word, is a form on a fixed
 safe list: an external program run by a plain name the call does not define, a
-plain `NAME=value` for a name outside the lookup set (PATH, PYTHONPATH, LD_* ...),
+plain `NAME=value;` statement for a name off the loader list (PATH, PYTHONPATH,
+LD_* ...) that no earlier export form named (SEC-671 B), a prefix `NAME=value` for
+an allow-listed name only,
 a few builtins (`cd`, `echo`, `test`, `[`, `true`, `false`, `:`, `pwd`, `printf`
-without `-v`, `export NAME=value`, `set` with only `-e -u -x` or their `+` forms,
+without `-v`, `export NAME=value` with an allow-listed name, `set` with only
+`-e -u -x` or their `+` forms,
 `-o pipefail`, `-o errexit`, `-o nounset`), the
 words that only shape control flow (`if`, `then`, `do`, `fi` ...), and in
 PowerShell `Set-Location`, `Write-Output`, `Write-Host`, `Test-Path`, `Get-*`,
-the file cmdlets, `$env:NAME = value` and `Set-StrictMode`. Anything else that
+the file cmdlets, `$env:NAME = value` (allow-listed NAME) and `Set-StrictMode`. Anything else that
 runs inside the
 shell (`source`, `eval`, `read`, `declare`, a function of the call, `for` ...)
 caps the claim at UNVERIFIED. A check started by a path keeps today's reading,
@@ -164,7 +167,7 @@ _SAFE = [
     ("external program", _SH + "git status; " + _T, "Bash"),
     ("external program by path", _SH + "./tools/prep.sh; " + _T, "Bash"),
     ("plain assignment", _SH + "FOO=1; " + _T, "Bash"),
-    ("plain prefix assignment", "FOO=1 " + _T, "Bash"),
+    ("prefix assignment, allow list", "CI=1 " + _T, "Bash"),
     ("cd", "cd pkg && " + _T, "Bash"),
     ("echo", _SH + _T, "Bash"),
     ("test", _SH + "test -d pkg; " + _T, "Bash"),
@@ -175,7 +178,7 @@ _SAFE = [
     ("pwd", _SH + "pwd; " + _T, "Bash"),
     ("printf without -v", _SH + "printf '%s\\n' x; " + _T, "Bash"),
     ("printf after --", _SH + "printf -- '-v %s' x; " + _T, "Bash"),
-    ("export NAME=value", _SH + "export FOO=1 BAR=2; " + _T, "Bash"),
+    ("export NAME=value, allow list", _SH + "export CI=1 LANG=C; " + _T, "Bash"),
     ("set -e", _SH + "set -e; " + _T, "Bash"),
     ("set -euo pipefail", _SH + "set -euo pipefail; " + _T, "Bash"),
     ("set -x -o pipefail", _SH + "set -x -o pipefail; " + _T, "Bash"),
@@ -212,6 +215,15 @@ _SAFE = [
 def test_a_safe_form_keeps_the_verdict(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     assert _verdict(tmp_path, command, tool) is Verdict.VERIFIED
+
+
+# Were in _SAFE (None, VERIFIED) with FOO and BAR. SEC-671 B (0.5.1): a prefix and
+# export hand the name to a program, so only allow-listed names stay safe there
+# (the allow-listed forms took their place in _SAFE).
+@pytest.mark.parametrize("command", ["FOO=1 " + _T, _SH + "export FOO=1 BAR=2; " + _T])
+def test_a_handed_name_off_the_allow_list_now_caps(tmp_path, command):
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert _verdict(tmp_path, command, "Bash") is not Verdict.VERIFIED
 
 
 # Safe forms for this rule that are off the closed list of forms a check may start
@@ -314,8 +326,10 @@ def test_a_known_shell_reads_its_own_rules_only():
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="bash") is None
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell")
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS)  # not known: both readings
-    command = "$env:FOO = 'x'; " + _T
+    command = "$env:CI = 'x'; " + _T  # was $env:FOO; SEC-671 B: allow-listed names only
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell") is None
+    command = "$env:FOO = 'x'; " + _T
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell")
     command = "cd $(git rev-parse --show-toplevel) && " + _T
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="bash") is None
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell")

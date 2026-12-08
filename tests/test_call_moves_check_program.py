@@ -96,7 +96,6 @@ def test_the_path_change_is_named(command):
 @pytest.mark.parametrize("command, tool", [
     (f"echo $PATH; {_T}", "Bash"),
     (f"echo 'PATH=x'; {_T}", "Bash"),
-    (f"MYPATH=x {_T}", "Bash"),
     (f"path=src/app.py; {_T}", "Bash"),
     (f"PATH=b:$PATH ./venv/bin/python -m pytest -q", "Bash"),
     (f"Get-Item function:python; {_T}", "PowerShell"),
@@ -105,6 +104,14 @@ def test_the_path_change_is_named(command):
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+
+
+def test_a_prefix_off_the_allow_list_now_caps_it(tmp_path):
+    # Was a control above (None, VERIFIED). SEC-671 B (0.5.1): a prefix hands the
+    # name to the check's program, so it goes through the allow list.
+    command = f"MYPATH=x {_T}"
+    assert evidence.redefined_check(command, ClaimType.TESTS_PASS)
+    assert _finding(tmp_path, command, _SUMMARY, tool="Bash").verdict is not Verdict.VERIFIED
 
 
 def test_hash_before_the_check_now_caps_it(tmp_path):

@@ -8,7 +8,8 @@ through env: with the flags in any order. Bash: PATH written by `printf -v` or
 `read`, a `BASH_CMDS[python]=` entry, a function defined inside eval text. Both:
 an interpreter's module search variable (PYTHONPATH, NODE_OPTIONS ...) set before
 or as a prefix of a check that interpreter runs. Such a check is no proof
-whatever the output shows; `FOO=1 python -m pytest` and `python -m pytest` stay.
+whatever the output shows; `python -m pytest` stays (since 0.5.1, SEC-671 B, a
+prefix such as `FOO=1 python -m pytest` caps unless FOO is on the allow list).
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -92,8 +93,6 @@ def test_the_swap_is_seen(command):
 @pytest.mark.parametrize("command, tool", [
     (_T, "Bash"),
     (_T, "PowerShell"),
-    (f"FOO=1 {_T}", "Bash"),
-    (f"$env:FOO = '1'; {_T}", "PowerShell"),
     (f"Get-Item function:global:python; {_T}", "PowerShell"),
     (f"Copy-Item a.txt b.txt; {_T}", "PowerShell"),
     # `eval 'echo hi'; ...` moved to test_rewritten_word_more_positions.py: any word
@@ -103,6 +102,17 @@ def test_the_swap_is_seen(command):
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command) is None
     assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+
+
+# Were in the list above (None, VERIFIED). SEC-671 B (0.5.1): a prefix and a
+# PowerShell $env: write hand FOO to the check's program; FOO is off the allow list.
+@pytest.mark.parametrize("command, tool", [
+    (f"FOO=1 {_T}", "Bash"),
+    (f"$env:FOO = '1'; {_T}", "PowerShell"),
+])
+def test_a_handed_name_off_the_allow_list_now_caps(tmp_path, command, tool):
+    assert evidence.redefined_check(command)
+    assert _finding(tmp_path, command, tool=tool).verdict is not Verdict.VERIFIED
 
 
 # Were in the list above (None, VERIFIED). Only forms on a safe list may stand

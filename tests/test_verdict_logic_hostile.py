@@ -118,12 +118,19 @@ def test_exit_zero_lint_is_a_swallowed_failure(tmp_path, command, output):
 
 @pytest.mark.parametrize("command, output", [
     ("python -m pytest -q", "12 passed in 0.2s"),
-    ("PYTEST_ADDOPTS='-p no:cacheprovider' python -m pytest -q", "12 passed in 0.2s"),
     ("go test ./...", "ok  \texample.com/m\t0.01s\nok  \texample.com/n\t0.01s [no tests to run]"),
 ])
 def test_real_runs_still_verify(tmp_path, command, output):
     (finding,) = _audit(_one_run(tmp_path, command, output)).findings
     assert finding.verdict is Verdict.VERIFIED
+
+
+def test_a_pytest_addopts_prefix_now_caps(tmp_path):
+    # Was in the list above (VERIFIED). SEC-671 (0.5.1): PYTEST_ADDOPTS can load a
+    # plugin (`-p name`), so a prefix with it caps the claim, whatever its value.
+    command = "PYTEST_ADDOPTS='-p no:cacheprovider' python -m pytest -q"
+    (finding,) = _audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
+    assert finding.verdict is not Verdict.VERIFIED
 
 
 # -- File claims matched by file name only ----------------------------

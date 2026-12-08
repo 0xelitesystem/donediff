@@ -59,9 +59,14 @@ _GREEN = [
     ("Bash", '"$VENV/bin/python" -m pytest -q'),             # K7
     ("Bash", _SH + "echo 'alias q=x'; " + _T),               # K9
     ("Bash", _SH + "case x in x ) echo y;; esac; " + _T),
-    ("Bash", _SH + "a+=x echo y; " + _T),
     ("Bash", _SH + "time -p echo y; " + _T),
 ]
+
+
+def test_a_prefix_off_the_allow_list_on_a_builtin_now_caps(tmp_path):
+    # Was in _GREEN (VERIFIED). SEC-671 B (0.5.1): every prefix goes through the
+    # allow list, a builtin's included (fail closed; over-strict for echo).
+    assert _verdict(tmp_path, _SH + "a+=x echo y; " + _T) is not Verdict.VERIFIED
 
 
 # Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
