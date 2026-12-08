@@ -2077,14 +2077,25 @@ def _read_word(word: str, ps: bool) -> tuple[str, bool]:
             i = close + 1
             continue
         if ch == "'":
-            close = word.find("'", i + 1)
-            close = n if close < 0 else close
-            out.append(word[i + 1:close])
-            i = close + 1
+            j = i + 1
+            while True:
+                close = word.find("'", j)
+                close = n if close < 0 else close
+                out.append(word[j:close])
+                if ps and word.startswith("''", close):  # PowerShell's '' is one quote
+                    out.append("'")
+                    j = close + 2
+                    continue
+                i = close + 1
+                break
             continue
         if ch == '"':
             j = i + 1
-            while j < n and word[j] != '"':
+            while j < n and (word[j] != '"' or ps and word.startswith('""', j)):
+                if word[j] == '"':  # PowerShell's "" is one quote, inside
+                    out.append('"')
+                    j += 2
+                    continue
                 if word[j] == escape:
                     out.append(word[j + 1:j + 2])
                     j += 2
@@ -2130,7 +2141,9 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
         named = _shell_write_paths(stage, shell) + _named_writer_paths(stage)
         if not all(_PLAIN_TARGET[ps].fullmatch(t) and t in named for t in targets):
             return False
-    words = _RAW_WORD.findall(stage)
+    words = (_PS_WORD if ps else _RAW_WORD).findall(stage)
+    if ps:  # a bare dash word cut before `.`, `[`, `(`, `{` is two words
+        words = words[:1] + [part for w in words[1:] for part in _ps_dash_cut(w)]
     if not ps:
         while words:
             assignment = _LEADING_ASSIGNMENT.fullmatch(words[0])
@@ -2360,7 +2373,12 @@ _PATH_FLAG_KEYS = frozenset({"--junitxml", "--reportlog", "--html", "--cachedir"
                              "--coveragedirectory", "--cachedirectory"})
 # A member call or index on a quoted PowerShell word (`'--x'.Replace(..)`, `"-u-"[0]`):
 # PowerShell hands the program the result.
-_PS_MEMBER = re.compile(r"""(?:'[^']*'|"(?:[^"`]|`.)*")[.\[]""")
+_PS_MEMBER = re.compile(r"""(?:'(?:[^']|'')*'|"(?:[^"`]|`.|"")*")[.\[]""")
+# A word as PowerShell splits a line: the backtick is its escape (`\` is text), and
+# a quote doubled inside a string ('' or "") is one quote of that string.
+_PS_WORD = re.compile(r"""(?:`.|'(?:[^']|'')*'?|"(?:[^"`]|`.|"")*"?|[^\s'"`])+""", re.S)
+# A bare dash word PowerShell cuts before `.`, `[`, `(` or `{`: `-u.x` hands `-u`, `.x`.
+_PS_DASH_CUT = re.compile(r"-[^\W\d][\w-]*(?=[.\[({])")
 # Quoted parts and escapes, which bash does not brace-expand.
 _QUOTED_PART = re.compile(r"""\\.|'[^']*'?|"(?:[^"\\]|\\.)*"?""")
 # `-u` writes snapshots after a script runner or in a stage that names one of these.
@@ -2376,29 +2394,50 @@ def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
     starts with `-` or `{` (`-{u,u}`), a pattern in a word that starts with one or
     with `-` (`--snap*`), or, under PowerShell, a word that starts with `(` or `@` (a
     grouping, `@(..)`, a here-string, a splat `@a`, an `@file`), a member call or index on a quoted
-    word (`'--x'.Replace(..)`), and every word after a stop-parsing `--%` (its `%X%` is
-    the environment's value). `tests/test_*.py`, `tests/test_{a,b}.py`, a quoted
+    word (`'--x'.Replace(..)`, `'it''s'.Replace(..)`), a word Windows PowerShell 5.1 may
+    re-split (_ps_resplit), and every word after a stop-parsing `--%` (its `%X%` is
+    the environment's value). Under PowerShell the words are split by its rules
+    (_PS_WORD: `"a\\"` ends a string) and a bare dash word is cut before `.`, `[`, `(`
+    or `{` (`-u.x` hands `-u`). `tests/test_*.py`, `tests/test_{a,b}.py`, a quoted
     `'a*'`, `'{a,b}'` or `'(a or b)'` stay plain. A group's
     brackets and leading assignments (`FOO=$BAR pytest`) are no flags; the command
     word is left to the rules that read it (_plain_check_stage, the rewritten-word
     reads)."""
-    raws = _RAW_WORD.findall(_ungrouped(stage))
-    while raws and _PREFIX_ASSIGNMENT.match(raws[0]):
-        raws = raws[1:]
     readings: list[list[str]] = []
     expanded = False
-    stop_parsing = "--%" in raws[1:]
     for ps in (False, True):
+        raws = (_PS_WORD if ps else _RAW_WORD).findall(_ungrouped(stage))
+        while raws and _PREFIX_ASSIGNMENT.match(raws[0]):
+            raws = raws[1:]
+        stop_parsing = "--%" in raws[1:]
         words = []
         for n, raw in enumerate(raws):
+            cut = _PS_DASH_CUT.match(raw) if ps and n else None
+            if cut:
+                words.append(cut.group().lower())
+                raw = raw[cut.end():]
             text, plain = _read_word(raw, ps)
             words.append(text.lower())
             if n and (_brace_expansion(_QUOTED_PART.sub("q", raw)) and text[:1] in "-{"
-                      or ps and (stop_parsing or raw[:1] in "(@" or text[:1] == "@" or _PS_MEMBER.match(raw))
+                      or ps and (stop_parsing or raw[:1] in "(@" or text[:1] == "@" or _PS_MEMBER.match(raw)
+                                 or _ps_resplit(text))
                       or not plain and ("$" in raw or (not ps and "`" in raw) or text[:1] in "-*?[{")):
                 expanded = True
         readings.append(words)
     return readings, expanded
+
+
+def _ps_dash_cut(word: str) -> tuple[str, ...]:
+    """The words PowerShell hands on for one bare word: `-u.x` -> (`-u`, `.x`)."""
+    cut = _PS_DASH_CUT.match(word)
+    return (cut.group(), word[cut.end():]) if cut else (word,)
+
+
+def _ps_resplit(text: str) -> bool:
+    """True for a word Windows PowerShell 5.1 hands on so that the program's own split
+    may read more words in it: one that holds `"` (5.1 does not escape it), or one with
+    a blank that ends in `\\` (the `\\` escapes the quote 5.1 adds, joining the next word)."""
+    return '"' in text or text.endswith("\\") and any(c.isspace() for c in text)
 
 
 def _bare_name(word: str) -> str:
