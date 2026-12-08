@@ -64,6 +64,7 @@ def test_a_powershell_built_argument_in_a_later_check_makes_the_run_stale(tmp_pa
 @pytest.mark.parametrize("stage", [
     "jest @('-u')", "jest ('-u')", "pytest ('--snapshot-update')", "pytest --% %F%",
     "pytest @('--basetemp=src')", "pytest '--snapshot-updatX'.Replace('X','e')",
+    "pytest '@flags.txt'", "pytest @./flags.txt",  # pytest's arguments file, any spelling
 ])
 def test_a_powershell_built_flag_writes_as_it_runs(stage):
     assert verify.writes_as_it_runs(stage)
