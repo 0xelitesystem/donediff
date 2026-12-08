@@ -2241,13 +2241,19 @@ def _plain_check_stage(stage: str) -> bool:
     if name in _CHECK_SUBCOMMANDS and not (len(listed) > 1
                                            and listed[1] in _CHECK_SUBCOMMANDS[name]):
         return False
-    words = set(listed)
-    writes = words & _WRITE_WORDS
-    if words & {"--check", "--diff"}:
-        writes -= {"fmt", "format"}  # `ruff format --check`, `cargo fmt --check` only read
-    if writes or any(w.startswith(_WRITE_PREFIXES) for w in words):
+    # The words as the shell passes them (quotes and escapes removed); a word with
+    # an expansion may be any flag, so the stage is no plain check (fail closed).
+    readings, expanded = _flag_readings(stage)
+    if expanded:
         return False
-    return name != "tsc" or bool(words & {"--noemit", "-noemit"})
+    for read in readings:
+        words = set(read)
+        writes = words & _WRITE_WORDS
+        if words & {"--check", "--diff"}:
+            writes -= {"fmt", "format"}  # `ruff format --check`, `cargo fmt --check` only read
+        if writes or any(w.startswith(_WRITE_PREFIXES) for w in words) or _names_a_path(read):
+            return False
+    return name != "tsc" or bool(set(listed) & {"--noemit", "-noemit"})
 
 
 # Checks that change no source file when run without a fix or write word.
@@ -2263,7 +2269,7 @@ _WRITE_WORDS = frozenset({"--fix", "--write", "-w", "fmt", "format", "--unsafe-f
                           "-u", "--update", "--updatesnapshot", "--snapshot-update",
                           "--force-regen", "--basetemp"})
 _WRITE_PREFIXES = ("--fix", "--write", "--update", "--snapshot-update", "--force-regen",
-                   "--basetemp")
+                   "--basetemp", "--inline-snapshot")
 # python only as `python -m <check module>`; go and cargo only by these subcommands.
 _CHECK_MODULES = ("pytest", "unittest", "mypy", "ruff", "flake8", "pylint", "pyright")
 _CHECK_SUBCOMMANDS = {"go": ("test", "vet"), "cargo": ("test", "nextest", "clippy")}
@@ -2315,7 +2321,13 @@ def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None)
         called = before.endswith("&") and not before.endswith(("&&", "<&", ">&"))
         if outside_bash and called and _PS_LITERAL.fullmatch(first.strip()):
             unread = True
-        for stage in (s for s in statement.stages if s):
+        # PowerShell takes a value only as the first stage of a pipeline: a lone
+        # string later in one (`Get-ChildItem |& '.\fix.ps1' # x`, where the splitter
+        # reads `|&` as one operator) can only be a call of that path.
+        stages = [s for s in statement.stages if s]
+        if outside_bash and any(_PS_LITERAL.fullmatch(s.strip()) for s in stages[1:]):
+            unread = True
+        for stage in stages:
             paths.extend(_sed_in_place_paths(stage))
             paths.extend(p for p in _named_writer_paths(stage, _depth)
                          if p.lower() not in _NO_FILE_TARGETS)
@@ -2337,8 +2349,65 @@ def fixer_edit_paths(command: str) -> list[str]:
 
 
 # Flags by which a check writes files as it runs: snapshot updates (jest, vitest,
-# syrupy, pytest-regressions) and pytest's --basetemp, which empties its folder.
-_RUN_WRITE_PREFIXES = ("--update", "--snapshot-update", "--force-regen", "--basetemp")
+# syrupy, pytest-regressions, inline-snapshot) and pytest's --basetemp, which
+# empties its folder.
+_RUN_WRITE_PREFIXES = ("--update", "--snapshot-update", "--force-regen", "--basetemp",
+                       "--inline-snapshot")
+# Flags by which a check writes a report or a cache to the path they name.
+_PATH_FLAGS = ("--junitxml", "--junit-xml", "--report-log", "--html", "--cache-dir",
+               "--outputfile", "--output-file", "--coveragedirectory")
+# `-u` writes snapshots after a script runner or in a stage that names one of these.
+_SCRIPT_STARTERS = frozenset({"npm", "npx", "yarn", "pnpm", "bun"})
+_U_PROGRAMS = frozenset({"jest", "vitest", "playwright"})
+_PREFIX_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
+
+
+def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
+    """The stage's words (lower case) as bash and as PowerShell pass them, quotes
+    and escapes removed, and True when a word holds an expansion (`$F`, a command
+    substitution, or a pattern at its start) that may become any flag. A group's
+    brackets and leading assignments (`FOO=$BAR pytest`) are no flags; the command
+    word is left to the rules that read it (_plain_check_stage, the rewritten-word
+    reads)."""
+    raws = _RAW_WORD.findall(_ungrouped(stage))
+    while raws and _PREFIX_ASSIGNMENT.match(raws[0]):
+        raws = raws[1:]
+    readings: list[list[str]] = []
+    expanded = False
+    for ps in (False, True):
+        words = []
+        for n, raw in enumerate(raws):
+            text, plain = _read_word(raw, ps)
+            words.append(text.lower())
+            if n and not plain and ("$" in raw or (not ps and "`" in raw)
+                                    or text[:1] in "*?[{"):
+                expanded = True
+        readings.append(words)
+    return readings, expanded
+
+
+def _bare_name(word: str) -> str:
+    """A word as a program name: its last path part without .exe, .cmd or .bat."""
+    return re.sub(r"\.(?:exe|cmd|bat)$", "", word.replace("\\", "/").rsplit("/", 1)[-1])
+
+
+def _names_a_path(words: list[str]) -> bool:
+    """True when a flag in `words` writes a report or a cache to a named path:
+    --junitxml, --html, --cache-dir, --outputFile ..., --cov-report with a
+    `:path`, -o / --override-ini cache_dir=, and eslint's -o."""
+    for i, word in enumerate(words):
+        following = words[i + 1] if i + 1 < len(words) else ""
+        if word in _PATH_FLAGS or word.startswith(tuple(f + "=" for f in _PATH_FLAGS)):
+            return True
+        if word == "--cov-report" and ":" in following \
+                or word.startswith("--cov-report=") and ":" in word:
+            return True
+        if word in ("-o", "--override-ini") and following.startswith("cache_dir") \
+                or word.startswith(("--override-ini=cache_dir", "-ocache_dir")):
+            return True
+        if word == "-o" and any(_bare_name(w) == "eslint" for w in words[:i]):
+            return True
+    return False
 
 
 def writes_as_it_runs(command: str) -> bool:
@@ -2349,12 +2418,21 @@ def writes_as_it_runs(command: str) -> bool:
 
 def _run_writes(stage: str) -> bool:
     """True for a check stage with a flag that writes as it runs (`jest -u`,
-    `vitest --update`, `pytest --snapshot-update`, `pytest --basetemp=src`)."""
+    `npx jest -u`, `vitest --update`, `pytest --snapshot-update`, `pytest
+    --basetemp=src`, `pytest --inline-snapshot=fix`, `pytest --junitxml=<path>`),
+    read as the shell passes the words; a word with an expansion counts too."""
     if not stage_types(stage) & CHECK_TYPES:
         return False
-    words = [w.lower() for w in _RAW_WORD.findall(stage)]
-    return any(w.startswith(_RUN_WRITE_PREFIXES) for w in words) \
-        or ("-u" in words and program(stage) in ("jest", "vitest"))
+    readings, expanded = _flag_readings(stage)
+    if expanded:
+        return True
+    for words in readings:
+        names = [_bare_name(w) for w in words]
+        u_counts = bool(names) and (names[0] in _SCRIPT_STARTERS or bool(set(names) & _U_PROGRAMS))
+        if any(w.startswith(_RUN_WRITE_PREFIXES) for w in words) \
+                or ("-u" in words and u_counts) or _names_a_path(words):
+            return True
+    return False
 
 
 def _after_last_check(command: str, kind: ClaimType | None = None) -> str:

@@ -2453,6 +2453,8 @@ def export_state(command: str, shell: str | None = None) -> frozenset[str]:
             head = _unquote_word(words[i].lstrip("({")) if i < len(words) else ""
             while head in ("builtin", "command") and i + 1 < len(words):
                 i += 1  # `builtin export X`, `command export X` export as `export X`
+                while i + 1 < len(words) and _unquote_word(words[i]) in ("-p", "--"):
+                    i += 1  # `command -p export X`, `command -- export X` too
                 head = _unquote_word(words[i])
             rest = words[i + 1:]
             plain = [_unquote_word(w) for w in rest]
