@@ -40,7 +40,9 @@ def _verdict(tmp_path, tool, calls):
     (_B, "npm_config_script_shell=./e npm test"),
     (_B, "JAVA_TOOL_OPTIONS=-javaagent:e.jar mvn test"),
     (_B, "DOTNET_STARTUP_HOOKS=./e.dll dotnet test"),
-    (_B, "X=1; " + _T),
+    # Was `X=1; ` (a plain statement). Since the export-state rule a plain X=1; alone
+    # stays safe (test_plain_assignment_export_state.py); a prefix X=1 still caps.
+    (_B, "X=1 " + _T),
     (_B, "path=./e " + _T),
     (_P, "$env:PYTHONUSERBASE = 'e'; " + _T),
     (_P, "$env:ComSpec = 'e.exe'; npm test"),
