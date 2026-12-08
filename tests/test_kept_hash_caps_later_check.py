@@ -97,13 +97,14 @@ def test_bash_rules_are_unchanged():
 
 
 @pytest.mark.parametrize("blank", ["\t", " ", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680",
-                                   "\u2000", "\u2003", "\u200a", "\u202f", "\u205f", "\u3000"])
+                                   "\u2000", "\u2003", "\u200a", "\u202f", "\u205f", "\u3000",
+                                   "\u2028", "\u2029"])  # PowerShell 5.1 and 7 read them as blanks
 def test_every_powershell_blank_starts_a_comment(blank):
     statements = shell.split_statements("Write-Output x" + blank + "# ; " + _T, "powershell")
     assert [s for st in statements for s in st.stages] == ["Write-Output x"]
 
 
-@pytest.mark.parametrize("ch", ["\u001c", "\u001f", "\u2028", "\u2029", "\u200b"])
+@pytest.mark.parametrize("ch", ["\u001c", "\u001f", "\u200b"])
 def test_a_character_powershell_reads_as_text_is_no_blank(ch):
     # Python calls some of these whitespace; PowerShell keeps them in the word. The
     # `#` stays text there (a later write or pipe is still seen) and caps the check.

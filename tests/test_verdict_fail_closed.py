@@ -249,7 +249,7 @@ def test_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
     "export CI=1",
     "unset CI",
     "CI=1",
-    "X='5 passed'",
+    "CI='5 passed'",  # an allow-listed name stays silent
     "source .venv/bin/activate",
     ". venv/Scripts/activate",
 ])

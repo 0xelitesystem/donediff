@@ -226,7 +226,8 @@ def test_a_named_file_is_kept_and_an_unread_command_reads_the_work_tree():
 
 
 def test_a_check_by_its_own_name_is_a_run_not_an_edit():
-    assert verify.shell_edit_paths("pytest > /dev/null 2>&1; npm test") == []
+    # a check that writes nothing (a script runner such as `npm test` is not one)
+    assert verify.shell_edit_paths("pytest > /dev/null 2>&1; mypy .") == []
     assert verify.UNREAD_COMMAND in verify.shell_edit_paths("eval \"pytest; rm x\"")
     assert verify.UNREAD_COMMAND in verify.shell_edit_paths("bash -c \"pytest && rm x\"")
 
