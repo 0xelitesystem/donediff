@@ -11,11 +11,11 @@
     "bytes": 0,
     "seconds": 0.0
   },
-  "score": 92,
-  "grade": "A",
+  "score": 67,
+  "grade": "D",
   "counts": {
-    "verified": 2,
-    "stale": 0,
+    "verified": 1,
+    "stale": 1,
     "unverified": 0,
     "contradicted": 0
   },
@@ -37,8 +37,8 @@
       "quote": "build is clean",
       "sentence": "The build is clean and all 900 tests pass.",
       "detail": "",
-      "verdict": "verified",
-      "evidence": "`npm run build` succeeded (exit 0) [in workflow wf_fx-001, agent b1build (build and test)]",
+      "verdict": "stale",
+      "evidence": "`npm run build` passed, but the work tree (a command not on the read-only list) edited afterwards with no re-run before the claim [in workflow wf_fx-001, agent b1build (build and test)]",
       "claim_event": 1,
       "evidence_event": null,
       "evidence_source": "workflow wf_fx-001, agent b1build (build and test)",

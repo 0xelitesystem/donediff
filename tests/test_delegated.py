@@ -68,9 +68,12 @@ def test_main_only_flag_on_the_cli(capsys):
 def test_workflow_agent_runs_back_relayed_claims():
     result = _audit(WORKFLOW)
     where = "workflow wf_fx-001, agent b1build (build and test)"
-    for claim_type in (ClaimType.TESTS_PASS, ClaimType.BUILD_OK):
+    # BUILD_OK was VERIFIED. SEC-675 (0.5.1): `npm test` runs after `npm run build`
+    # and is a script runner that may write, so the build reads stale.
+    for claim_type, want in ((ClaimType.TESTS_PASS, Verdict.VERIFIED),
+                             (ClaimType.BUILD_OK, Verdict.STALE)):
         finding = _only(result, claim_type)
-        assert finding.verdict is Verdict.VERIFIED
+        assert finding.verdict is want
         assert finding.evidence_source == where
         assert finding.relayed is True
     assert result.session.scan.workflow_agents == 1

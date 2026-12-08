@@ -56,7 +56,8 @@ def test_a_write_in_a_later_call_before_another_kind_of_check_is_stale(tmp_path)
 @pytest.mark.parametrize("calls, want", [
     ([(_T + " && echo x > app.py", _OUT)], Verdict.STALE),
     ([(_T + " && ruff check .", _OUT)], Verdict.VERIFIED),
-    ([(_T + "; npm run lint", _OUT)], Verdict.VERIFIED),
+    # Was VERIFIED. SEC-675 (0.5.1): a script runner after the check may write.
+    ([(_T + "; npm run lint", _OUT)], Verdict.STALE),
     ([("ruff check --fix .; " + _T, _OUT)], Verdict.VERIFIED),
     ([("echo x > app.py; " + _T, _OUT)], Verdict.VERIFIED),
     ([(_T, "5 passed in 0.12s"), ("ruff check .", "All checks passed!")], Verdict.VERIFIED),
