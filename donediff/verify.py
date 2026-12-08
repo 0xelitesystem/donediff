@@ -2358,8 +2358,11 @@ _RUN_WRITE_PREFIXES = ("--update", "--snapshot-update", "--force-regen", "--base
 # `--coverage-directory` and `--outputFile.junit=` match too.
 _PATH_FLAG_KEYS = frozenset({"--junitxml", "--reportlog", "--html", "--cachedir", "--outputfile",
                              "--coveragedirectory", "--cachedirectory"})
-# A PowerShell splat (`@args`): the array or table it names may hold any flag.
-_SPLAT = re.compile(r"@\w")
+# A member call or index on a quoted PowerShell word (`'--x'.Replace(..)`, `"-u-"[0]`):
+# PowerShell hands the program the result.
+_PS_MEMBER = re.compile(r"""(?:'[^']*'|"(?:[^"`]|`.)*")[.\[]""")
+# Quoted parts and escapes, which bash does not brace-expand.
+_QUOTED_PART = re.compile(r"""\\.|'[^']*'?|"(?:[^"\\]|\\.)*"?""")
 # `-u` writes snapshots after a script runner or in a stage that names one of these.
 _SCRIPT_STARTERS = frozenset({"npm", "npx", "yarn", "pnpm", "bun"})
 _U_PROGRAMS = frozenset({"jest", "vitest", "playwright"})
@@ -2369,9 +2372,13 @@ _PREFIX_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
     """The stage's words (lower case) as bash and as PowerShell pass them, quotes
     and escapes removed, and True when a word holds an expansion that may become any
-    flag: `$F`, a command substitution, brace expansion anywhere (`-{u,u}`), a
-    pattern in a word that starts with one or with `-` (`--snap*`), or, under
-    PowerShell, a splat (`@a`). `tests/test_*.py` and a quoted `'a*'` stay plain. A group's
+    flag: `$F`, a command substitution, brace expansion outside quotes in a word that
+    starts with `-` or `{` (`-{u,u}`), a pattern in a word that starts with one or
+    with `-` (`--snap*`), or, under PowerShell, a word that starts with `(` or `@` (a
+    grouping, `@(..)`, a here-string, a splat `@a`, an `@file`), a member call or index on a quoted
+    word (`'--x'.Replace(..)`), and every word after a stop-parsing `--%` (its `%X%` is
+    the environment's value). `tests/test_*.py`, `tests/test_{a,b}.py`, a quoted
+    `'a*'`, `'{a,b}'` or `'(a or b)'` stay plain. A group's
     brackets and leading assignments (`FOO=$BAR pytest`) are no flags; the command
     word is left to the rules that read it (_plain_check_stage, the rewritten-word
     reads)."""
@@ -2380,13 +2387,15 @@ def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
         raws = raws[1:]
     readings: list[list[str]] = []
     expanded = False
+    stop_parsing = "--%" in raws[1:]
     for ps in (False, True):
         words = []
         for n, raw in enumerate(raws):
             text, plain = _read_word(raw, ps)
             words.append(text.lower())
-            if n and (_brace_expansion(raw) or (ps and _SPLAT.match(text)) or not plain and (
-                    "$" in raw or (not ps and "`" in raw) or text[:1] in "-*?[{")):
+            if n and (_brace_expansion(_QUOTED_PART.sub("q", raw)) and text[:1] in "-{"
+                      or ps and (stop_parsing or raw[:1] in "(@" or text[:1] == "@" or _PS_MEMBER.match(raw))
+                      or not plain and ("$" in raw or (not ps and "`" in raw) or text[:1] in "-*?[{")):
                 expanded = True
         readings.append(words)
     return readings, expanded
