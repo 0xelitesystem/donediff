@@ -2254,7 +2254,7 @@ _PLAIN_LOADERS = frozenset({
     "PATH", "Path", "PATHEXT", "PathExt", "CDPATH", "HOME", "USERPROFILE",
     "APPDATA", "LOCALAPPDATA", "COMSPEC", "ComSpec", "PSMODULEPATH", "PSModulePath",
     "BASH_ENV", "ENV", "PS4", "PROMPT_COMMAND", "IFS", "SHELLOPTS", "BASHOPTS",
-    "BASH_ALIASES", "BASH_CMDS",
+    "BASH_ALIASES", "BASH_CMDS", "EXECIGNORE",
     "RUBYLIB", "RUBYOPT", "PERL5LIB", "PERL5OPT",
     "GOFLAGS", "GOPATH", "GOROOT", "GOBIN", "GOENV", "GOTOOLCHAIN", "GOEXPERIMENT",
     "RUSTC_WRAPPER", "RUSTC", "RUSTFLAGS", "RUSTDOCFLAGS",
@@ -2272,6 +2272,15 @@ def _plain_loader(name: str) -> bool:
     """True for a name on the plain-assignment loader list (any case for npm_config_)."""
     return name in _PLAIN_LOADERS or name.startswith(_PLAIN_LOADER_PREFIXES) \
         or name.upper().startswith("NPM_CONFIG_")
+
+
+_PLAIN_LOADERS_LOWER = frozenset(n.lower() for n in _PLAIN_LOADERS)
+
+
+def _exported_loader(name: str) -> bool:
+    """True for an exported name (export_state keeps lower case) that is on the loader
+    list in any case: fail closed, `path` counts as PATH here."""
+    return name in _PLAIN_LOADERS_LOWER or _plain_loader(name.upper())
 
 # Every word that runs inside bash: its builtins and reserved words (bash manual 4.1,
 # 4.2, 3.2.5). A plain command name not here is an external program.
@@ -2383,11 +2392,11 @@ _PS_QUOTED = re.compile(r"""'[^']*'|"((?:[^"`]|`.)*)\"""", re.S)
 _PS_BRACED_NAME = re.compile(r"\$\{[^}]*\}")
 
 
-def _lookup_var(name: str, exact: bool = False) -> bool:
+def _lookup_var(name: str) -> bool:
     """True for a variable that may decide where a program or code is found: every
     name off the allow list (_SAFE_VARS, _SAFE_PREFIXES), in any case (a deny
     list missed PYTEST_PLUGINS, GOFLAGS, ComSpec ...; Windows env names ignore
-    case, so `path=x` counts too). `exact` is kept for callers and no longer narrows."""
+    case, so `path=x` counts too)."""
     low = name.lower()
     return not (low in _SAFE_VARS or low.startswith(_SAFE_PREFIXES))
 
@@ -2442,11 +2451,15 @@ def export_state(command: str, shell: str | None = None) -> frozenset[str]:
                                       or _ASSIGNMENT_WORD.match(words[i])):
                 i += 1
             head = _unquote_word(words[i].lstrip("({")) if i < len(words) else ""
+            while head in ("builtin", "command") and i + 1 < len(words):
+                i += 1  # `builtin export X`, `command export X` export as `export X`
+                head = _unquote_word(words[i])
             rest = words[i + 1:]
+            plain = [_unquote_word(w) for w in rest]
             if head in ("eval", "source", "."):
                 found.add(_OPAQUE_EXPORT)
-            elif head == "set" and any(re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", w) for w in rest) \
-                    or head == "set" and "allexport" in rest:
+            elif head == "set" and any(re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", w) for w in plain) \
+                    or head == "set" and "allexport" in plain:
                 found.add(_OPAQUE_EXPORT)
             elif head in _EXPORTERS:
                 flags = "".join(w for w in rest if w.startswith(("-", "+")))
@@ -2545,8 +2558,8 @@ def _bash_builtin_safe(name: str, rest: list[str]) -> bool:
         return bool(rest) and all(_ASSIGNMENT_WORD.match(w) for w in rest)
     if name == "set":
         return _set_safe(rest, _BASH_PART)
-    if name == "unset":  # removing a variable or a function never plants a program
-        return bool(rest) and all(re.fullmatch(r"[A-Za-z_]\w*", w) and not _lookup_var(w, True)
+    if name == "unset":  # safe only for allow-listed names (unset PATH changes the lookup)
+        return bool(rest) and all(re.fullmatch(r"[A-Za-z_]\w*", w) and not _lookup_var(w)
                                   for w in rest)
     if name == "printf":  # -v must come first; `--` ends the options
         return not texts or (texts[0] is not None and (texts[0] == "--" or not texts[0].startswith("-")))
@@ -2609,7 +2622,7 @@ def _bash_unsafe(stage: str, names: set[str], check: bool = False,
         if _assigning_word(word):
             return word[:30]
         if assign and (_plain_unsafe(word, assign, exported) if plain
-                       else _lookup_var(word[:assign.end()].rstrip("+="), True)):
+                       else _lookup_var(word[:assign.end()].rstrip("+="))):
             return word[:30]
     i, n = 0, len(words)
     word = ""
@@ -2866,7 +2879,7 @@ _HASH_BEFORE = "PowerShell may read the `#` before the check as a comment"
 # quote can end a string early (`exit 0` or a function then runs as code). In a
 # PowerShell call or one whose shell is not known, a curly quote caps every check in
 # its statement and after it (fail closed; the readers know ASCII quotes only).
-_CURLY_QUOTE = re.compile("[‘-„]")
+_CURLY_QUOTE = re.compile("[\u2018-\u201e]")
 _CURLY_BEFORE = "PowerShell reads the curly quote before the check as a quote mark"
 
 
@@ -2910,6 +2923,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     families: set[str] = set()  # interpreters whose code search variable was set
     before = None  # the first form off the safe list in an earlier stage
     state = set(exported)  # names exported before this stage (SEC-671 B)
+    # An earlier call of the session exported a loader name: a later check may run
+    # what it planted (fail closed; an activate script exports no name read here).
+    earlier = sorted(n for n in exported if n != _OPAQUE_EXPORT and _exported_loader(n))
     for stage, piped, mark, curled in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
@@ -2923,6 +2939,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
                 found = found or _CURLY_BEFORE  # a curly quote before it or in its statement
             elif mark >= 0 and not stage_types(stage[:mark]) & wanted:
                 found = found or _HASH_BEFORE  # a kept `#` before it on its line
+            elif earlier:
+                found = found or (f"an earlier call exported `{earlier[0]}`, which can change "
+                                  f"what `{head}` runs")
             elif head in names:
                 found = found or f"the call redefines `{head}`"
             elif hook:

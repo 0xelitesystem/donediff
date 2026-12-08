@@ -324,7 +324,7 @@ def _ps_blank(ch: str) -> bool:
     7 both read them as blanks, so a `<#` after one opens a block comment). Not
     Python's whole isspace(): PowerShell keeps U+001C-U+001F inside a word, so a `#`
     after one stays text (and caps a later check: marks)."""
-    return len(ch) == 1 and (ch in "\t\x0b\x0c\x85  "
+    return len(ch) == 1 and (ch in "\t\x0b\x0c\x85\u2028\u2029"
                              or unicodedata.category(ch) == "Zs")
 
 

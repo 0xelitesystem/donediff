@@ -54,7 +54,10 @@ READ_ONLY_TOOL_PREFIXES = ("read_", "list_", "get_", "search_", "find_", "view_"
 # says). A substring test, fail closed: `get_settings` reads as a write too.
 WRITE_VERBS = ("replace", "write", "set", "update", "create", "delete", "remove", "move",
                "rename", "edit", "apply", "patch", "put", "insert", "append", "save",
-               "upsert", "modify", "copy", "mkdir")
+               "upsert", "modify", "copy", "mkdir", "fix", "format", "clean", "purge",
+               "unlink", "add", "commit", "revert", "restore", "sync", "download", "upload",
+               "generate", "init", "touch", "convert", "merge", "import", "push", "install",
+               "run", "exec", "store", "change")
 
 
 def read_only_tool(name: str) -> bool:

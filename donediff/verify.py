@@ -46,8 +46,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    CHECK_TYPES, commit_subjects, export_state, masked_exit, masking, redefined_check, skipped_check,
-    stage_types, zero_exit_trap,
+    _CURLY_QUOTE, CHECK_TYPES, commit_subjects, export_state, masked_exit, masking, redefined_check,
+    skipped_check, stage_types, zero_exit_trap,
 )
 from .gitstate import GitError, GitRepo
 from .models import (
@@ -540,6 +540,10 @@ class Timeline:
                 # changed files after every earlier run, not after its own.
                 changes.extend((key[:-1] + (key[-1] - 0.5,), _shell_edit(event, path))
                                for path in fixer_edit_paths(event.command))
+                # A check that writes as it runs (`jest -u`, `pytest --basetemp=src`)
+                # changed files after its own run too: fail closed, it reads stale.
+                if writes_as_it_runs(event.command):
+                    changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
                 # Per claim kind, a write or a fixer after the call's last check of
                 # that kind and before its last check of any kind (`pytest && echo x
                 # > app.py && ruff check .`) comes after that kind's run too.
@@ -2229,11 +2233,19 @@ def _plain_check_stage(stage: str) -> bool:
     name = program(stage)
     if first is None or first.group().lower() != name or name not in _WRITES_NOTHING:
         return False
-    words = {w.lower() for w in _RAW_WORD.findall(stage)}
+    listed = [w.lower() for w in _RAW_WORD.findall(stage)]
+    # python, go and cargo run any code: only their check forms count.
+    if name == "python" and not (len(listed) > 2 and listed[1] == "-m"
+                                 and listed[2] in _CHECK_MODULES):
+        return False
+    if name in _CHECK_SUBCOMMANDS and not (len(listed) > 1
+                                           and listed[1] in _CHECK_SUBCOMMANDS[name]):
+        return False
+    words = set(listed)
     writes = words & _WRITE_WORDS
     if words & {"--check", "--diff"}:
         writes -= {"fmt", "format"}  # `ruff format --check`, `cargo fmt --check` only read
-    if writes or any(w.startswith(("--fix", "--write")) for w in words):
+    if writes or any(w.startswith(_WRITE_PREFIXES) for w in words):
         return False
     return name != "tsc" or bool(words & {"--noemit", "-noemit"})
 
@@ -2245,7 +2257,16 @@ _WRITES_NOTHING = frozenset({
     "pylint", "tsc", "eslint", "jest", "vitest", "mocha", "go", "cargo",
 })
 _WRITE_WORDS = frozenset({"--fix", "--write", "-w", "fmt", "format", "--unsafe-fixes",
-                          "--fix-only", "build", "install", "generate"})
+                          "--fix-only", "build", "install", "generate",
+                          # snapshot updates (jest, vitest, syrupy, pytest-regressions) and
+                          # pytest's --basetemp, which empties the folder it is given
+                          "-u", "--update", "--updatesnapshot", "--snapshot-update",
+                          "--force-regen", "--basetemp"})
+_WRITE_PREFIXES = ("--fix", "--write", "--update", "--snapshot-update", "--force-regen",
+                   "--basetemp")
+# python only as `python -m <check module>`; go and cargo only by these subcommands.
+_CHECK_MODULES = ("pytest", "unittest", "mypy", "ruff", "flake8", "pylint", "pyright")
+_CHECK_SUBCOMMANDS = {"go": ("test", "vet"), "cargo": ("test", "nextest", "clippy")}
 
 
 # Programs that run text they are given as a command: never a plain check.
@@ -2281,9 +2302,19 @@ def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None)
              if p.lower() not in _NO_FILE_TARGETS and not p.startswith(("(", "="))]
     # The splitter drops a PowerShell `&`, so `& '.\fix.ps1'` would leave a
     # lone string, read as a value. Outside a bash call, `&` then one quoted word and
-    # nothing more is a call of that path: an unread command.
-    unread = shell != "bash" and bool(_CALLED_LITERAL.search(command))
+    # nothing more is a call of that path: an unread command. The split reads it too,
+    # after a dropped comment (`& '.\fix.ps1' # x`, `<# x #>`): a statement after one
+    # ended by `&` whose first stage is only a string. A curly quote outside bash may
+    # end a string early (PowerShell reads it as a quote mark), so the readers below
+    # cannot see what runs: an unread command too (fail closed).
+    outside_bash = shell != "bash"
+    unread = outside_bash and bool(_CALLED_LITERAL.search(command) or _CURLY_QUOTE.search(command))
     for statement in split_statements(command, shell, keep_text=True):
+        first = next((s for s in statement.stages if s), "")
+        before = command[:statement.start].rstrip()
+        called = before.endswith("&") and not before.endswith(("&&", "<&", ">&"))
+        if outside_bash and called and _PS_LITERAL.fullmatch(first.strip()):
+            unread = True
         for stage in (s for s in statement.stages if s):
             paths.extend(_sed_in_place_paths(stage))
             paths.extend(p for p in _named_writer_paths(stage, _depth)
@@ -2300,9 +2331,30 @@ def fixer_edit_paths(command: str) -> list[str]:
     for statement in split_statements(command):
         for stage in (s for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
-            if words and _fixer_paths(words[0].lower(), words[1:]):
+            if words and _fixer_paths(words[0].lower(), words[1:]) or _run_writes(stage):
                 return [WORK_TREE]
     return []
+
+
+# Flags by which a check writes files as it runs: snapshot updates (jest, vitest,
+# syrupy, pytest-regressions) and pytest's --basetemp, which empties its folder.
+_RUN_WRITE_PREFIXES = ("--update", "--snapshot-update", "--force-regen", "--basetemp")
+
+
+def writes_as_it_runs(command: str) -> bool:
+    """True when a stage of `command` is a check that writes as it runs (_run_writes)."""
+    return any(_run_writes(stage) for statement in split_statements(command)
+               for stage in statement.stages if stage)
+
+
+def _run_writes(stage: str) -> bool:
+    """True for a check stage with a flag that writes as it runs (`jest -u`,
+    `vitest --update`, `pytest --snapshot-update`, `pytest --basetemp=src`)."""
+    if not stage_types(stage) & CHECK_TYPES:
+        return False
+    words = [w.lower() for w in _RAW_WORD.findall(stage)]
+    return any(w.startswith(_RUN_WRITE_PREFIXES) for w in words) \
+        or ("-u" in words and program(stage) in ("jest", "vitest"))
 
 
 def _after_last_check(command: str, kind: ClaimType | None = None) -> str:
