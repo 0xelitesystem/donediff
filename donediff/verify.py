@@ -58,6 +58,7 @@ from .parser import epoch
 from .redact import redact_secrets
 from .shell import (
     FOLDER_WORDS, base_name, command_words, confined, is_remote_path, named_status, norm_path,
+    readings as _readings,
     normalize_stage,
     program,
     run_directory, split_statements, starts_command, windows_drive,
@@ -91,7 +92,7 @@ def _where(event: Event) -> str:
 
 
 def _how_masked(event: Event) -> str | None:
-    return masked_exit(event.command) if event.command else None
+    return masked_exit(event.command, event.run_shell) if event.command else None
 
 
 # Pipe stages that pass lines through unchanged and in order (at most cut to
@@ -145,10 +146,16 @@ def _silent(stage: str) -> bool:
     return False
 
 
-def _filter_after_check(pipeline: str) -> str | None:
+def _filter_after_check(pipeline: str, shell: str | None = None) -> str | None:
     """The first stage after the check in `pipeline` that is not a verbatim
-    filter (its program), or None when every stage after the check is one."""
-    for statement in split_statements(pipeline):
+    filter (its program), or None when every stage after the check is one, in
+    every reading of the call (shell.readings)."""
+    return next((name for sh in _readings(shell)
+                 if (name := _filter_after_check_in(pipeline, sh)) is not None), None)
+
+
+def _filter_after_check_in(pipeline: str, shell: str | None) -> str | None:
+    for statement in split_statements(pipeline, shell):
         stages = [s for s in statement.stages if s]
         first = next((i for i, s in enumerate(stages) if stage_types(s) & CHECK_TYPES), None)
         if first is None:
@@ -167,18 +174,19 @@ def _filter_after_check(pipeline: str) -> str | None:
     return None
 
 
-def _marker_blocker(how: str, snippet: str, command: str = "") -> str | None:
+def _marker_blocker(how: str, snippet: str, command: str = "",
+                    shell: str | None = None) -> str | None:
     """What stops a pass marker in the output from lifting this mask, or None.
     For a pipe mask, another statement of the call that prints (`echo '5 passed';
     pytest | tail -1`) could be where the marker came from."""
     if how in _FLAG_MASKS:
         return None
     if how.startswith("| "):
-        name = _filter_after_check(snippet)
+        name = _filter_after_check(snippet, shell)
         if name is not None:
             return f"a pipe through `{name}`"
         at = command.find(snippet)
-        for st in split_statements(command):
+        for st in (st for sh in _readings(shell) for st in split_statements(command, sh)):
             stages = [s for s in st.stages if s]
             if not stages or (at >= 0 and (at <= st.start < at + len(snippet)
                                            or st.start <= at < st.end)):
@@ -193,11 +201,11 @@ def _marker_blocker(how: str, snippet: str, command: str = "") -> str | None:
 def _inconclusive(event: Event) -> str | None:
     """The reason, when a pipe or a later command hid the exit code and the
     output shows no pass marker the check itself must have printed; else None."""
-    found = masking(event.command) if event.command else []
+    found = masking(event.command, shell=event.run_shell) if event.command else []
     if not found:
         return None
     if event.pass_hint:
-        blockers = [_marker_blocker(how, snippet, event.command) for _, how, snippet in found]
+        blockers = [_marker_blocker(how, snippet, event.command, event.run_shell) for _, how, snippet in found]
         blocker = next((b for b in blockers if b is not None), None)
         if blocker is None:
             return None
@@ -443,7 +451,7 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
             before = stages if first is None else stages[:first]
             quiet = all((_stage_prints_no_summary(s, loops, funcs, st.start) if off_list_only
                          else _quiet_statement(s)) for s in before)
-            if not quiet or (first is not None and _filter_after_check(" | ".join(stages))):
+            if not quiet or (first is not None and _filter_after_check(" | ".join(stages), run.run_shell)):
                 loud.append(st)
         if not loud:
             return None
@@ -534,26 +542,26 @@ class Timeline:
                                                             shell=event.run_shell))
             else:
                 changes.extend((key + (1,), _shell_edit(event, path))
-                               for path in shell_edit_paths(_after_last_check(event.command),
+                               for path in shell_edit_paths(_after_last_check(event.command, shell=event.run_shell),
                                                             shell=event.run_shell))
                 # A check that fixes as it runs (ruff check --fix, eslint --fix)
                 # changed files after every earlier run, not after its own.
                 changes.extend((key[:-1] + (key[-1] - 0.5,), _shell_edit(event, path))
-                               for path in fixer_edit_paths(event.command))
+                               for path in fixer_edit_paths(event.command, event.run_shell))
                 # A check that writes as it runs (`jest -u`, `pytest --basetemp=src`)
                 # changed files after its own run too: fail closed, it reads stale.
-                if writes_as_it_runs(event.command):
+                if writes_as_it_runs(event.command, event.run_shell):
                     changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
                 # Per claim kind, a write or a fixer after the call's last check of
                 # that kind and before its last check of any kind (`pytest && echo x
                 # > app.py && ruff check .`) comes after that kind's run too.
                 for kind in CHECK_TYPES:
-                    between = _between_checks(event.command, kind)
+                    between = _between_checks(event.command, kind, event.run_shell)
                     if between:
                         per_kind.setdefault(kind, []).extend(
                             (key + (1,), _shell_edit(event, path))
                             for path in shell_edit_paths(between, shell=event.run_shell)
-                            + fixer_edit_paths(between))
+                            + fixer_edit_paths(between, event.run_shell))
         for items in per_kind.values():
             items.sort(key=lambda pair: pair[0])
         self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
@@ -2309,7 +2317,7 @@ _CALLED_LITERAL = re.compile(
 # A double-quoted part that holds `\"`: bash reads an escaped quote, PowerShell a
 # closing one (`\` is text there). When the shell is not known it may be read either
 # way, so the call is an unread command (fail closed). `\\` is skipped as one pair.
-_BACKSLASH_QUOTE = re.compile(r'"(?:[^"\\]|\\[^"])*\\"')
+_BACKSLASH_QUOTE = re.compile(r'"(?:[^"\\]|\\[^"])*\\"|\\[\'"]')
 
 
 def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None) -> list[str]:
@@ -2355,10 +2363,10 @@ def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None)
     return paths
 
 
-def fixer_edit_paths(command: str) -> list[str]:
+def fixer_edit_paths(command: str, shell: str | None = None) -> list[str]:
     """WORK_TREE when a stage of `command` is a formatter or fixer that rewrites
     files (ruff check --fix, eslint --fix, black ...), else []."""
-    for statement in split_statements(command):
+    for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
         for stage in (s for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
             if words and _fixer_paths(words[0].lower(), words[1:]) or _run_writes(stage):
@@ -2476,9 +2484,9 @@ def _names_a_path(words: list[str]) -> bool:
     return False
 
 
-def writes_as_it_runs(command: str) -> bool:
+def writes_as_it_runs(command: str, shell: str | None = None) -> bool:
     """True when a stage of `command` is a check that writes as it runs (_run_writes)."""
-    return any(_run_writes(stage) for statement in split_statements(command)
+    return any(_run_writes(stage) for sh in _readings(shell) for statement in split_statements(command, sh)
                for stage in statement.stages if stage)
 
 
@@ -2501,14 +2509,19 @@ def _run_writes(stage: str) -> bool:
     return False
 
 
-def _after_last_check(command: str, kind: ClaimType | None = None) -> str:
+def _after_last_check(command: str, kind: ClaimType | None = None, shell: str | None = None) -> str:
+    """The longest text after the last check over every reading (_readings)."""
+    return max((_after_last_check_in(command, kind, sh) for sh in _readings(shell)), key=len)
+
+
+def _after_last_check_in(command: str, kind: ClaimType | None, shell: str | None) -> str:
     """The text of `command` after the statement that holds its last check
     stage (and that statement's operator); '' when no stage is a check.
     Writes up to and including that statement (a check's own log file, a
     `| tee` of its output, a fix before the run) change nothing after it.
     With `kind`, the last check of that kind; the whole command when none."""
     last = None
-    for statement in split_statements(command):
+    for statement in split_statements(command, shell):
         if any(stage_types(s) & ({kind} if kind else CHECK_TYPES) for s in statement.stages if s):
             last = statement
     if last is None:
@@ -2516,13 +2529,18 @@ def _after_last_check(command: str, kind: ClaimType | None = None) -> str:
     return command[last.end + len(last.op):]
 
 
-def _between_checks(command: str, kind: ClaimType) -> str:
+def _between_checks(command: str, kind: ClaimType, shell: str | None = None) -> str:
+    """The longest text between checks over every reading (_readings)."""
+    return max((_between_checks_in(command, kind, sh) for sh in _readings(shell)), key=len)
+
+
+def _between_checks_in(command: str, kind: ClaimType, shell: str | None) -> str:
     """The text of a check call after its last check of `kind` (from the start
     when it has none) up to the end of its last check of any kind: writes and
     fixers there come after the `kind` run (and after every earlier one) but
     before the text _after_last_check reads for every kind."""
     last_kind = last_any = None
-    for statement in split_statements(command):
+    for statement in split_statements(command, shell):
         types = set()
         for stage in statement.stages:
             if stage:
@@ -2641,7 +2659,8 @@ def _verify_command_ok(timeline: Timeline, claim: Claim, ctx: _Context) -> Findi
     for key, run in timeline.shell_runs_before(ctx.key, ctx.restrict):
         if not words or words[0] not in run.command:
             continue  # cheap test first: X's first word is in every run of X
-        owner = named_status(run.command, lambda stage: starts_command(stage, words))
+        owner = named_status(run.command, lambda stage: starts_command(stage, words),
+                             shell=run.run_shell)
         if owner is not None:
             runs.append((key, run, owner))
     live = [entry for entry in runs if not entry[1].rewound]
@@ -2670,7 +2689,7 @@ def _verify_command_ok(timeline: Timeline, claim: Claim, ctx: _Context) -> Findi
     if run.exit_code is None:
         return _found(claim, ctx, Verdict.UNVERIFIED, _status_only(run) if run.status
                       else f"the run has no success record in the log: {shown}", run)
-    how = how or _how_masked(run) or zero_exit_trap(run.command)
+    how = how or _how_masked(run) or zero_exit_trap(run.command, shell=run.run_shell)
     if how:
         return _found(claim, ctx, Verdict.UNVERIFIED,
                       f"exit code of `{_short(claim.detail)}` hidden by `{how}`: {shown}", run)

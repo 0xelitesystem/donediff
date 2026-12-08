@@ -13,7 +13,7 @@ import bisect
 import re
 
 from .models import ClaimType
-from .shell import command_words, normalize_stage, program, split_statements, wrapper_inner
+from .shell import command_words, normalize_stage, program, readings, split_statements, wrapper_inner
 
 COMMAND_EVIDENCE: dict[ClaimType, re.Pattern] = {
     ClaimType.TESTS_PASS: re.compile(
@@ -414,17 +414,24 @@ def _env_read_only(text: str) -> bool:
                    + m.group(1).strip("\"'")) for m in _OPTION_ENV.finditer(text))
 
 
-def check_types(command: str) -> frozenset[ClaimType]:
+def check_types(command: str, shell: str | None = None) -> frozenset[ClaimType]:
     """Claim types this command can back, judged stage by stage. An option
     variable set anywhere in the command (`export PYTEST_ADDOPTS=--co; pytest`)
-    that makes the runner list or skip drops the check types."""
+    that makes the runner list or skip drops the check types. A check type counts
+    only when every reading of the call (shell.readings) finds a stage of it: a
+    run one split reads inside a string may never have run (fail closed)."""
     if not command:
         return frozenset()
-    found: set[ClaimType] = set()
-    for statement in split_statements(command):
-        for stage in statement.stages:
-            if stage:
-                found |= stage_types(stage)
+    per_reading: list[set[ClaimType]] = []
+    for sh in readings(shell):
+        types: set[ClaimType] = set()
+        for statement in split_statements(command, sh):
+            for stage in statement.stages:
+                if stage:
+                    types |= stage_types(stage)
+        per_reading.append(types)
+    found = set.union(*per_reading)
+    found -= CHECK_TYPES - set.intersection(*per_reading)
     if found & CHECK_TYPES and _env_read_only(command):
         found -= CHECK_TYPES
     return frozenset(found)
@@ -887,11 +894,17 @@ def _zero_exit_trap(texts: list[str], pos: int) -> str | None:
     return reach if reach and not _handler_keeps(handler, literal, funcs) else None
 
 
-def zero_exit_trap(command: str, _depth: int = 0) -> str | None:
+def zero_exit_trap(command: str, _depth: int = 0, *, shell: str | None = None) -> str | None:
     """The text of a trap in `command` whose handler may exit 0, whatever the
     call runs (a named command, not only a check), or None. Shells
-    started through a wrapper (`bash -c "..."`) are read too."""
-    statements = [st for st in split_statements(command) if any(s for s in st.stages)]
+    started through a wrapper (`bash -c "..."`) are read too. Every reading of
+    the call (shell.readings) is read; the first trap found counts."""
+    return next((found for sh in readings(shell)
+                 if (found := _zero_exit_trap_in(command, _depth, sh))), None)
+
+
+def _zero_exit_trap_in(command: str, _depth: int, shell: str | None) -> str | None:
+    statements = [st for st in split_statements(command, shell) if any(s for s in st.stages)]
     texts = [_text(st) for st in statements]
     for pos in range(len(statements)):
         for stage in statements[pos].stages:
@@ -914,7 +927,16 @@ def _sets_status(statement) -> bool:
     return not (len(stages) == 1 and stages[0].strip() in _BLOCK_CLOSERS)
 
 
-def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
+def masking(command: str, _depth: int = 0, *, shell: str | None = None) -> list[tuple[str, str, str]]:
+    """_masking_in over every reading of the call (shell.readings): each way the
+    exit status is hidden in any reading, once (fail closed)."""
+    found: list[tuple[str, str, str]] = []
+    for sh in readings(shell):
+        found.extend(f for f in _masking_in(command, _depth, sh) if f not in found)
+    return found
+
+
+def _masking_in(command: str, _depth: int, shell: str | None) -> list[tuple[str, str, str]]:
     """Ways this command hides the exit status of a test, build or check.
 
     Returns (kind, how, snippet) triples, where snippet is the part of the
@@ -929,7 +951,7 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
     head`) are not reported.
     """
     found: list[tuple[str, str, str]] = []
-    statements = [st for st in split_statements(command)
+    statements = [st for st in split_statements(command, shell)
                   if any(s for s in st.stages)]
     # Only on a stage that runs a check: not in a here-doc body, a quoted
     # script or a string literal that merely contains the flag.
@@ -1063,10 +1085,10 @@ def masking(command: str, _depth: int = 0) -> list[tuple[str, str, str]]:
     return found
 
 
-def masked_exit(command: str) -> str | None:
+def masked_exit(command: str, shell: str | None = None) -> str | None:
     """How a check's exit status in `command` is hidden (`| tail`, `; git`,
     `|| true` ...), or None when the call's status is the check's own."""
-    found = masking(command)
+    found = masking(command, shell=shell)
     return found[0][1] if found else None
 
 

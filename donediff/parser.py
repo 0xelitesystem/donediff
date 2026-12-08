@@ -444,7 +444,7 @@ def parse_transcript(path: str | Path) -> Session:
                             cwd=str(record.get("cwd", "") or ""),
                             result_seen=False,
                         )
-                        event.check_types = check_types(event.command)
+                        event.check_types = check_types(event.command, event.run_shell)
                         if over_edit_budget(session, event.tool_input):
                             session.unrecognised += 1
                         session.events.append(event)

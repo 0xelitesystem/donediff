@@ -558,7 +558,8 @@ def normalize_stage(stage: str, _depth: int = 0) -> str:
         # bash, sh and zsh run only the first word after -c (the rest are $0, $1 ...);
         # PowerShell and cmd join every word into the command.
         inner = _wrapped_script(head, rest)
-        statements = split_statements(inner)
+        # The wrapped script is split by its own shell's rules (PowerShell: `\` is text).
+        statements = split_statements(inner, "powershell" if head in ("pwsh", "powershell") else None)
         if statements and statements[0].stages:
             return normalize_stage(statements[0].stages[0], _depth + 1)
         return ""
@@ -647,7 +648,31 @@ def starts_command(stage: str, words: list[str]) -> bool:
     return False
 
 
-def named_status(command: str, is_target, _depth: int = 0) -> tuple[bool, bool, str] | None:
+def readings(shell: str | None) -> tuple[str | None, ...]:
+    """The splits a reader that decides a write, a print or a run reads a call by: the
+    shell-less one, plus the call's own shell, PowerShell's when it is not known (in a
+    PowerShell call `\\` is text and the backtick escapes, so a string one split closes
+    may stay open in the other). The reader keeps the stricter answer (fail closed)."""
+    return (None, shell or "powershell")
+
+
+def named_status(command: str, is_target, _depth: int = 0, *,
+                 shell: str | None = None) -> tuple[bool, bool, str] | None:
+    """named_status_in over every reading (readings): None when no reading finds a
+    target stage; a reading that finds none, or two that disagree, hold no success."""
+    found = [_named_status_in(command, is_target, _depth, sh) for sh in readings(shell)]
+    hits = [f for f in found if f is not None]
+    if not hits:
+        return None
+    if len(hits) < len(found):
+        return False, False, "a quote read two ways"
+    how = next((h for _, _, h in hits if h), "")
+    success = all(s for s, _, _ in hits)
+    return success, success and all(f for _, f, _ in hits), how or ("" if success else "a quote read two ways")
+
+
+def _named_status_in(command: str, is_target, _depth: int, shell: str | None
+                     ) -> tuple[bool, bool, str] | None:
     """Whether the exit status of `command` is that of its last stage that
     `is_target` accepts: None when no stage is accepted, else (success,
     failure, how).
@@ -661,7 +686,7 @@ def named_status(command: str, is_target, _depth: int = 0) -> tuple[bool, bool, 
     stage runs unconditionally (first, or after `;`, a newline or `&`), and
     nothing comes after it. A `bash -c "..."` stage is read through.
     """
-    statements = [st for st in split_statements(command) if any(st.stages)]
+    statements = [st for st in split_statements(command, shell) if any(st.stages)]
     hit = None
     for k, statement in enumerate(statements):
         stages = [s for s in statement.stages if s]
