@@ -319,10 +319,13 @@ def split_statements(command: str, shell: str | None = None, *,
 
 def _ps_blank(ch: str) -> bool:
     """True for a character PowerShell reads as whitespace between words: tab,
-    space, vertical tab, form feed, U+0085, U+00A0 and the Unicode space separators.
-    Not Python's whole isspace(): PowerShell keeps U+001C-U+001F, U+2028 and U+2029
-    inside a word, so a `#` after one stays text (and caps a later check: marks)."""
-    return len(ch) == 1 and (ch in "\t\x0b\x0c\x85" or unicodedata.category(ch) == "Zs")
+    space, vertical tab, form feed, U+0085, U+00A0, the Unicode space separators and
+    the line and paragraph separators U+2028 and U+2029 (PowerShell 5.1 and
+    7 both read them as blanks, so a `<#` after one opens a block comment). Not
+    Python's whole isspace(): PowerShell keeps U+001C-U+001F inside a word, so a `#`
+    after one stays text (and caps a later check: marks)."""
+    return len(ch) == 1 and (ch in "\t\x0b\x0c\x85  "
+                             or unicodedata.category(ch) == "Zs")
 
 
 # PowerShell number literals: 1, 1.5e3, 0x1F, 10kb, 7L, 2.5d.

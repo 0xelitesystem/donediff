@@ -49,15 +49,25 @@ READ_ONLY_TOOLS = frozenset({
 # An MCP tool's last part that starts with one of these only reads.
 READ_ONLY_TOOL_PREFIXES = ("read_", "list_", "get_", "search_", "find_", "view_", "stat",
                            "directory_tree")
+# ... unless that last name holds a write verb anywhere (`find_and_replace`,
+# `get_or_create_file`, `state_set`, `statSet` change files whatever their prefix
+# says). A substring test, fail closed: `get_settings` reads as a write too.
+WRITE_VERBS = ("replace", "write", "set", "update", "create", "delete", "remove", "move",
+               "rename", "edit", "apply", "patch", "put", "insert", "append", "save",
+               "upsert", "modify", "copy", "mkdir")
 
 
 def read_only_tool(name: str) -> bool:
     """True for a tool on the read-only list: by its whole name, or for an MCP
-    tool (mcp__server__name) by its last part's name or prefix."""
+    tool (mcp__server__name) by its last part's name or prefix, when no part of
+    that last name is a write verb (fail closed)."""
     low = (name or "").lower()
     if low.startswith("mcp__"):
         last = low.rsplit("__", 1)[-1]
-        return last in READ_ONLY_TOOLS or last.startswith(READ_ONLY_TOOL_PREFIXES)
+        if last in READ_ONLY_TOOLS:
+            return True
+        return last.startswith(READ_ONLY_TOOL_PREFIXES) \
+            and not any(verb in last for verb in WRITE_VERBS)
     return low in READ_ONLY_TOOLS
 
 

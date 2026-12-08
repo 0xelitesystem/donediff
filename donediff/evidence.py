@@ -2228,18 +2228,19 @@ def _searched_name(words: list[str]) -> str:
 # UNVERIFIED; the lists above (_PATH_SET, _VAR_WRITERS ...) now only word the
 # reason. A new safe form is one line here plus a test.
 
-# Variables that decide which program a name starts or which code it loads, matched
-# without case, and any name with a prefix below. NAME=value for another name is safe.
-_LOOKUP_VARS = frozenset({
-    "path", "pathext", "cdpath",                  # where a program name is found
-    "bash_env", "env",                            # files bash and sh read when they start
-    "bash_aliases", "bash_cmds",                  # bash's alias and program-hash tables
-    "pythonpath", "pythonstartup", "pythonhome",  # where python finds its code
-    "node_options", "node_path",                  # node
-    "perl5lib", "perl5opt", "rubyopt",            # perl and ruby
-    "psmodulepath",                               # PowerShell modules
-}) | frozenset(_MODULE_VARS)
-_LOOKUP_PREFIXES = ("ld_", "dyld_", "gem_")       # loader paths and preloads, ruby gems
+# Fail closed: NAME=value (a bash prefix, export, unset, a PowerShell
+# $env: write) stands before a check only when NAME, matched without case, is on
+# this allow list of names that load no code and find no program, or has a prefix
+# below. Every other name is read as one that may decide where code is found.
+_SAFE_VARS = frozenset({
+    "ci", "debug", "verbose", "tz", "lang", "language", "term", "columns", "lines",
+    "no_color", "force_color", "clicolor", "clicolor_force", "log_level", "loglevel",
+    "node_env", "rails_env", "rack_env", "app_env",
+    "pythonunbuffered", "pythondontwritebytecode", "pythonhashseed", "pythonioencoding",
+    "pythonutf8", "pythonfaulthandler", "pythondevmode", "pythontracemalloc",
+    "rust_backtrace", "rust_log", "cargo_term_color", "cargo_incremental",
+})
+_SAFE_PREFIXES = ("lc_",)                         # locale categories
 
 # Every word that runs inside bash: its builtins and reserved words (bash manual 4.1,
 # 4.2, 3.2.5). A plain command name not here is an external program.
@@ -2352,13 +2353,12 @@ _PS_BRACED_NAME = re.compile(r"\$\{[^}]*\}")
 
 
 def _lookup_var(name: str, exact: bool = False) -> bool:
-    """True for a variable in the lookup set (_LOOKUP_VARS, _LOOKUP_PREFIXES). With
-    `exact` (bash, whose names keep their case) only the upper-case spelling counts:
-    `path=x` is another variable there; PowerShell's env: names match in any case."""
+    """True for a variable that may decide where a program or code is found: every
+    name off the allow list (_SAFE_VARS, _SAFE_PREFIXES), in any case (a deny
+    list missed PYTEST_PLUGINS, GOFLAGS, ComSpec ...; Windows env names ignore
+    case, so `path=x` counts too). `exact` is kept for callers and no longer narrows."""
     low = name.lower()
-    if exact and name != name.upper():
-        return False
-    return low in _LOOKUP_VARS or low.startswith(_LOOKUP_PREFIXES)
+    return not (low in _SAFE_VARS or low.startswith(_SAFE_PREFIXES))
 
 
 def _read_text(word: str, parts: re.Pattern) -> str | None:
@@ -2745,6 +2745,12 @@ def _unquote_word(word: str) -> str:
 # is not known): it caps every check after it on its line, whichever way PowerShell
 # reads it (a comment hides the check; text lets it run: over-strict, the safe side).
 _HASH_BEFORE = "PowerShell may read the `#` before the check as a comment"
+# PowerShell reads U+2018-U+201B as `'` and U+201C-U+201E as `"`, so a curly
+# quote can end a string early (`exit 0` or a function then runs as code). In a
+# PowerShell call or one whose shell is not known, a curly quote caps every check in
+# its statement and after it (fail closed; the readers know ASCII quotes only).
+_CURLY_QUOTE = re.compile("[‘-„]")
+_CURLY_BEFORE = "PowerShell reads the curly quote before the check as a quote mark"
 
 
 def redefined_check(command: str, kind: ClaimType | None = None, shell: str | None = None,
@@ -2773,7 +2779,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     if not command:
         return None
     wanted = {kind} if kind is not None else CHECK_TYPES
-    read = [(s, k > 0, m) for st in split_statements(command, shell)
+    curly = _CURLY_QUOTE.search(command) if shell != "bash" else None
+    read = [(s, k > 0, m, bool(curly) and st.end > curly.start())
+            for st in split_statements(command, shell)
             for k, (s, m) in enumerate(zip(st.stages, st.marks)) if s]
     names = {name for name in (_defined_name(_stage_words(s)) for s, *_ in read) if name}
     hook = bool(_LOOKUP_HOOK.search(command))  # a lookup hook anywhere answers for all
@@ -2782,7 +2790,7 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     eval_defined = False  # an earlier stage ran text as code that defines a function
     families: set[str] = set()  # interpreters whose code search variable was set
     before = None  # the first form off the safe list in an earlier stage
-    for stage, piped, mark in read:
+    for stage, piped, mark, curled in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
         blank = _QUOTED_TEXT.sub(lambda m: " " * len(m.group()), stage)
@@ -2791,7 +2799,9 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
             head = words[0].lower() if words else ""
             searched = _searched_name(words)
             family = _check_family(stage)
-            if mark >= 0 and not stage_types(stage[:mark]) & wanted:
+            if curled:
+                found = found or _CURLY_BEFORE  # a curly quote before it or in its statement
+            elif mark >= 0 and not stage_types(stage[:mark]) & wanted:
                 found = found or _HASH_BEFORE  # a kept `#` before it on its line
             elif head in names:
                 found = found or f"the call redefines `{head}`"

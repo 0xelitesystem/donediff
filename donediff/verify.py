@@ -2209,14 +2209,36 @@ def _ungrouped(stage: str) -> str:
 
 
 def _plain_check_stage(stage: str) -> bool:
-    """True for a check (pytest, ruff check, tsc ...) started by its own first word:
-    a later run, read as today (a new run; a fixer through fixer_edit_paths), not
-    as an edit. A check inside a wrapper or after a launcher is not one."""
-    if not stage_types(stage) & CHECK_TYPES:
+    """True for a check that writes no source, started by its own first word: a later
+    run, read as a new run, not as an edit. Fail closed: only programs on
+    _WRITES_NOTHING count, never a build (`make fmt`), a script runner (`npm run lint
+    -- --fix`) or a word that asks for a fix or a write; tsc only with --noEmit. Any
+    other check after the claim's run is an unread command. A check inside a wrapper
+    or after a launcher is not one."""
+    types = stage_types(stage)
+    if not types & CHECK_TYPES or ClaimType.BUILD_OK in types:
         return False
     first = _RAW_WORD.match(stage)
     name = program(stage)
-    return first is not None and first.group().lower() == name and name not in _RUNS_TEXT
+    if first is None or first.group().lower() != name or name not in _WRITES_NOTHING:
+        return False
+    words = {w.lower() for w in _RAW_WORD.findall(stage)}
+    writes = words & _WRITE_WORDS
+    if words & {"--check", "--diff"}:
+        writes -= {"fmt", "format"}  # `ruff format --check`, `cargo fmt --check` only read
+    if writes or any(w.startswith(("--fix", "--write")) for w in words):
+        return False
+    return name != "tsc" or bool(words & {"--noemit", "-noemit"})
+
+
+# Checks that change no source file when run without a fix or write word.
+# Script runners (npm, yarn, make ...) are off: their script may write anything.
+_WRITES_NOTHING = frozenset({
+    "pytest", "py.test", "python", "python3", "py", "mypy", "pyright", "ruff", "flake8",
+    "pylint", "tsc", "eslint", "jest", "vitest", "mocha", "go", "cargo",
+})
+_WRITE_WORDS = frozenset({"--fix", "--write", "-w", "fmt", "format", "--unsafe-fixes",
+                          "--fix-only", "build", "install", "generate"})
 
 
 # Programs that run text they are given as a command: never a plain check.
@@ -2234,6 +2256,11 @@ def _unread_stage(stage: str, shell: str | None) -> bool:
     return not all(_stage_read_only(stage, ps, shell) for ps in readings)
 
 
+# A PowerShell call operator with one quoted word and nothing after it.
+_CALLED_LITERAL = re.compile(
+    r"""(?<![&>])&[ \t]*(?:'[^']*'|"[^"]*")[ \t]*(?:$|[;\r\n|})]|&&|\|\|)""", re.M)
+
+
 def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None) -> list[str]:
     """Files a shell command changes: the targets _shell_write_paths reads
     (redirects, tee, Out-File, Set-Content, Add-Content, output flags), the
@@ -2245,7 +2272,10 @@ def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None)
     after a PowerShell-only `#` is kept outside a PowerShell call."""
     paths = [p for p in _shell_write_paths(command, shell)
              if p.lower() not in _NO_FILE_TARGETS and not p.startswith(("(", "="))]
-    unread = False
+    # The splitter drops a PowerShell `&`, so `& '.\fix.ps1'` would leave a
+    # lone string, read as a value. Outside a bash call, `&` then one quoted word and
+    # nothing more is a call of that path: an unread command.
+    unread = shell != "bash" and bool(_CALLED_LITERAL.search(command))
     for statement in split_statements(command, shell, keep_text=True):
         for stage in (s for s in statement.stages if s):
             paths.extend(_sed_in_place_paths(stage))
