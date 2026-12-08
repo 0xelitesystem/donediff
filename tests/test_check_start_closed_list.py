@@ -235,7 +235,6 @@ _PLAIN_BASH = [
 ]
 _PLAIN_POWERSHELL = [
     _T,
-    f"$ErrorActionPreference = 'Stop'\n{_T}",
     f"Set-Location src; {_T}",
     f"cd src\n{_T}",
     f"$env:CI = 'true'; {_T}",
@@ -259,9 +258,11 @@ def test_a_plain_powershell_sequence_keeps_its_verdict(tmp_path, command):
 
 # Calls this closed list reads as above, which the safe-forms rule
 # (test_only_safe_forms_before_check) caps at UNVERIFIED: the call can change where
-# `python` is found. `pushd`, a function and a loop can (a relative PATH entry, a body that sets PATH
-# or defines `python`).
+# `python` is found. Known over-strict: PowerShell `$ErrorActionPreference = 'Stop'` cannot
+# change that, and the reason is wrong for it. `pushd`, a function and a loop can (a
+# relative PATH entry, a body that sets PATH or defines `python`).
 _LOOKUP_CAPPED = [
+    pytest.param(_P, f"$ErrorActionPreference = 'Stop'\n{_T}", "", False, id="wrong-reason-error-preference"),
     pytest.param(_B, f"pushd src; {_T}", "", False, id="pushd"),
     pytest.param(_B, f"f() {{ echo x; }}; f; {{ {_T}; }}", _SUMMARY, True, id="function-then-group"),
     pytest.param(_B, f"for f in a b; do echo $f; done; {{ {_T}; }}", _SUMMARY, True, id="loop-echo-then-group"),

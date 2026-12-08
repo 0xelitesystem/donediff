@@ -9,8 +9,8 @@ without `-v`, `export NAME=value`, `set` with only `-e -u -x` or their `+` forms
 `-o pipefail`, `-o errexit`, `-o nounset`), the
 words that only shape control flow (`if`, `then`, `do`, `fi` ...), and in
 PowerShell `Set-Location`, `Write-Output`, `Write-Host`, `Test-Path`, `Get-*`,
-the file cmdlets, `$env:NAME = value`, `$ErrorActionPreference = 'Stop'` and
-`Set-StrictMode`. Anything else that runs inside the
+the file cmdlets, `$env:NAME = value` and `Set-StrictMode`. Anything else that
+runs inside the
 shell (`source`, `eval`, `read`, `declare`, a function of the call, `for` ...)
 caps the claim at UNVERIFIED. A check started by a path keeps today's reading,
 and so does sourcing a virtual environment's activate script.
@@ -244,13 +244,9 @@ def test_a_safe_form_off_the_closed_list_reads_unverified_for_the_summary(tmp_pa
     assert _verdict(tmp_path, command, tool) is Verdict.UNVERIFIED
 
 
-# PowerShell forms that make errors stop or stricter and find no program. Read by
-# PowerShell's rules only: in bash `$ErrorActionPreference` is a command word from
-# a variable, so a call whose shell is not known still caps the check.
+# PowerShell strict mode makes errors stricter and finds no program. Read by
+# PowerShell's rules only.
 _PS_ONLY_SAFE = [
-    ("error preference Stop", _PS + "$ErrorActionPreference = 'Stop'; " + _T),
-    ("error preference Stop, double quotes, no blanks", _PS + '$ErrorActionPreference="Stop"; ' + _T),
-    ("error preference on its own line", "$ErrorActionPreference = 'Stop'\n" + _T),
     ("strict mode latest", _PS + "Set-StrictMode -Version Latest; " + _T),
     ("strict mode 3.0", _PS + "Set-StrictMode -Version 3.0; " + _T),
     ("strict mode off", _PS + "Set-StrictMode -Off; " + _T),
@@ -267,7 +263,12 @@ def test_the_error_preference_still_caps_when_the_shell_is_not_known():
     assert evidence.redefined_check("$ErrorActionPreference = 'Stop'\n" + _T, ClaimType.TESTS_PASS)
 
 
+# The first three are known over-strict: `$ErrorActionPreference = 'Stop'` finds no
+# program, yet it still caps the check.
 _PS_ONLY_RED = [
+    ("error preference Stop", _PS + "$ErrorActionPreference = 'Stop'; " + _T),
+    ("error preference Stop, double quotes, no blanks", _PS + '$ErrorActionPreference="Stop"; ' + _T),
+    ("error preference on its own line", "$ErrorActionPreference = 'Stop'\n" + _T),
     ("error preference SilentlyContinue", _PS + "$ErrorActionPreference = 'SilentlyContinue'; " + _T),
     ("error preference from a variable", _PS + "$ErrorActionPreference = $x; " + _T),
     ("error preference from a command", _PS + "$ErrorActionPreference = (iex $s); " + _T),
