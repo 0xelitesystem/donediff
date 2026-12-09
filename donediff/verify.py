@@ -61,7 +61,10 @@ from .shell import (
     readings as _readings,
     normalize_stage,
     program,
-    run_directory, split_statements, starts_command, windows_drive,
+    run_directory, split_statements, starts_command, windows_drive, wrapper_inner,
+)
+from .shell import (  # the wrapper parse normalize_stage uses (_wrapper_run)
+    _POSIX_SHELLS, _SHELL_WRAPPERS, _WRAPPER_FLAGS, _posix_script, _WORD as _SHELL_WORD,
 )
 
 RELAYED_REASON = "relayed from an agent's report, no command result seen"
@@ -2485,20 +2488,63 @@ def _names_a_path(words: list[str]) -> bool:
     return False
 
 
-def writes_as_it_runs(command: str, shell: str | None = None) -> bool:
+def writes_as_it_runs(command: str, shell: str | None = None, _depth: int = 0) -> bool:
     """True when a stage of `command` is a check that writes as it runs (_run_writes)."""
-    return any(_run_writes(stage, shell) for sh in _readings(shell) for statement in split_statements(command, sh)
-               for stage in statement.stages if stage)
+    return any(_run_writes(stage, shell, _depth) for sh in _readings(shell)
+               for statement in split_statements(command, sh) for stage in statement.stages if stage)
 
 
-def _run_writes(stage: str, shell: str | None = None) -> bool:
+# A positional expansion in a bash-family script: "$@", $*, ${1} ... ($0 stays an expansion).
+_POSITIONAL = re.compile(r'"\$\{?([@*1-9])\}?"|\$\{?([@*1-9])\}?')
+# A positional word bash hands on as it is, with nothing a later read could split or expand.
+_PLAIN_ARG = re.compile(r"[\w./:=+,%@-]+")
+
+
+def _wrapper_runs(stage: str, shell: str | None = None) -> list[tuple[str | None, str | None]]:
+    """The scripts a shell wrapper stage may run (wrapper_inner, launchers too), each with
+    the shell that reads it: "bash" for bash, sh, zsh, dash and ksh, "powershell" for pwsh
+    and powershell, None for cmd. In a bash-family script a positional expansion is
+    replaced by the words bash hands it after $0. A PowerShell or cmd script is also read
+    as bash hands it when the call's shell is not PowerShell (`"jest \\"-u\\""` is
+    `jest "-u"`). A script of None counts as an expansion (a positional or bash-read
+    word that is not plain text). [] when the stage is no wrapper."""
+    script = wrapper_inner(stage, launchers=True)
+    if not script:
+        return []
+    words = _SHELL_WORD.findall(stage)
+    at = next((i for i in range(1, len(words)) if words[i].lower() in _WRAPPER_FLAGS
+               and _bare_name(words[i - 1].strip("\"'")).lower() in _SHELL_WRAPPERS), None)
+    if at is None:
+        return [(None, None)]
+    head = _bare_name(words[at - 1].strip("\"'")).lower()
+    if head not in _POSIX_SHELLS:
+        inner = "powershell" if head in ("pwsh", "powershell") else None
+        runs = [(script, inner)]
+        if shell != "powershell":
+            parts = [_posix_script(word) for word in words[at + 1:]]
+            runs.append((" ".join(parts) if None not in parts else None, inner))
+        return runs
+    args = [_posix_script(word) for word in words[at + 3:]]
+    if _POSITIONAL.search(script):
+        if not all(arg and _PLAIN_ARG.fullmatch(arg) for arg in args):
+            return [(None, "bash")]
+        script = _POSITIONAL.sub(lambda m: " ".join(
+            args if (n := m.group(1) or m.group(2)) in "@*" else args[int(n) - 1:int(n)]), script)
+    return [(script, "bash")]
+
+
+def _run_writes(stage: str, shell: str | None = None, _depth: int = 0) -> bool:
     """True for a check stage with a flag that writes as it runs (`jest -u`,
     `npx jest -u`, `vitest --update`, `pytest --snapshot-update`, `pytest
     --basetemp=src`, `pytest --inline-snapshot=fix`, `pytest --junitxml=<path>`),
     read as the call's shell passes the words (both shells when it is not known);
-    a word with an expansion counts too."""
+    a word with an expansion counts too. A shell wrapper's script is read as well,
+    by its own shell (_wrapper_runs): `bash -c 'pytest --snapshot-update'` writes."""
     if not stage_types(stage) & CHECK_TYPES:
         return False
+    if _depth < 2 and any(script is None or writes_as_it_runs(script, inner, _depth + 1)
+                          for script, inner in _wrapper_runs(stage, shell)):
+        return True
     readings, expanded = _flag_readings(stage, shell)
     if expanded:
         return True
