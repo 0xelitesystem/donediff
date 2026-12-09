@@ -52,13 +52,20 @@ def test_the_words_after_the_script_are_not_run(tmp_path, command):
     ("Bash", "bash -c \"python -m pytest -q\""),
     ("Bash", "bash -c 'python -m pytest -q'"),
     ("Bash", "sh -c 'python -m pytest -q' sh"),
-    ("Bash", "bash -c 'python -m pytest -q \"$@\"' bash tests"),
     ("PowerShell", "pwsh -Command python -m pytest -q"),
     ("PowerShell", "pwsh -Command \"python -m pytest -q\""),
     ("Bash", "cmd /c python -m pytest -q"),
 ])
 def test_the_script_itself_keeps_its_verdict(tmp_path, tool, command):
     assert _verdict(tmp_path, tool, command) is Verdict.VERIFIED
+
+
+def test_a_script_word_holding_a_double_quote_is_not_verified(tmp_path):
+    # Write flags are read as bash and as PowerShell pass the words; Windows PowerShell
+    # 5.1 may re-split a word that holds a double quote, so the run is read as one that
+    # may write as it runs (fail closed, a known over-strict read).
+    command = "bash -c 'python -m pytest -q \"$@\"' bash tests"
+    assert _verdict(tmp_path, "Bash", command) is not Verdict.VERIFIED
 
 
 @pytest.mark.parametrize("stage, inner", [
