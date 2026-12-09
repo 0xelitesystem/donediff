@@ -4,9 +4,9 @@
 `${1:-word}` gives the default when $1 is unset. Only a whole `$1`, `${1}`, `$@`, `"$@"`,
 `$*` (1 to 9) is read as the words bash hands on; a brace with anything after the name
 (`${1:-x}`, `${1#x}`, `${1/x/y}`, `${@:2}`, `${10}`, `${!#}`), an unbraced `$1` followed by
-a digit (zsh reads `$10` as the tenth word), and a `$@` inside a longer double-quoted word
-when more than one word is handed in (`"x$@"` splits at each word) count as expansions,
-so the check reads stale.
+a digit (zsh reads `$10` as the tenth word), and a `$@` or `$*` that bash would read
+inside quotes when more than one word is handed in (`"x$@"` and `"a"$*"b"` split at
+each word's edge) count as expansions, so the check reads stale.
 
 Every value here is made up: no real run, no real path, no personal data."""
 from __future__ import annotations
@@ -41,6 +41,8 @@ _WRITES = [
     "zsh -c 'npx jest $10' zsh a b c d e f g h i -u",
     "bash -c 'npx jest \"x$@\"' bash a -u",
     "bash -c 'npx jest \"-k $@\"' bash a -u",
+    "bash -c 'npx jest \"a\"$@\"b\"' bash x -u y",
+    "bash -c 'npx jest \"a\"$*\"b\"' bash x -u y",
 ]
 _CONTROLS = [
     f"bash -c '{_PY} \"$@\"' bash tests",
