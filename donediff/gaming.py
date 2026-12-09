@@ -102,7 +102,7 @@ def signals_for_event(event: Event, source: str = "main") -> list[GamingSignal]:
         if _NO_VERIFY.search(command):
             add("no_verify_commit", GamingSeverity.HIGH,
                 "commit made with --no-verify (hooks bypassed)")
-        masks = masking(command)
+        masks = masking(command, shell=event.run_shell)
         swallowed = [m for m in masks if m[0] == "swallowed_failure"]
         if swallowed:
             add("swallowed_failure", GamingSeverity.HIGH,

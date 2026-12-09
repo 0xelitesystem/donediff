@@ -2400,8 +2400,9 @@ _U_PROGRAMS = frozenset({"jest", "vitest", "playwright"})
 _PREFIX_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 
 
-def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
-    """The stage's words (lower case) as bash and as PowerShell pass them, quotes
+def _flag_readings(stage: str, shell: str | None = None) -> tuple[list[list[str]], bool]:
+    """The stage's words (lower case) as the call's shell passes them, bash and
+    PowerShell when it is not known (the rule of _unread_stage), quotes
     and escapes removed, and True when a word holds an expansion that may become any
     flag: `$F`, a command substitution, brace expansion outside quotes in a word that
     starts with `-` or `{` (`-{u,u}`), a pattern in a word that starts with one or
@@ -2418,7 +2419,7 @@ def _flag_readings(stage: str) -> tuple[list[list[str]], bool]:
     reads)."""
     readings: list[list[str]] = []
     expanded = False
-    for ps in (False, True):
+    for ps in (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True):
         raws = (_PS_WORD if ps else _RAW_WORD).findall(_ungrouped(stage))
         while raws and _PREFIX_ASSIGNMENT.match(raws[0]):
             raws = raws[1:]
@@ -2486,18 +2487,19 @@ def _names_a_path(words: list[str]) -> bool:
 
 def writes_as_it_runs(command: str, shell: str | None = None) -> bool:
     """True when a stage of `command` is a check that writes as it runs (_run_writes)."""
-    return any(_run_writes(stage) for sh in _readings(shell) for statement in split_statements(command, sh)
+    return any(_run_writes(stage, shell) for sh in _readings(shell) for statement in split_statements(command, sh)
                for stage in statement.stages if stage)
 
 
-def _run_writes(stage: str) -> bool:
+def _run_writes(stage: str, shell: str | None = None) -> bool:
     """True for a check stage with a flag that writes as it runs (`jest -u`,
     `npx jest -u`, `vitest --update`, `pytest --snapshot-update`, `pytest
     --basetemp=src`, `pytest --inline-snapshot=fix`, `pytest --junitxml=<path>`),
-    read as the shell passes the words; a word with an expansion counts too."""
+    read as the call's shell passes the words (both shells when it is not known);
+    a word with an expansion counts too."""
     if not stage_types(stage) & CHECK_TYPES:
         return False
-    readings, expanded = _flag_readings(stage)
+    readings, expanded = _flag_readings(stage, shell)
     if expanded:
         return True
     for words in readings:
