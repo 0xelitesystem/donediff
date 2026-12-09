@@ -2494,10 +2494,31 @@ def writes_as_it_runs(command: str, shell: str | None = None, _depth: int = 0) -
                for statement in split_statements(command, sh) for stage in statement.stages if stage)
 
 
-# A positional expansion in a bash-family script: "$@", $*, ${1} ... ($0 stays an expansion).
-_POSITIONAL = re.compile(r'"\$\{?([@*1-9])\}?"|\$\{?([@*1-9])\}?')
+# A positional expansion in a bash-family script: "$@", $*, $1, ${1} ... and nothing more: a brace
+# must close right after the name, so ${1:-x}, ${1#x}, ${1:+x}, ${@:2}, ${10} and ${!#} stay
+# expansions, and so does an unbraced $1 followed by a digit (zsh reads $10 as the tenth word);
+# $0 stays an expansion too.
+_POSITIONAL = re.compile(r'"\$(?:\{([@*1-9])\}|([@*1-9]))"|\$(?:\{([@*1-9])\}|([@*1-9])(?!\d))')
 # A positional word bash hands on as it is, with nothing a later read could split or expand.
 _PLAIN_ARG = re.compile(r"[\w./:=+,%@-]+")
+
+
+def _quoted_at(script: str, end: int) -> bool:
+    """True when bash would be inside quotes at script[end]. Many words put there split
+    only at each word's edge (`"x$@"` is `xa` then `-u`), so they are not read as one."""
+    i, quote = 0, ""
+    while i < end:
+        c = script[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == '"':
+            quote = "" if quote else '"'
+        elif c == "'" and not quote:
+            quote = "'"
+        i += 1
+    return bool(quote)
 
 
 def _wrapper_runs(stage: str, shell: str | None = None) -> list[tuple[str | None, str | None]]:
@@ -2528,8 +2549,11 @@ def _wrapper_runs(stage: str, shell: str | None = None) -> list[tuple[str | None
     if _POSITIONAL.search(script):
         if not all(arg and _PLAIN_ARG.fullmatch(arg) for arg in args):
             return [(None, "bash")]
+        if len(args) > 1 and any(next(g for g in m.groups() if g) in "@*" and _quoted_at(script, m.start())
+                                 for m in _POSITIONAL.finditer(script)):
+            return [(None, "bash")]
         script = _POSITIONAL.sub(lambda m: " ".join(
-            args if (n := m.group(1) or m.group(2)) in "@*" else args[int(n) - 1:int(n)]), script)
+            args if (n := next(g for g in m.groups() if g)) in "@*" else args[int(n) - 1:int(n)]), script)
     return [(script, "bash")]
 
 
