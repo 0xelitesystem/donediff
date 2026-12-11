@@ -507,7 +507,8 @@ class Timeline:
                     claim_type, []).append((key, event))
             if event.is_file_edit():
                 edits.append((key, event))
-            elif event.tool_action == OTHER and not read_only_tool(event.tool_name) \
+            elif event.tool_action == OTHER \
+                    and not read_only_tool(event.tool_name, event.tool_input) \
                     and not _empty_poll(event) and event.delegate_key not in read_keys:
                 # A tool off the read-only list, with or without a path or an mcp__
                 # prefix (0.6.0, R5): an edit for staleness, not for "done". Its file

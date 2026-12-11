@@ -11,6 +11,7 @@ can count as evidence (checks, git commands, file writes).
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass, field
 
 
@@ -42,14 +43,31 @@ READ_ONLY_TOOLS = frozenset({
     "read", "grep", "glob", "ls", "notebookread", "webfetch", "websearch", "todowrite",
     "todoread", "bashoutput", "taskoutput", "toolsearch", "listmcpresourcestool",
     "readmcpresourcetool",
+    # Claude Code tools that plan, ask, list or schedule and write no project file
+    # (0.6.0, round 23): the task list (create, update, list, get, stop a task), a
+    # question to the user, plan mode in and out, the agent and notice lists, the cron
+    # list, the language server's reads, stopping a background shell, a wake-up timer,
+    # publishing a page from a file it reads. Skill, SlashCommand, SendMessage, Monitor
+    # and EnterWorktree can start work or a command, so they stay edits.
+    "taskcreate", "taskupdate", "tasklist", "taskget", "taskstop", "askuserquestion",
+    "exitplanmode", "enterplanmode", "listagents", "readnotifications", "cronlist", "lsp",
+    "killshell", "schedulewakeup", "artifact",
     # Gemini, Qwen, Cline, Codex, Goose, OpenCode read and search tools
     "read_file", "read_many_files", "list_directory", "list_files", "search_file_content",
     "grep_search", "glob_search", "web_fetch", "google_web_search", "view", "view_image",
     "list", "codebase_search", "list_code_definition_names", "search_files", "update_plan",
 })
-# An MCP tool's last part that starts with one of these only reads.
-READ_ONLY_TOOL_PREFIXES = ("read_", "list_", "get_", "search_", "find_", "view_", "stat",
-                           "directory_tree")
+# An MCP tool's last part whose FIRST word (split on _ - . and camel case) is one of
+# these only reads (round 23: a whole word, so `statue` or `getshell` is no read).
+READ_ONLY_TOOL_PREFIXES = ("read", "list", "get", "search", "find", "view", "stat",
+                           "directory")
+# A tool input that carries one of these keys hands the tool text to write or a
+# command to run: an edit whatever the tool's name (round 23).
+WRITE_INPUT_KEYS = frozenset({"content", "contents", "new_string", "old_string", "new_source",
+                              "edits", "command", "cmd", "commands", "script", "code", "patch",
+                              "diff"})
+# Words that join two actions in one MCP name (`get_then_erase`, `view_and_wipe`).
+_JOIN_WORDS = frozenset({"and", "then", "or"})
 # ... unless that last name holds a write verb anywhere (`find_and_replace`,
 # `get_or_create_file`, `state_set`, `statSet` change files whatever their prefix
 # says). A substring test, fail closed: `get_settings` reads as a write too.
@@ -58,20 +76,31 @@ WRITE_VERBS = ("replace", "write", "set", "update", "create", "delete", "remove"
                "upsert", "modify", "copy", "mkdir", "fix", "format", "clean", "purge",
                "unlink", "add", "commit", "revert", "restore", "sync", "download", "upload",
                "generate", "init", "touch", "convert", "merge", "import", "push", "install",
-               "run", "exec", "store", "change")
+               "run", "exec", "store", "change", "erase", "wipe", "shell", "drop", "kill",
+               "clear", "send", "post", "deploy")
 
 
-def read_only_tool(name: str) -> bool:
+def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
     """True for a tool on the read-only list: by its whole name, or for an MCP
-    tool (mcp__server__name) by its last part's name or prefix, when no part of
-    that last name is a write verb (fail closed)."""
+    tool (mcp__server__name) by its last part's name or first word, when no part
+    of that last name is a write verb (fail closed). Never when its input carries
+    text to write or a command (WRITE_INPUT_KEYS), and never for an MCP name of more
+    than three parts or one that joins two actions (round 23)."""
+    if tool_input and any(str(key).lower() in WRITE_INPUT_KEYS for key in tool_input):
+        return False
     low = (name or "").lower()
     if low.startswith("mcp__"):
-        last = low.rsplit("__", 1)[-1]
-        if last in READ_ONLY_TOOLS:
-            return True
-        return last.startswith(READ_ONLY_TOOL_PREFIXES) \
-            and not any(verb in last for verb in WRITE_VERBS)
+        parts = (name or "").split("__")
+        if len(parts) != 3:
+            return False
+        last = parts[-1]
+        words = [w for w in re.split(r"[_\-.]+|(?<=[a-z0-9])(?=[A-Z])", last) if w]
+        words = [w.lower() for w in words]
+        if not words or _JOIN_WORDS & set(words):
+            return False
+        if any(verb in last.lower() for verb in WRITE_VERBS):
+            return False
+        return last.lower() in READ_ONLY_TOOLS or words[0] in READ_ONLY_TOOL_PREFIXES
     return low in READ_ONLY_TOOLS
 
 
