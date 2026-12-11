@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, parser
 from donediff.evidence import masking
 from donediff.models import Verdict
@@ -128,6 +128,10 @@ def test_every_stage_after_the_check_must_be_a_verbatim_filter(tmp_path, command
 ])
 def test_verbatim_chains_still_verify_on_a_pass_marker(tmp_path, command):
     (finding,) = audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
+    # 0.6.0 (R1), expectation change: `tee`, `cat | head` and `bash -c` are no check shape.
+    if no_check_shape(command):
+        assert finding.verdict is Verdict.UNVERIFIED
+        return
     assert finding.verdict is Verdict.VERIFIED
     assert "exit code hidden by a pipe, output shows a pass" in finding.evidence
 
@@ -279,7 +283,10 @@ def test_output_that_says_no_test_ran_is_unverified(tmp_path, command, output):
 ])
 def test_runs_that_ran_tests_still_verify(tmp_path, command, output):
     (finding,) = audit(_one_run(tmp_path, command, output)).findings
-    assert finding.verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: `pytest -c FILE` is off the table (another config
+    # can add any flag), so it reads UNVERIFIED.
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    assert finding.verdict is expected
 
 
 # -- A Claude Code event keeps only the tool input the engine reads ----

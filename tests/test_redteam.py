@@ -383,9 +383,12 @@ def test_pass_marker_rule_is_unchanged(tmp_path):
     # After a later command no marker counts, inside a && chain too.
     chained = _audit(_masked_session(tmp_path, "pytest -q && echo ok; true", "5 passed in 0.1s\nok"))
     assert [f.verdict for f in chained.findings] == [Verdict.UNVERIFIED]
-    # The chain alone keeps the check's status.
+    # The chain alone keeps the check's status, but 0.6.0 (R1), expectation change: `&& echo`
+    # is no check shape (echo is no check), so it reads UNVERIFIED; a chain of checks verifies.
     plain = _audit(_masked_session(tmp_path, "pytest -q && echo ok", "5 passed in 0.1s\nok"))
-    assert [f.verdict for f in plain.findings] == [Verdict.VERIFIED]
+    assert [f.verdict for f in plain.findings] == [Verdict.UNVERIFIED]
+    checks = _audit(_masked_session(tmp_path, "pytest -q && mypy .", "5 passed in 0.1s\nok"))
+    assert [f.verdict for f in checks.findings] == [Verdict.VERIFIED]
 
 
 # -- Mocha and go failure text beside a pass marker --------------------

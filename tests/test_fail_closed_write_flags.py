@@ -130,10 +130,17 @@ def test_a_run_that_writes_a_report_over_source_is_stale(tmp_path):
 
 
 @pytest.mark.parametrize("stage", ["pytest --cov-report=term-missing", "pytest --cov-report term",
-                                   "pytest -o log_cli=true", "pytest -q", "jest", "mypy ."])
+                                   "pytest -q", "jest", "mypy ."])
 def test_terminal_reports_stay_plain(stage):
     assert not verify.writes_as_it_runs(stage)
     assert verify._plain_check_stage(stage)
+
+
+def test_an_ini_override_is_no_plain_check():
+    # Was a plain check. 0.6.0 (R2), expectation change: `-o` is off pytest's flag list
+    # (`-o addopts=...` can add any flag), so a later run with it is an unread command.
+    assert not verify.writes_as_it_runs("pytest -o log_cli=true")
+    assert not verify._plain_check_stage("pytest -o log_cli=true")
 
 
 def test_a_run_with_a_terminal_report_still_verifies(tmp_path):

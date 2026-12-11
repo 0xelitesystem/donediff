@@ -75,16 +75,24 @@ def test_a_powershell_splat_in_a_later_check_makes_the_run_stale(tmp_path, after
     assert _verdict(tmp_path, _P, calls) is not Verdict.VERIFIED
 
 
-@pytest.mark.parametrize("stage", ["pytest tests/test_*.py -q", "pytest -k 'a*'", "pytest -q",
+@pytest.mark.parametrize("stage", ["pytest -k 'a*'", "pytest -q",
                                    "jest --coverage", "jest --max-workers=2"])
 def test_patterns_outside_a_flag_stay_plain(stage):
     assert verify._plain_check_stage(stage)
     assert not verify.writes_as_it_runs(stage)
 
 
+def test_an_unquoted_pattern_is_no_plain_check():
+    # Was plain. 0.6.0 (R2), expectation change: bash expands an unquoted pattern into
+    # words the reading cannot see, so the check-shape table refuses it.
+    assert not verify._plain_check_stage("pytest tests/test_*.py -q")
+
+
 @pytest.mark.parametrize("command", ["pytest tests/test_*.py -q", "pytest -k 'a*' -q"])
 def test_a_run_with_a_pattern_outside_a_flag_still_verifies(tmp_path, command):
-    assert _verdict(tmp_path, _B, [(command, _S)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: the unquoted pattern reads UNVERIFIED; quoted, it verifies.
+    expected = Verdict.VERIFIED if "'" in command else Verdict.UNVERIFIED
+    assert _verdict(tmp_path, _B, [(command, _S)]) is expected
 
 
 # -- other spellings of a report or cache path flag --

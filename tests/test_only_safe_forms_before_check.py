@@ -27,7 +27,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -212,9 +212,18 @@ _SAFE = [
 
 
 @pytest.mark.parametrize("name, command, tool", _SAFE, ids=[r[0] for r in _SAFE])
-def test_a_safe_form_keeps_the_verdict(tmp_path, name, command, tool):
+def test_a_safe_form_names_nothing_and_only_a_check_shape_verifies(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
-    assert _verdict(tmp_path, command, tool) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: this rule still names nothing, but only a call that is a
+    # check shape keeps VERIFIED; a safe form as its own statement is a second statement,
+    # which is no check shape, so the call reads UNVERIFIED (the names: next test).
+    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    assert _verdict(tmp_path, command, tool) is expected
+
+
+def test_only_the_prefix_and_cd_forms_are_check_shapes():
+    shaped = [name for name, command, tool in _SAFE if not no_check_shape(command, tool)]
+    assert shaped == ["prefix assignment, allow list", "cd"]
 
 
 # Were in _SAFE (None, VERIFIED) with FOO and BAR. SEC-671 B (0.5.1): a prefix and
@@ -266,9 +275,11 @@ _PS_ONLY_SAFE = [
 
 
 @pytest.mark.parametrize("name, command", _PS_ONLY_SAFE, ids=[r[0] for r in _PS_ONLY_SAFE])
-def test_a_powershell_error_setting_keeps_the_verdict(tmp_path, name, command):
+def test_a_powershell_error_setting_names_nothing_but_is_no_check_shape(tmp_path, name, command):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, "powershell") is None
-    assert _verdict(tmp_path, command, "PowerShell") is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: three statements in one call are no check shape.
+    assert no_check_shape(command, "PowerShell")
+    assert _verdict(tmp_path, command, "PowerShell") is Verdict.UNVERIFIED
 
 
 def test_the_error_preference_still_caps_when_the_shell_is_not_known():

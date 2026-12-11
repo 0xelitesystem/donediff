@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence, verify
 from donediff.models import ClaimType, Verdict, read_only_tool
 
@@ -59,7 +59,9 @@ def test_a_name_off_the_allow_list_caps_the_check(tmp_path, tool, command):
     (_P, "$env:CI = '1'; " + _T),
 ])
 def test_an_allow_listed_name_keeps_the_verdict(tmp_path, tool, command):
-    assert _verdict(tmp_path, tool, [(command, _S)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    assert _verdict(tmp_path, tool, [(command, _S)]) is expected
 
 
 # -- `&` and a lone quoted path after the check is a call --
@@ -96,7 +98,8 @@ def test_a_curly_quote_before_the_check_caps_it(tmp_path, command):
 
 
 def test_ascii_quotes_and_bash_keep_the_verdict(tmp_path):
-    assert _verdict(tmp_path, _P, [("Write-Output 'x; exit 0; y'; " + _T, _S)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: two statements in one call are no check shape.
+    assert _verdict(tmp_path, _P, [("Write-Output 'x; exit 0; y'; " + _T, _S)]) is Verdict.UNVERIFIED
     # A known bash call reads curly quotes as text; a call whose shell is not known
     # (Claude Code's Bash tool) caps, as a kept `#` does.
     assert evidence.redefined_check("echo \u2018hi\u2019; " + _T, shell="bash") is None

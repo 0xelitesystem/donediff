@@ -1,6 +1,6 @@
 """Fail closed (0.6.0): a check claim reads VERIFIED only when its backing call has a known shape.
 
-Rows RT-donediff-133 to 160 (the D213 re-test at fe6ab47): each spelling read VERIFIED there and
+Rows 133 to 160 (a re-test of the 0.5.1 tree at fe6ab47): each spelling read VERIFIED there and
 must not now. R1: the claim's own run must match the check-shape table (donediff/checkshape.py)
 or it reads UNVERIFIED. R2: after a pass a known writer is always an edit, and a later check is a
 new run only when the table accepts every flag. R3: the read-only entries black, rg, git diff and

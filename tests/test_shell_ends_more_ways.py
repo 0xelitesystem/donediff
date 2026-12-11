@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -92,6 +92,7 @@ _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
 def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT)
     assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT
+        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

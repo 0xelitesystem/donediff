@@ -21,7 +21,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -146,6 +146,7 @@ def test_a_check_after_a_loop_break_or_exec_redirect_keeps_its_verdict(tmp_path,
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT
         | _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK
+        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

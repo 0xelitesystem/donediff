@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, verify
 from donediff.models import ClaimType, Verdict
 
@@ -132,7 +132,10 @@ def test_an_already_caught_write_stays_stale(tmp_path, command):
     "python -m pytest -k test_a.b -q",
 ])
 def test_a_run_with_literal_words_still_verifies(tmp_path, command):
-    assert _verdict(tmp_path, _P, [(command, _S)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a doubled quote, `-p:no` and `'-x.y'` (flags off the
+    # table) are no check shape, so they read UNVERIFIED.
+    expected = Verdict.UNVERIFIED if no_check_shape(command, _P) else Verdict.VERIFIED
+    assert _verdict(tmp_path, _P, [(command, _S)]) is expected
 
 
 def test_a_later_check_with_one_plain_spaced_word_keeps_the_run(tmp_path):

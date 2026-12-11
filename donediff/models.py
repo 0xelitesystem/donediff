@@ -33,9 +33,10 @@ CLAUDE_CODE_ACTIONS = {
 }
 FILE_ACTIONS = (WRITE, EDIT, MULTI_EDIT, NOTEBOOK_EDIT)
 # Tools that only read, list, search or plan (lowercase names): any other tool call
-# (action OTHER) counts as an edit after a passing check when its input names a
-# file, or when it is an MCP tool (mcp__server__name: the readers keep no path for
-# it). The agents' own tools, by the names their readers record:
+# (action OTHER) counts as an edit after a passing check, with or without a file in
+# its input or an mcp__ prefix (0.6.0, R5; a sub-agent call whose transcript was read
+# whole is read through that transcript instead). The agents' own tools, by the names
+# their readers record:
 READ_ONLY_TOOLS = frozenset({
     # Claude Code
     "read", "grep", "glob", "ls", "notebookread", "webfetch", "websearch", "todowrite",
@@ -148,6 +149,9 @@ class Event:
     # with "*" for an export form whose names cannot be read (evidence.export_state).
     # Set by verify.Timeline; a plain bash assignment before a check reads by it.
     exported_before: frozenset = frozenset()
+    # A delegating call (Agent, Task, Workflow): the ("agent", id) or ("run", id) of the
+    # transcript it started, when its result names one (parser._note_launch).
+    delegate_key: tuple | None = None
 
     @property
     def tool_action(self) -> str:

@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import Verdict
 
@@ -79,6 +79,7 @@ _UNVERIFIED_PLAIN_WORDS_STILL_VERIFIED = frozenset({
 @pytest.mark.parametrize("tool,command", _GREEN)
 def test_plain_words_still_verified(tmp_path, tool, command):
     assert _verdict(tmp_path, command, tool) is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_WORDS_STILL_VERIFIED
+        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

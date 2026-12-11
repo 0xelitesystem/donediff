@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -101,7 +101,9 @@ def test_the_swap_is_seen(command):
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command) is None
-    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    assert _finding(tmp_path, command, tool=tool).verdict is expected
 
 
 # Were in the list above (None, VERIFIED). SEC-671 B (0.5.1): a prefix and a

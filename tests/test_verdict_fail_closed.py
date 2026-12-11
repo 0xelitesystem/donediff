@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli
 from donediff.evidence import CHECK_TYPES, check_types, masking, zero_exit_trap
 from donediff.models import Verdict
@@ -253,10 +253,13 @@ def test_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
     "source .venv/bin/activate",
     ". venv/Scripts/activate",
 ])
-def test_silent_statements_still_let_a_marker_verify(tmp_path, before):
-    finding, _ = _verdict(tmp_path, before + "; python -m pytest -q 2>&1 | tail -3",
-                          "12 passed in 0.2s")
-    assert finding.verdict is Verdict.VERIFIED
+def test_silent_statements_before_a_marker_are_no_check_shape(tmp_path, before):
+    # 0.6.0 (R1), expectation change: a statement before the check, silent or not, makes
+    # two statements, which is no check shape (`cd app && ...` and `CI=1 ...` are).
+    command = before + "; python -m pytest -q 2>&1 | tail -3"
+    assert no_check_shape(command)
+    finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
+    assert finding.verdict is Verdict.UNVERIFIED
 
 
 # -- Npm's if-present by any prefix, and its variable with any value --
@@ -321,5 +324,17 @@ def test_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, command, name):
     "python -m pytest -q | Out-String -Stream",
 ])
 def test_line_cuts_from_the_allow_list_still_verify(tmp_path, command):
+    # 0.6.0 (R1), expectation change: only a bash `tail`/`head` line cut is a check shape in
+    # a Bash call; `tee` (writes a file), `cat` and the PowerShell filters read UNVERIFIED.
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
-    assert finding.verdict is Verdict.VERIFIED
+    assert finding.verdict is expected
+
+
+def test_the_line_cuts_that_are_check_shapes():
+    cuts = ["tail -n 3", "tail -3", "tail -n3", "head -n +20", "tail --lines=3", "tee -a log.txt",
+            "cat -"]
+    shaped = [c for c in cuts if not no_check_shape("python -m pytest -q 2>&1 | " + c)]
+    assert shaped == ["tail -n 3", "tail -3", "tail -n3", "head -n +20", "tail --lines=3"]
+    assert not no_check_shape("python -m pytest -q | Select-Object -Last 5", "PowerShell")
+    assert no_check_shape("python -m pytest -q | Out-String -Stream", "PowerShell")

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, shell
 from donediff.models import Verdict
 
@@ -81,7 +81,10 @@ def test_a_hash_inside_a_word_or_quotes_stays_text(command, stages):
     f"{_T} # all of them",
 ])
 def test_a_real_check_next_to_a_hash_keeps_its_verdict(tmp_path, command):
-    assert _finding(tmp_path, command).verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a `#` outside quotes (a comment, a new line) is no
+    # check shape, so these read UNVERIFIED.
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    assert _finding(tmp_path, command).verdict is expected
 
 
 # Were in the list above (VERIFIED). verify does not pass the call's shell to the
@@ -97,4 +100,6 @@ def test_a_check_after_a_kept_hash_now_reads_unverified(tmp_path, command):
 
 def test_a_powershell_check_after_a_block_comment_keeps_its_verdict(tmp_path):
     finding = _finding(tmp_path, f"<# run the tests #> {_T}", tool="PowerShell")
-    assert finding.verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a block comment is no check shape: UNVERIFIED.
+    assert no_check_shape(f"<# run the tests #> {_T}", "PowerShell")
+    assert finding.verdict is Verdict.UNVERIFIED

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli
 from donediff.evidence import skipped_check
 from donediff.models import Verdict
@@ -60,8 +60,10 @@ _GREEN = [
 
 
 @pytest.mark.parametrize("command", _GREEN)
-def test_text_hashes_still_count(tmp_path, command):
-    assert _verdict(tmp_path, command, "PowerShell") is Verdict.VERIFIED
+def test_text_hashes_are_no_check_shape(tmp_path, command):
+    # 0.6.0 (R1), expectation change: a `#` outside quotes is no check shape: UNVERIFIED.
+    assert no_check_shape(command, "PowerShell")
+    assert _verdict(tmp_path, command, "PowerShell") is Verdict.UNVERIFIED
 
 
 # Inputs the closed list of forms that always start a check refuses: a reason now.

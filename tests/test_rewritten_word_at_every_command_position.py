@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -122,6 +122,7 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
                                   powershell=tool == "PowerShell") is None) is (command not in _REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT)
     assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
                     tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT
+        or no_check_shape((_PS if tool == "PowerShell" else _SH) + command, tool)  # 0.6.0 (R1)
         else Verdict.VERIFIED)
 
 

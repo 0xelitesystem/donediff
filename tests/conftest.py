@@ -49,6 +49,15 @@ def write_jsonl(path, records: list[dict]) -> str:
     return str(path)
 
 
+def no_check_shape(command: str, tool: str | None = "Bash") -> bool:
+    """0.6.0 (R1): True when the call is no recognised check shape under its tool's shell
+    (None: both readings), so a check claim it backs reads UNVERIFIED whatever the older
+    rules say. Old controls that asserted VERIFIED for such a call assert this instead."""
+    from donediff import checkshape
+    shell = {"Bash": "bash", "PowerShell": "powershell"}.get(tool, tool)
+    return checkshape.refusal(command, shell) is not None
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 

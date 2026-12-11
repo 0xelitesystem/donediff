@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, verify
 from donediff.models import ClaimType, Verdict
 
@@ -60,8 +60,10 @@ def test_writes_as_it_runs_reads_the_wrapper_script(command, shell):
     assert verify.writes_as_it_runs(command, shell)
 
 
-def test_the_positional_control_stays_verified(tmp_path):
-    assert _verdict(tmp_path, "Bash", _CONTROL) is Verdict.VERIFIED
+def test_the_positional_control_writes_nothing_but_is_no_check_shape(tmp_path):
+    # 0.6.0 (R1), expectation change: a `bash -c` wrapper is no check shape: UNVERIFIED.
+    assert no_check_shape(_CONTROL)
+    assert _verdict(tmp_path, "Bash", _CONTROL) is Verdict.UNVERIFIED
     assert not verify.writes_as_it_runs(_CONTROL, "bash")
 
 

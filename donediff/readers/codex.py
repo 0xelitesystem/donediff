@@ -85,8 +85,9 @@ _SHELL_FUNCTIONS = frozenset({"exec_command", "shell", "shell_command", "contain
                               "local_shell"})
 _PATCH_TOOLS = frozenset({"apply_patch", "applypatch"})
 _ENDED = frozenset({"completed", "failed", "incomplete", "declined"})  # not "in_progress"
-_WRAPPERS = frozenset({"bash", "sh", "zsh", "pwsh", "powershell", "cmd"})
-_WRAPPER_FLAGS = frozenset({"-c", "-lc", "-ic", "-command", "/c"})
+# The launchers unwrap_argv reads, each with its own flags (lower case); cmd is not one.
+_WRAPPER_FLAGS = {**dict.fromkeys(("bash", "sh", "zsh"), frozenset({"-c", "-lc"})),
+                  **dict.fromkeys(("pwsh", "powershell"), frozenset({"-command", "-c"}))}
 # The shell an unwrapped call ran in (Event.shell); cmd is neither.
 _WRAPPER_SHELLS = {"pwsh": "powershell", "powershell": "powershell", "bash": "bash",
                    "sh": "bash", "zsh": "bash"}
@@ -229,16 +230,17 @@ def _join(base: str, workdir: str) -> str:
 # -- what a record holds ------------------------------------------------------
 
 def unwrap_argv(argv) -> tuple[str, str | None]:
-    """(command line, shell) from an argv list, unwrapping one `bash -lc <script>`
-    or `pwsh -Command <script>`. The shell of an unwrapped call is kept:
-    "powershell" for pwsh and powershell, "bash" for bash, sh and zsh; any other
-    argv (cmd /c included) has no known shell, None."""
+    """(command line, shell) from an argv list, unwrapping one `bash|sh|zsh -c|-lc <script>`
+    or `pwsh|powershell -Command|-c <script>`, each shell by its own flags (0.6.0). The
+    shell of an unwrapped call is kept: "powershell" for pwsh and powershell, "bash" for
+    bash, sh and zsh. `cmd` is never unwrapped (cmd.exe reads its text by rules no reader
+    here follows): its argv is kept whole, with any other argv, and no known shell, None."""
     if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
         return "", None
     if len(argv) == 3:
         head = re.split(r"[\\/]", argv[0])[-1].lower()
         head = re.sub(r"\.exe$", "", head)
-        if head in _WRAPPERS and argv[1].lower() in _WRAPPER_FLAGS:
+        if argv[1].lower() in _WRAPPER_FLAGS.get(head, ()):
             return argv[2], _WRAPPER_SHELLS.get(head)
     return shlex.join(argv), None
 
@@ -794,7 +796,9 @@ class _Parse:
                 self.stdin[call_id] = str(args.get("session_id", ""))
             if name == code_mode.WAIT_TOOL and call_id and isinstance(args.get("cell_id"), str):
                 self.waits[call_id] = args["cell_id"]
-            self.other(name, call_id, args)
+            events = self.other(name, call_id, args)
+            if name == "write_stdin" and args.get("chars") == "":
+                events[0].tool_input["poll"] = "1"  # types nothing: a read (verify._empty_poll)
 
     def message(self, payload: dict) -> None:
         role = payload.get("role")

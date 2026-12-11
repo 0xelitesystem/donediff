@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -103,7 +103,9 @@ def test_the_path_change_is_named(command):
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is expected
 
 
 def test_a_prefix_off_the_allow_list_now_caps_it(tmp_path):

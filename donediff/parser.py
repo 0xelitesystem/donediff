@@ -554,6 +554,7 @@ def _note_launch(session: Session, event: Event, tool_use_result,
             key = ("agent", agent_id)
     if key is None:
         return
+    event.delegate_key = key
     delegated[event.tool_id] = key
     task_id = info.get("taskId")
     if isinstance(task_id, str) and task_id:

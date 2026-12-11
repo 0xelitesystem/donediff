@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, verify
 from donediff.models import ClaimType, Verdict
 
@@ -82,9 +82,12 @@ def test_a_braced_two_digit_positional_is_not_read_as_the_first_word():
 
 
 @pytest.mark.parametrize("command", _CONTROLS)
-def test_a_whole_positional_with_plain_words_stays_verified(tmp_path, command):
+def test_a_whole_positional_with_plain_words_writes_nothing_but_is_no_check_shape(tmp_path,
+                                                                                  command):
     assert not verify.writes_as_it_runs(command, "bash")
-    assert _verdict(tmp_path, "Bash", command) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: `bash -c '...' NAME WORDS` is no check shape.
+    assert no_check_shape(command)
+    assert _verdict(tmp_path, "Bash", command) is Verdict.UNVERIFIED
 
 
 def test_a_default_that_writes_nothing_is_no_longer_verified(tmp_path):

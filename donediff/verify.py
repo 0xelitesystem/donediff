@@ -49,6 +49,7 @@ from .evidence import (
     _CURLY_QUOTE, CHECK_TYPES, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, zero_exit_trap,
 )
+from . import checkshape
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
@@ -494,6 +495,11 @@ class Timeline:
         rewound: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         shells: list[tuple[tuple, Event]] = []
         tool_edits: list[tuple[tuple, Event]] = []
+        # Sub-agent transcripts read whole: their own calls are in the timeline. Not a
+        # workflow run (how many agents it started is not known) and not a transcript
+        # with lines read past (a skipped line may hold an edit).
+        read_keys = {("agent", s.agent_id) for s in session.sources
+                     if s.kind == "subagent" and s.agent_id and not s.skipped}
         for key, event in self._all_tool_calls():
             for claim_type in event.check_types:
                 # A rewound run is never evidence for a claim, only a cap on one.
@@ -501,11 +507,14 @@ class Timeline:
                     claim_type, []).append((key, event))
             if event.is_file_edit():
                 edits.append((key, event))
-            elif event.tool_action == OTHER and not read_only_tool(event.tool_name) and (
-                    event.file_path or event.tool_name.lower().startswith("mcp__")):
-                # A tool off the read-only list that names a file, or an MCP tool:
-                # an edit for staleness, not for "done". An MCP tool's file named
-                # by another key (path, filePath ...) is named; else the whole tree.
+            elif event.tool_action == OTHER and not read_only_tool(event.tool_name) \
+                    and not _empty_poll(event) and event.delegate_key not in read_keys:
+                # A tool off the read-only list, with or without a path or an mcp__
+                # prefix (0.6.0, R5): an edit for staleness, not for "done". Its file
+                # named by another key (path, filePath ...) is named; else the whole tree.
+                # A sub-agent call whose transcript was read whole is no unknown tool:
+                # what it changed is read from that transcript (its key is None when
+                # no result named one, and None is never in read_keys).
                 named = [] if event.file_path else (tool_paths(event) or [])
                 tool_edits.extend((key, _shell_edit(event, path)) for path in named)
                 if not named:
@@ -691,12 +700,77 @@ class Timeline:
         return [self._edits[i] for i in range(hi)
                 if self.eligible(self._edits[i], claim_key, restrict)]
 
+    def planted_before(self, run: Event) -> str | None:
+        """Rule R4 (0.6.0): what was written or defined before `run` that may answer in
+        place of its check: a file named like a program it starts (or the path it starts,
+        or the module `python -m` runs), a shell start file, or a function or alias of the
+        program's name in an earlier call. Only writes a reader names count; else None."""
+        key = next((k for k, e in zip(self._shell_keys, self._shells) if e is run), None)
+        if key is None:
+            return None
+        words, modules = checkshape.programs(run.command, run.run_shell)
+        names = {checkshape.program_name(w) for w in words}
+        paths = {re.sub(r"^(?:\./)+", "", w.replace("\\", "/").lower())
+                 for w in words if "/" in w or "\\" in w}
+        for change in self._changes[:bisect.bisect_left(self._change_keys, key)]:
+            why = _plants(change.file_path, names, paths, modules)
+            if why:
+                return why
+        for k, earlier in zip(self._shell_keys, self._shells):
+            if k >= key:
+                break
+            name = _defines(earlier.command, names)
+            if name:
+                return f"a function or alias named `{name}` was defined in an earlier call"
+        return None
+
     def shell_runs_before(self, claim_key, restrict) -> list[tuple[tuple, Event]]:
         """Eligible shell calls before the claim with their keys, oldest first.
         Rewound calls are included: they may cap a claim, never back one."""
         hi = bisect.bisect_left(self._shell_keys, claim_key)
         return [(self._shell_keys[i], self._shells[i]) for i in range(hi)
                 if self.eligible(self._shells[i], claim_key, restrict)]
+
+
+def _empty_poll(event: Event) -> bool:
+    """A Codex write_stdin that types nothing (the reader marks it): it reads a running
+    process's output. Any other write_stdin types text into a shell: an edit (R5)."""
+    return event.tool_name == "write_stdin" and event.tool_input.get("poll") == "1"
+
+
+# Shell start files (R4): a write to one changes what a later bare name runs.
+_START_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc",
+                          ".zshenv", ".zprofile", ".kshrc", ".mkshrc"})
+_RUN_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|com)$")
+
+
+def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> str | None:
+    """Why a write to `path` may answer for a check that starts `names`, `paths`, `modules`."""
+    if not path or path in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE):
+        return None
+    low = path.replace("\\", "/").lower()
+    base = low.rsplit("/", 1)[-1]
+    if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low:
+        return f"a shell start file ({base}) was written"
+    if _RUN_SUFFIX.sub("", base) in names or any(low.endswith(p) for p in paths):
+        return f"a file named like the program the check starts ({base}) was written"
+    parent = low.rsplit("/", 2)[-2] if low.count("/") else ""
+    for module in (m.lower() for m in modules):
+        if base == f"{module}.py" or (parent == module and base in ("__init__.py", "__main__.py")):
+            return f"the module `{module}` ({base}) was written"
+    return None
+
+
+def _defines(command: str, names: set[str]) -> str | None:
+    """The first of `names` that `command` defines as a function or an alias (R4)."""
+    for name in sorted(names):
+        e = re.escape(name)
+        if (re.search(rf"(?:^|[\s;&|(){{}}]){e}\s*\(\s*\)", command)
+                or re.search(rf"\bfunction\s+{e}(?![\w.-])", command, re.I)
+                or re.search(rf"\balias\s+{e}=", command)
+                or re.search(rf"\b(?:set|new)-alias\b[^;\n]*(?<![\w.-]){e}(?![\w.-])", command, re.I)):
+            return name
+    return None
 
 
 def _inside(edit: Event, folder: str | None) -> bool:
@@ -745,6 +819,20 @@ def _note(finding: Finding, text: str) -> Finding:
     return replace(finding, evidence=f"{finding.evidence}; {text}")
 
 
+def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
+    """Why a passing check still backs no claim (0.6.0, fail closed): R1, its call is not a
+    known check shape (checkshape.py); R4, a file it starts, a shell start file or a function
+    of its name was written or defined before it."""
+    off = checkshape.refusal(run.command, run.run_shell)
+    if off:
+        return f"`{_short(run.command)}` passed, but it is not a recognised check shape: {off}"
+    planted = timeline.planted_before(run)
+    if planted:
+        return (f"`{_short(run.command)}` passed, but {planted} before it, so what ran "
+                f"may not be the check")
+    return None
+
+
 _NO_RUN_REASON = {
     ClaimType.DEPLOYED: "no deploy command (wrangler, vercel, netlify, gh release, "
                         "twine, npm publish, rsync or scp to a host) ran before the claim",
@@ -791,6 +879,9 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} "
                           f"edited afterwards with no re-run before the claim{outside}", run)
+        doubt = _shape_doubt(timeline, run)
+        if doubt:
+            return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     return _rewound_cap(timeline, kind, run_key, ctx, claim, _found(
         claim, ctx, Verdict.VERIFIED,
         f"`{_short(run.command)}` succeeded (exit "
@@ -1042,7 +1133,7 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
             if _command_failed(run):
                 return _found(claim, ctx, Verdict.CONTRADICTED,
                               f"check after final edit failed: `{_short(run.command)}`", run)
-            doubt = _no_proof(run, claim_type)
+            doubt = _no_proof(run, claim_type) or _shape_doubt(timeline, run)
             if doubt:
                 return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
             found = _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
@@ -1649,15 +1740,6 @@ def _ro_any(args: list[str]) -> bool:
     return True
 
 
-def _ro_none_of(*bad: str):
-    """A checker that refuses a long option in `bad`, with a value after `=` or
-    shortened to a prefix of three letters or more (`--outp=x` is `--output=x`)."""
-    def check(args: list[str]) -> bool:
-        return not any(len(key) > 3 and any(b.startswith(key) for b in bad)
-                       for key in (a.split("=", 1)[0] for a in args if a.startswith("--")))
-    return check
-
-
 def _ro_find(args: list[str]) -> bool:
     return not any(a in _FIND_ACTIONS or a.startswith("-fprint") for a in args)
 
@@ -1691,11 +1773,6 @@ def _ro_git(args: list[str]) -> bool:
         return True
     check = _GIT_READ_ONLY_SUBCOMMANDS.get(sub)
     return check is not None and check(rest)
-
-
-def _ro_git_grep(rest: list[str]) -> bool:  # -O / --open-files-in-pager start a program
-    return _ro_none_of("--open-files-in-pager")(rest) and not any(
-        re.fullmatch(r"-[A-Za-z]*O.*", a) for a in rest)
 
 
 def _ro_git_branch(rest: list[str]) -> bool:
@@ -1747,11 +1824,85 @@ def _ro_patch(args: list[str]) -> bool:
         for a in args)
 
 
-def _ro_has(*needed: str):
-    """A checker that needs one of `needed` among the arguments."""
+def _ro_flags(bools: frozenset, values: frozenset = frozenset(), need: tuple = (),
+              bundle: str = "", extra=None):
+    """A flag allow-list (0.6.0, R3): only these flags, exactly as written: no abbreviation,
+    no bundle but of the `bundle` letters, no form `extra` (a regex) does not take. A flag in
+    `values` takes the next word, which must not start with `-`, or `=value`. With `need`, one
+    of those flags must be there. Words without a dash, and every word after `--`, are operands."""
     def check(args: list[str]) -> bool:
-        return any(a in needed for a in args)
+        seen = not need
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                break
+            if a.startswith("-") and len(a) > 1:
+                name, eq, _ = a.partition("=")
+                if eq:
+                    if name not in values:
+                        return False
+                elif a in values:
+                    if i + 1 >= len(args) or args[i + 1].startswith("-"):
+                        return False  # a value flag that swallows the next flag
+                    i += 1
+                elif not (a in bools or (bundle and re.fullmatch(f"-[{bundle}]+", a))
+                          or (extra is not None and extra.fullmatch(a))):
+                    return False
+                seen = seen or (name if eq else a) in need
+            i += 1
+        return seen
     return check
+
+
+_BLACK = _ro_flags(
+    frozenset({"--check", "--diff", "-q", "--quiet", "-v", "--verbose", "--color", "--no-color",
+               "--fast", "--safe", "--preview", "--skip-string-normalization", "-S",
+               "--skip-magic-trailing-comma", "-C"}),
+    frozenset({"-l", "--line-length", "-t", "--target-version", "--exclude", "--extend-exclude",
+               "--include", "--force-exclude"}),
+    need=("--check", "--diff"))
+_ISORT = _ro_flags(frozenset({"--check-only", "--check", "-c", "--diff", "--df", "-q", "--quiet",
+                              "-v", "--verbose"}),
+                   frozenset({"--profile", "-l", "--line-length", "--skip", "-s"}),
+                   need=("--check-only", "--check", "-c", "--diff", "--df"))
+_RG = _ro_flags(
+    frozenset({"--hidden", "--no-ignore", "--follow", "--no-heading", "--heading", "--files",
+               "--files-with-matches", "--count", "--vimgrep", "--json", "--only-matching",
+               "--ignore-case", "--smart-case", "--case-sensitive", "--word-regexp",
+               "--line-regexp", "--invert-match", "--line-number", "--no-line-number",
+               "--fixed-strings", "--with-filename", "--no-filename", "--multiline",
+               "--no-messages", "--stats", "--trim", "--null"}),
+    frozenset({"-g", "--glob", "-t", "--type", "-T", "--type-not", "-e", "--regexp", "-A", "-B",
+               "-C", "--context", "--after-context", "--before-context", "-m", "--max-count",
+               "--max-depth", "--color", "-M", "--max-columns", "-j", "--threads", "--sort",
+               "--sortr", "-f", "--file", "-r", "--replace"}),
+    bundle="iSswxvnNlcFuLHoUz")
+_GIT_DIFF = _ro_flags(
+    frozenset({"--stat", "--numstat", "--shortstat", "--summary", "--name-only", "--name-status",
+               "--cached", "--staged", "-p", "--patch", "--no-patch", "-s", "--color",
+               "--no-color", "--word-diff", "-w", "--ignore-all-space", "-b",
+               "--ignore-space-change", "--check", "-M", "--relative", "--exit-code", "--quiet",
+               "-R", "--minimal", "--patience", "--histogram", "--no-ext-diff", "--no-textconv",
+               "--oneline", "--graph", "--decorate", "--all", "--reverse", "--first-parent",
+               "--no-merges", "--merges", "--follow", "--abbrev-commit", "--no-renames",
+               "--full-index", "--binary", "--raw"}),
+    frozenset({"-n", "--max-count", "--since", "--until", "--after", "--before", "--author",
+               "--grep", "--format", "--pretty", "--date", "--diff-filter", "-S", "-G", "-L",
+               "--unified", "--stat-width", "--abbrev", "--skip", "--word-diff-regex"}),
+    extra=re.compile(r"-\d+|-U\d+"))
+_GIT_GREP = _ro_flags(
+    frozenset({"-n", "-i", "-w", "-v", "-l", "-L", "-c", "-E", "-F", "-h", "-H", "-I", "-q",
+               "-W", "-p", "--cached", "--untracked", "--no-index", "--count", "--name-only",
+               "--break", "--heading", "--line-number", "--ignore-case", "--word-regexp",
+               "--invert-match", "--files-with-matches", "--extended-regexp", "--fixed-strings"}),
+    frozenset({"-e", "-A", "-B", "-C", "--max-depth", "-m", "--max-count"}),
+    bundle="nilcwvEFhHIqW")
+_GIT_APPLY = _ro_flags(frozenset({"--check", "--stat", "--numstat", "--summary", "-v", "--verbose",
+                                  "-R", "--reverse", "--cached", "--index", "--ignore-whitespace"}),
+                       frozenset({"--exclude", "--include"}),
+                       need=("--check", "--stat", "--numstat", "--summary"),
+                       extra=re.compile(r"-p\d+"))
 
 
 def _ro_gofmt(args: list[str]) -> bool:
@@ -1777,8 +1928,8 @@ def _ro_tar(args: list[str]) -> bool:
         if short and set(short) <= set("tvzjJf"):
             listed = listed or "t" in short
             continue
-        if a.startswith("-"):
-            return False
+        if a.startswith("-") or k == 0:
+            return False  # a first word with no dash is a bundle tar reads, or refused (R3)
     return listed
 
 
@@ -1870,7 +2021,7 @@ _READ_ONLY_PROGRAMS = {
     **dict.fromkeys(("cd", "pushd", "popd", "chdir", "set-location", "sl", "push-location",
                      "pop-location"), _ro_any),
     "less": _ro_less,  # not -o/-O/--log-file
-    "rg": _ro_none_of("--pre"),  # --pre starts a program per file
+    "rg": _RG,  # read flags only (R3): no --pre, --pre-glob (they start a program per file)
     "find": _ro_find,  # not -exec, -execdir, -ok, -okdir, -delete, -fprint*, -fls
     "printf": _ro_printf,  # not -v
     "env": _ro_exactly(()),  # only with nothing after it (with a command it starts it)
@@ -1886,8 +2037,7 @@ _READ_ONLY_PROGRAMS = {
     "patch": _ro_patch,  # only --dry-run
     # formatters in check mode: their config is data only (black, isort: TOML/INI,
     # no plugin code from the tree), and these flags never write the files back
-    "black": _ro_has("--check", "--diff"),
-    "isort": _ro_has("--check-only", "--check", "-c", "--diff", "--df"),
+    "black": _BLACK, "isort": _ISORT,  # flag allow-lists (R3): `--exclude --check` is no check
     "gofmt": _ro_gofmt,  # -l, -d, -e, -s only (no -w, no -cpuprofile)
     # archives listed or tested, never extracted
     "unzip": _ro_unzip, "tar": _ro_tar, "rsync": _ro_rsync,  # rsync: -n, no -e, no host:
@@ -1904,12 +2054,12 @@ _READ_ONLY_PROGRAMS = {
 # _ro_git's subcommands: name -> checker of the words after it.
 _GIT_READ_ONLY_SUBCOMMANDS = {
     "status": _ro_any, "rev-parse": _ro_any, "ls-files": _ro_any, "blame": _ro_any,
-    **dict.fromkeys(("diff", "log", "show"), _ro_none_of("--output")),  # --output writes
-    "grep": _ro_git_grep, "branch": _ro_git_branch,
+    # flag allow-lists (R3): no --output (writes), --ext-diff, --textconv (start a program)
+    **dict.fromkeys(("diff", "log", "show"), _GIT_DIFF),
+    "grep": _GIT_GREP, "branch": _ro_git_branch,  # no -O, --open-files-in-pager
     "remote": lambda r: r in ([], ["-v"], ["--verbose"]),
     "stash": lambda r: r[:1] in (["list"], ["show"]),
-    "apply": lambda r: _ro_none_of("--apply")(r) and any(
-        a in ("--check", "--stat", "--numstat", "--summary") for a in r),
+    "apply": _GIT_APPLY,
     "rm": lambda r: any(a in ("--cached", "-n", "--dry-run")
                         or re.fullmatch(r"-[frq]*n[frq]*", a) for a in r),
     "mv": lambda r: any(a in ("-n", "--dry-run") or re.fullmatch(r"-[fkv]*n[fkv]*", a) for a in r),
@@ -1920,9 +2070,10 @@ _GIT_READ_ONLY_SUBCOMMANDS = {
 _PRINT_ONLY_NAMES = frozenset({"LC_ALL", "LANG", "LANGUAGE", "TZ", "TERM", "NO_COLOR",
                                "CLICOLOR", "FORCE_COLOR", "COLUMNS", "LINES"})
 _LEADING_ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
-# Known writers whose files the readers name (cp, mv, rm, tee, Set-Content ...):
-# their named files stand in for the work tree when every word is plain text and
-# every option is one the readers know.
+# Known writers whose files the readers name (cp, mv, rm, tee, Set-Content ...): a writer is
+# always an edit. Its named files stand in for the work tree only when every word is plain
+# text, every option is one the readers know, and the stage holds no redirect (0.6.0, R2: a
+# redirect's target was read as the writer's own, `cp a b 2>/dev/null` named the null device).
 _NAMED_WRITERS = (_COPY_PROGRAMS | _MOVE_PROGRAMS | _REMOVE_PROGRAMS | _PS_PATH_WRITERS
                   | _RENAMERS | frozenset({"ln", "truncate", "dd", "tee", "tee-object",
                                            "out-file", "set-content", "add-content"}))
@@ -2130,6 +2281,7 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     stage = _ungrouped(stage)
     if not stage:
         return True  # a group's bracket alone
+    assigned = None
     if ps:
         assigned = _PS_ASSIGNMENT.fullmatch(stage)
         if assigned:
@@ -2187,14 +2339,24 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
             return True
         return all(plain for _, plain in read) and check([text for text, _ in read])
     if name in _NAMED_WRITERS:
+        # The readers name a writer's files from the stage as written, with the
+        # assignment still on (`$null = New-Item -Path pkg/app.py` names nothing), so
+        # after one is taken off its names cannot stand for it: the whole tree (0.6.0, R2).
+        if assigned:
+            return False
         return _named_writer_plain(stage, words[1:], read, ps, named, shell is None)
     return False
 
 
 def _named_writer_plain(stage: str, raw: list[str], read: list[tuple[str, bool]], ps: bool,
                         named: list[str] | None, either: bool = False) -> bool:
-    """True when a known writer's words are all plain and its options all known, and
-    the readers name at least one file it writes: those names then stand for it."""
+    """True when a known writer's words are all plain and its options all known, the
+    stage holds no redirect, and the readers name at least one file it writes: those
+    names then stand for it. A redirect's target is read as the writer's own operand
+    (`cp a b 2>/dev/null` names only the null device), so a stage with `<` or `>`
+    anywhere is an edit of the whole tree (0.6.0, R2)."""
+    if "<" in stage or ">" in stage:
+        return False
     value_next = False
     for word, (text, plain) in zip(raw, read):
         if value_next:
@@ -2243,13 +2405,13 @@ def _ungrouped(stage: str) -> str:
     return stage[start:end]
 
 
-def _plain_check_stage(stage: str) -> bool:
+def _plain_check_stage(stage: str, shell: str | None = None) -> bool:
     """True for a check that writes no source, started by its own first word: a later
     run, read as a new run, not as an edit. Fail closed: only programs on
-    _WRITES_NOTHING count, never a build (`make fmt`), a script runner (`npm run lint
-    -- --fix`) or a word that asks for a fix or a write; tsc only with --noEmit. Any
-    other check after the claim's run is an unread command. A check inside a wrapper
-    or after a launcher is not one."""
+    _WRITES_NOTHING count, never a build or a script runner, and only when the
+    check-shape table accepts every word (0.6.0, R2: the same table as the claim's own
+    run, checkshape.py; a flag off a program's list is no plain check). Any other check
+    after the claim's run is an unread command."""
     types = stage_types(stage)
     if not types & CHECK_TYPES or ClaimType.BUILD_OK in types:
         return False
@@ -2257,46 +2419,15 @@ def _plain_check_stage(stage: str) -> bool:
     name = program(stage)
     if first is None or first.group().lower() != name or name not in _WRITES_NOTHING:
         return False
-    listed = [w.lower() for w in _RAW_WORD.findall(stage)]
-    # python, go and cargo run any code: only their check forms count.
-    if name == "python" and not (len(listed) > 2 and listed[1] == "-m"
-                                 and listed[2] in _CHECK_MODULES):
-        return False
-    if name in _CHECK_SUBCOMMANDS and not (len(listed) > 1
-                                           and listed[1] in _CHECK_SUBCOMMANDS[name]):
-        return False
-    # The words as the shell passes them (quotes and escapes removed); a word with
-    # an expansion may be any flag, so the stage is no plain check (fail closed).
-    readings, expanded = _flag_readings(stage)
-    if expanded:
-        return False
-    for read in readings:
-        words = set(read)
-        writes = words & _WRITE_WORDS
-        if words & {"--check", "--diff"}:
-            writes -= {"fmt", "format"}  # `ruff format --check`, `cargo fmt --check` only read
-        if writes or any(w.startswith(_WRITE_PREFIXES) for w in words) or _names_a_path(read):
-            return False
-    return name != "tsc" or bool(set(listed) & {"--noemit", "-noemit"})
+    return checkshape.accepts(stage.strip(), shell)
 
 
-# Checks that change no source file when run without a fix or write word.
+# Checks that change no source file when run with only the flags the table lists.
 # Script runners (npm, yarn, make ...) are off: their script may write anything.
 _WRITES_NOTHING = frozenset({
     "pytest", "py.test", "python", "python3", "py", "mypy", "pyright", "ruff", "flake8",
     "pylint", "tsc", "eslint", "jest", "vitest", "mocha", "go", "cargo",
 })
-_WRITE_WORDS = frozenset({"--fix", "--write", "-w", "fmt", "format", "--unsafe-fixes",
-                          "--fix-only", "build", "install", "generate",
-                          # snapshot updates (jest, vitest, syrupy, pytest-regressions) and
-                          # pytest's --basetemp, which empties the folder it is given
-                          "-u", "--update", "--updatesnapshot", "--snapshot-update",
-                          "--force-regen", "--basetemp"})
-_WRITE_PREFIXES = ("--fix", "--write", "--update", "--snapshot-update", "--force-regen",
-                   "--basetemp", "--inline-snapshot")
-# python only as `python -m <check module>`; go and cargo only by these subcommands.
-_CHECK_MODULES = ("pytest", "unittest", "mypy", "ruff", "flake8", "pylint", "pyright")
-_CHECK_SUBCOMMANDS = {"go": ("test", "vet"), "cargo": ("test", "nextest", "clippy")}
 
 
 # Programs that run text they are given as a command: never a plain check.
@@ -2308,7 +2439,7 @@ def _unread_stage(stage: str, shell: str | None) -> bool:
     """True when a stage may change a file no reader names: not read-only under
     the call's shell, or under either shell when it is not known."""
     stage = stage.strip()
-    if not stage or _plain_check_stage(stage):
+    if not stage or _plain_check_stage(stage, shell):
         return False
     readings = (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True)
     return not all(_stage_read_only(stage, ps, shell) for ps in readings)

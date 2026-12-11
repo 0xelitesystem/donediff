@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, verify
 from donediff.models import ClaimType, Verdict
 from donediff.shell import split_statements
@@ -87,5 +87,7 @@ def test_a_run_printed_as_text_is_no_run(tmp_path, command, printed):
     'python -m pytest -k "a\\"b" -q',          # bash: \" inside double quotes
     "python -m pytest -k a\\;b -q",
 ])
-def test_a_bash_run_with_an_escaped_quote_still_verifies(tmp_path, command):
-    assert _verdict(tmp_path, _B, [(command, _S)]) is Verdict.VERIFIED
+def test_a_bash_run_with_an_escaped_quote_is_no_check_shape(tmp_path, command):
+    # 0.6.0 (R1), expectation change: a backslash escape is no check shape: UNVERIFIED.
+    assert no_check_shape(command)
+    assert _verdict(tmp_path, _B, [(command, _S)]) is Verdict.UNVERIFIED

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, shell
 from donediff.models import ClaimType, Verdict
 
@@ -47,7 +47,9 @@ def test_the_words_after_the_script_are_not_run(tmp_path, command):
     assert _verdict(tmp_path, "Bash", command) is not Verdict.VERIFIED
 
 
-# Controls: the check is the script, so it keeps its verdict.
+# Were controls (the check is the script, so it kept its verdict). 0.6.0 (R1), expectation
+# change: a wrapper shell (`bash -c`, `sh -c`, `pwsh -Command`) or `cmd /c` typed into the
+# shell tool is no check shape, so each reads UNVERIFIED.
 @pytest.mark.parametrize("tool, command", [
     ("Bash", "bash -c \"python -m pytest -q\""),
     ("Bash", "bash -c 'python -m pytest -q'"),
@@ -57,8 +59,9 @@ def test_the_words_after_the_script_are_not_run(tmp_path, command):
     ("PowerShell", "pwsh -Command \"python -m pytest -q\""),
     ("Bash", "cmd /c python -m pytest -q"),
 ])
-def test_the_script_itself_keeps_its_verdict(tmp_path, tool, command):
-    assert _verdict(tmp_path, tool, command) is Verdict.VERIFIED
+def test_the_script_in_a_wrapper_is_no_check_shape(tmp_path, tool, command):
+    assert no_check_shape(command, tool)
+    assert _verdict(tmp_path, tool, command) is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("stage, inner", [

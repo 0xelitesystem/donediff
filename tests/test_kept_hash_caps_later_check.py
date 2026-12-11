@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence, shell
 from donediff.models import ClaimType, Verdict
 
@@ -83,7 +83,9 @@ def test_a_check_not_after_a_kept_hash_keeps_its_verdict(tmp_path, name, command
     # "hash in a braced name" was VERIFIED: `${a#b}` before the check is off the closed list
     # of forms that always start a check, and another command printed the summary.
     assert _verdict(tmp_path, command) is (
-        Verdict.UNVERIFIED if name == "hash in a braced name" else Verdict.VERIFIED)
+        Verdict.UNVERIFIED if name == "hash in a braced name"
+        or no_check_shape(command)  # 0.6.0 (R1), expectation change: two statements
+        else Verdict.VERIFIED)
 
 
 def test_bash_rules_are_unchanged():

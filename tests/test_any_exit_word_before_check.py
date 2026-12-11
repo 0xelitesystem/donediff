@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -109,6 +109,7 @@ _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
 def test_a_check_with_no_exit_word_before_it_keeps_its_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT
+        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

@@ -11,7 +11,7 @@ import pytest
 from donediff.cli import run_audit
 from donediff.evidence import masking
 from donediff.models import Verdict
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 
 
 def _audit(path, **kwargs):
@@ -461,7 +461,9 @@ def test_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
 ])  # `pytest; git status` no longer verifies on a pass marker: test_verdict_and_mask_hardening.py
 def test_verbatim_filter_pass_marker_still_verifies(tmp_path, command):
     (finding,) = _audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
-    assert finding.verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a PowerShell filter in a Bash call is no check shape.
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    assert finding.verdict is expected
 
 
 # -- Zero-width and look-alike characters -----------------------------

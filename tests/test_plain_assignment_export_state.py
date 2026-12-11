@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -107,7 +107,9 @@ def test_a_powershell_env_form_off_the_allow_list_caps(command):
 
 def test_no_export_earlier_keeps_the_verdict(tmp_path):
     finding = _finding(tmp_path, [("ls", "a"), (_SH + "FOO=1; " + _T, _SUMMARY)])
-    assert finding.verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: three statements in one call are no check shape.
+    assert no_check_shape(_SH + "FOO=1; " + _T)
+    assert finding.verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("earlier", [
@@ -123,7 +125,8 @@ def test_a_name_exported_in_an_earlier_call_caps_its_plain_assignment(tmp_path, 
 
 def test_another_name_exported_earlier_changes_nothing(tmp_path):
     finding = _finding(tmp_path, [("export BAR=1", ""), (_SH + "FOO=1; " + _T, _SUMMARY)])
-    assert finding.verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: three statements in one call are no check shape.
+    assert finding.verdict is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("earlier", [

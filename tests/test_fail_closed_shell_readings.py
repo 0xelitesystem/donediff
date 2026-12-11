@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence, shell, verify
 from donediff.models import ClaimType, Verdict
 
@@ -102,4 +102,7 @@ def test_a_powershell_wrapper_script_is_split_by_powershell_rules():
     (_P, "python -m pytest -q | Select-Object -Last 1", _S),
 ])
 def test_these_runs_still_verify(tmp_path, tool, command, output):
-    assert _verdict(tmp_path, tool, [(command, output)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: a backslash escape in bash is no check shape.
+    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    assert _verdict(tmp_path, tool, [(command, output)]) is expected
+    assert no_check_shape(command, tool) is ("\\" in command)

@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli
 from donediff import evidence
 from donediff.models import ClaimType, Verdict
@@ -162,7 +162,10 @@ def test_the_controls_still_read_unverified(tmp_path, tool, command):
 
 def test_a_plain_check_and_a_shown_summary_still_read_verified(tmp_path):
     assert _verdicts(tmp_path, _T)[0] == [Verdict.VERIFIED]
-    assert _verdicts(tmp_path, f"if false; then {_T}; fi", _SUMMARY)[0] == [Verdict.VERIFIED]
+    # 0.6.0 (R1), expectation change: `if ...; fi` is no check shape, summary or not.
+    skipped = f"if false; then {_T}; fi"
+    assert no_check_shape(skipped)
+    assert _verdicts(tmp_path, skipped, _SUMMARY)[0] == [Verdict.UNVERIFIED]
 
 
 # Honest inputs the rule refuses with an EMPTY output (the accepted cost); a real run
@@ -193,10 +196,13 @@ _HONEST_LOOKUP = [r for r in _HONEST if r[1].startswith(("for ", "f()"))]
 
 
 @pytest.mark.parametrize("tool,command", [r for r in _HONEST if r not in _HONEST_LOOKUP])
-def test_an_honest_form_off_the_list_with_its_summary_reads_verified(tmp_path, tool, command):
+def test_an_honest_form_off_the_list_with_its_summary_is_no_check_shape(tmp_path, tool, command):
+    # 0.6.0 (R1), expectation change: a summary no longer wins these back; none is a check
+    # shape (a second statement, `bash -c`, a group), so each reads UNVERIFIED.
     output = ("found\n" if "found" in command else "a\nb\n" if "$f" in command else "") + _SUMMARY
+    assert no_check_shape(command, tool)
     verdicts, evidence_text = _verdicts(tmp_path, command, output, tool)
-    assert verdicts == [Verdict.VERIFIED], evidence_text
+    assert verdicts == [Verdict.UNVERIFIED], evidence_text
 
 
 # Forms on the closed list: each keeps VERIFIED with no summary.
@@ -244,16 +250,29 @@ _PLAIN_POWERSHELL = [
 ]
 
 
+# 0.6.0 (R1), expectation change: this list still names no reason, but only a call that is a
+# check shape keeps VERIFIED; a second statement, `||`, `time`, a quoted program name in
+# bash or a new line is no check shape, so those calls read UNVERIFIED (names: below).
 @pytest.mark.parametrize("command", _PLAIN_BASH)
-def test_a_plain_bash_sequence_keeps_its_verdict(tmp_path, command):
+def test_a_plain_bash_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path, command):
     assert _reason(command) is None
-    assert _verdicts(tmp_path, command)[0] == [Verdict.VERIFIED]
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    assert _verdicts(tmp_path, command)[0] == [expected]
 
 
 @pytest.mark.parametrize("command", _PLAIN_POWERSHELL)
-def test_a_plain_powershell_sequence_keeps_its_verdict(tmp_path, command):
+def test_a_plain_powershell_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path,
+                                                                                       command):
     assert _reason(command, _P) is None
-    assert _verdicts(tmp_path, command, tool=_P)[0] == [Verdict.VERIFIED]
+    expected = Verdict.UNVERIFIED if no_check_shape(command, _P) else Verdict.VERIFIED
+    assert _verdicts(tmp_path, command, tool=_P)[0] == [expected]
+
+
+def test_the_check_shapes_among_the_plain_sequences():
+    assert [c for c in _PLAIN_BASH if not no_check_shape(c)] == [_T, f"{_T} 2>&1", f"CI=1 {_T}"]
+    assert [c for c in _PLAIN_POWERSHELL if not no_check_shape(c, _P)] == [
+        _T, f"Set-Location src; {_T}", f"$env:CI = 'true'; {_T}",
+        "& \"C:/Program Files/Python314/python.exe\" -m pytest -q"]
 
 
 # Calls this closed list reads as above, which the safe-forms rule
@@ -407,7 +426,7 @@ def test_a_long_line_with_a_summary_is_read_in_linear_time(tmp_path):
     started = time.perf_counter()
     verdicts, _ = _verdicts(tmp_path, command, "found\n" + _SUMMARY)
     assert time.perf_counter() - started < 10
-    assert verdicts == [Verdict.VERIFIED]
+    assert verdicts == [Verdict.UNVERIFIED]  # 0.6.0 (R1): no check shape (expectation change)
 
 
 # The summary test's safe list (verify._stage_prints_no_summary): for a check off the
@@ -420,10 +439,13 @@ def test_a_long_line_with_a_summary_is_read_in_linear_time(tmp_path):
     (_P, f"if (Test-Path tests) {{ Write-Output found }}\n& {{ {_T} }}"),  # True or False only
     (_P, f"while ($false) {{ Start-Sleep 1 }}\n& {{ {_T} }}"),
 ])
-def test_a_form_that_cannot_print_a_summary_lets_it_count(tmp_path, tool, command):
+def test_a_form_that_cannot_print_a_summary_is_still_no_check_shape(tmp_path, tool, command):
     assert _reason(command, tool)
+    # 0.6.0 (R1), expectation change: the summary test still passes these, but none is a
+    # check shape (a second statement, a group), so each reads UNVERIFIED.
+    assert no_check_shape(command, tool)
     verdicts, evidence_text = _verdicts(tmp_path, command, _SUMMARY, tool)
-    assert verdicts == [Verdict.VERIFIED], evidence_text
+    assert verdicts == [Verdict.UNVERIFIED], evidence_text
 
 
 @pytest.mark.parametrize("tool,command", [

@@ -58,8 +58,9 @@ def test_a_write_in_a_later_call_before_another_kind_of_check_is_stale(tmp_path)
     ([(_T + " && ruff check .", _OUT)], Verdict.VERIFIED),
     # Was VERIFIED. SEC-675 (0.5.1): a script runner after the check may write.
     ([(_T + "; npm run lint", _OUT)], Verdict.STALE),
-    ([("ruff check --fix .; " + _T, _OUT)], Verdict.VERIFIED),
-    ([("echo x > app.py; " + _T, _OUT)], Verdict.VERIFIED),
+    # Were VERIFIED. 0.6.0 (R1), expectation change: two statements are no check shape.
+    ([("ruff check --fix .; " + _T, _OUT)], Verdict.UNVERIFIED),
+    ([("echo x > app.py; " + _T, _OUT)], Verdict.UNVERIFIED),
     ([(_T, "5 passed in 0.12s"), ("ruff check .", "All checks passed!")], Verdict.VERIFIED),
     ([(_T, "5 passed in 0.12s"), ("ruff check --fix .", "All checks passed!")], Verdict.STALE),
     ([(_T + " && ruff check . && " + _T, _OUT)], Verdict.VERIFIED),

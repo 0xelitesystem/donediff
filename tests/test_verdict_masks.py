@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli
 from donediff.evidence import CHECK_TYPES, check_types, masking
 from donediff.models import Verdict
@@ -188,8 +188,11 @@ def test_a_marker_from_another_statement_is_no_proof(tmp_path, command):
     "python -m pytest -q 2>&1 | tee log.txt | tail -3",
 ])
 def test_silent_statements_still_let_a_marker_verify(tmp_path, command):
+    # 0.6.0 (R1), expectation change: only `cd app && ...` is a check shape here; a second
+    # statement, `source`, `bash -c` and `tee` read UNVERIFIED.
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
-    assert finding.verdict is Verdict.VERIFIED
+    assert finding.verdict is expected
 
 
 # -- A filter is judged by what it is given, not its name -----
@@ -218,8 +221,11 @@ def test_a_filter_with_input_of_its_own_or_a_byte_cut_is_no_proof(
     "python -m pytest -q | Select-Object -Last 5",
 ])
 def test_line_cuts_still_verify(tmp_path, command):
+    # 0.6.0 (R1), expectation change: `cat` and a PowerShell filter in a Bash call are no
+    # check shape; bash `tail`/`head` line cuts still verify.
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
-    assert finding.verdict is Verdict.VERIFIED
+    assert finding.verdict is expected
 
 
 # -- Npm's if-present written another way --------------------

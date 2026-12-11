@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli
 from donediff.evidence import zero_exit_trap
 from donediff.models import Verdict
@@ -46,7 +46,9 @@ def test_a_trap_after_a_compound_keyword_is_seen(tmp_path, trap):
 ])
 def test_a_plain_checks_still_verify(tmp_path, command):
     assert not zero_exit_trap(command)
-    assert _verdict(tmp_path, command, "5 passed").verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: `&& echo ok` is no check shape (echo is no check).
+    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    assert _verdict(tmp_path, command, "5 passed").verdict is expected
 
 
 # -- A comment after the status exit keeps the status ----------
@@ -65,7 +67,9 @@ _STALE_STATUS_EXIT_WITH_A_TRAILING_COMMENT = frozenset({
 ])
 def test_status_exit_with_a_trailing_comment_verifies(tmp_path, command):
     assert _verdict(tmp_path, command, "5 passed").verdict is (
-        Verdict.STALE if command in _STALE_STATUS_EXIT_WITH_A_TRAILING_COMMENT else Verdict.VERIFIED)
+        Verdict.STALE if command in _STALE_STATUS_EXIT_WITH_A_TRAILING_COMMENT
+        # 0.6.0 (R1), expectation change: `; exit $?` and a comment are no check shape.
+        else Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED)
 
 
 def test_a_hash_glued_to_the_status_is_not_a_comment(tmp_path):

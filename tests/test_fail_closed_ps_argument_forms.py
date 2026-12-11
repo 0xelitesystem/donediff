@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, verify
 from donediff.models import ClaimType, Verdict
 
@@ -108,13 +108,19 @@ def test_an_already_caught_powershell_form_stays_stale(tmp_path, after):
     "python -m pytest tests/a.py -q",
 ])
 def test_a_powershell_run_with_literal_text_still_verifies(tmp_path, command):
-    assert _verdict(tmp_path, _P, [(command, _S)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: `(` `)` (even quoted) and an unquoted `,` in PowerShell
+    # are no check shape; quoted braces are.
+    expected = Verdict.UNVERIFIED if no_check_shape(command, _P) else Verdict.VERIFIED
+    assert _verdict(tmp_path, _P, [(command, _S)]) is expected
+    assert no_check_shape(command, _P) is ("(" in command or " a,b " in command)
 
 
 @pytest.mark.parametrize("stage", ["python -m pytest -k 'a'", "python -m pytest -k '(a or b)'",
                                    "python -m pytest -k abc.Replace('a','b')"])
 def test_literal_powershell_words_stay_plain(stage):
-    assert verify._plain_check_stage(stage)
+    # 0.6.0 (R2), expectation change: a later check is plain only when the check-shape table
+    # accepts it; `(` `)` are refused, quoted or not, so only the first stays plain.
+    assert verify._plain_check_stage(stage) is (stage == "python -m pytest -k 'a'")
     assert not verify.writes_as_it_runs(stage)
 
 
@@ -124,12 +130,17 @@ def test_literal_powershell_words_stay_plain(stage):
 @pytest.mark.parametrize("command", ["pytest tests/test_{api,cli}.py -q",   # V11
                                      "pytest -k '{a,b}' -q"])                # V12
 def test_a_brace_outside_a_flag_word_still_verifies(tmp_path, command):
-    assert _verdict(tmp_path, _B, [(command, _S)]) is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: an unquoted brace is no check shape (bash makes it
+    # two words the reading cannot see); a quoted one is literal and still verifies.
+    expected = Verdict.VERIFIED if "'" in command else Verdict.UNVERIFIED
+    assert no_check_shape(command) is (expected is Verdict.UNVERIFIED)
+    assert _verdict(tmp_path, _B, [(command, _S)]) is expected
 
 
 @pytest.mark.parametrize("stage", ["pytest tests/test_{api,cli}.py -q", "pytest -k '{a,b}' -q"])
 def test_a_brace_outside_a_flag_word_is_plain(stage):
-    assert verify._plain_check_stage(stage)
+    # 0.6.0 (R2), expectation change: only the quoted brace is a plain later check.
+    assert verify._plain_check_stage(stage) is ("'" in stage)
     assert not verify.writes_as_it_runs(stage)
 
 

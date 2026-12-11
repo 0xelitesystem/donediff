@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli, evidence
 from donediff.models import SHELL, ClaimType, Verdict
 from donediff.readers import CLINE, CODEX
@@ -91,8 +91,10 @@ def test_codex_bare_break_stays_unverified(tmp_path):
     assert _codex_verdict(tmp_path, ["bash", "-lc", _SH + "break; " + _T]) is Verdict.UNVERIFIED
 
 
-def test_codex_plain_call_without_shape_still_verified(tmp_path):
-    assert _codex_verdict(tmp_path, ["pwsh", "-Command", _PS + _T]) is Verdict.VERIFIED
+def test_codex_unwrapped_two_statements_are_no_check_shape(tmp_path):
+    # 0.6.0 (R1), expectation change: the unwrapped text holds two statements: UNVERIFIED.
+    assert no_check_shape(_PS + _T, "PowerShell")
+    assert _codex_verdict(tmp_path, ["pwsh", "-Command", _PS + _T]) is Verdict.UNVERIFIED
 
 
 @pytest.mark.parametrize("argv,shell", [

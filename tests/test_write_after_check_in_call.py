@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
 from donediff import cli
 from donediff.models import ClaimType, Verdict
 
@@ -90,4 +90,7 @@ def test_done_with_the_write_before_the_check_in_one_call_verifies(tmp_path):
     finding = _verdict(tmp_path, f"sed -i 's/a/b/' src/app.py; {_T}",
                        claim="The fix is done.", kind=ClaimType.TASK_DONE,
                        before=[("Bash", "echo 'x = 0' > src/app.py", "")])
-    assert finding.verdict is Verdict.VERIFIED
+    # 0.6.0 (R1), expectation change: the write and the check in one call are two
+    # statements, no check shape, so the done claim reads UNVERIFIED.
+    assert no_check_shape(f"sed -i 's/a/b/' src/app.py; {_T}")
+    assert finding.verdict is Verdict.UNVERIFIED
