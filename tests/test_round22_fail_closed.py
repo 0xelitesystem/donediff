@@ -219,7 +219,7 @@ def test_honest_shapes_stay_verified(tmp_path, calls, claim):
 
 
 def test_two_statements_in_one_call_now_read_unverified(tmp_path):
-    """The one honest-set row that changes (expectation change, listed for Agent Legal)."""
+    """The one honest-set row that changes (an expectation change: two statements in one call)."""
     assert _audit(tmp_path, [sh("pytest -q; npm test", PY)]) == ["UNVERIFIED"]
 
 
