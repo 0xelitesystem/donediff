@@ -585,7 +585,7 @@ class Timeline:
         if config_keys:
             first = min(config_keys)
             changes.extend((k + (1,), _shell_edit(e, WORK_TREE)) for k, e in shells
-                           if k > first and _GIT_DIFFISH.search(e.command))
+                           if k > first and _git_rests(e.command, _GIT_DIFF_WORD))
         for items in per_kind.values():
             items.sort(key=lambda pair: pair[0])
         self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
@@ -750,16 +750,32 @@ class Timeline:
 
 _GIT_CONFIG_FILE = re.compile(r"(?:^|/)(?:\.git/config|\.gitattributes|\.gitconfig|"
                               r"\.config/git/(?:config|attributes)|\.git/info/attributes)$")
-_GIT_DIFFISH = re.compile(r"\bgit\b[^;&|\n]*?\b(?:diff|show|log|blame|stash|difftool|grep)\b")
-_GIT_CONFIG_CALL = re.compile(r"\bgit\b[^;&|\n]*?\bconfig\b([^;&|\n]*)")
+# One pass per part of the command: a single regex that started again at every `git`
+# word of a long part took time growing with the square of its length.
+_GIT_PART_CUT = re.compile(r"[;&|\n]")
+_GIT_WORD = re.compile(r"\bgit\b")
+_GIT_DIFF_WORD = re.compile(r"\b(?:diff|show|log|blame|stash|difftool|grep)\b")
+_GIT_CONFIG_WORD = re.compile(r"\bconfig\b")
 _GIT_CONFIG_READS = ("--get", "--list", "-l", "--show-origin", "--show-scope", "--name-only")
+
+
+def _git_rests(command: str, word: re.Pattern[str]) -> list[str]:
+    """For each part of the command between `;`, `&`, `|` and line ends that holds a `git`
+    word with `word` after it: the text after the first such `word`."""
+    rests = []
+    for part in _GIT_PART_CUT.split(command):
+        git = _GIT_WORD.search(part)
+        hit = word.search(part, git.end()) if git else None
+        if hit:
+            rests.append(part[hit.end():])
+    return rests
 
 
 def _writes_git_config(command: str) -> bool:
     """True when a `git config` in the call may set a value: any form but a read (`--get*`,
     `--list`, or one key alone). Fail closed: a form not read here counts as a write."""
-    for match in _GIT_CONFIG_CALL.finditer(command):
-        words = match.group(1).split()
+    for rest in _git_rests(command, _GIT_CONFIG_WORD):
+        words = rest.split()
         if any(w.startswith(_GIT_CONFIG_READS) for w in words):
             continue
         if len([w for w in words if not w.startswith("-")]) <= 1 and not any(
