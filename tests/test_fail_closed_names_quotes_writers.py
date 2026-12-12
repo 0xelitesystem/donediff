@@ -119,7 +119,7 @@ def test_a_check_that_writes_after_the_run_makes_it_stale(tmp_path, calls):
     assert _verdict(tmp_path, _B, calls) is not Verdict.VERIFIED
 
 
-@pytest.mark.parametrize("after", ["pytest -q", "mypy .", "ruff check .", "ruff format --check .",
+@pytest.mark.parametrize("after", ["pytest -q", "mypy .", "ruff check --no-fix .", "ruff format --check .",
                                    "tsc --noEmit", "git status"])
 def test_a_check_that_writes_nothing_keeps_the_verdict(tmp_path, after):
     assert _verdict(tmp_path, _B, [(_T, _S), (after, "")]) is Verdict.VERIFIED

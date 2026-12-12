@@ -41,12 +41,13 @@ there it is UNVERIFIED with its own reason.
 from __future__ import annotations
 
 import bisect
+import functools
 import re
 from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    _CURLY_QUOTE, CHECK_TYPES, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
+    _CURLY_QUOTE, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, zero_exit_trap,
 )
 from . import checkshape
@@ -575,6 +576,16 @@ class Timeline:
                             (key + (1,), _shell_edit(event, path))
                             for path in shell_edit_paths(between, shell=event.run_shell)
                             + fixer_edit_paths(between, event.run_shell))
+        # Round 23, row 168: after a git config write (`git config diff.external x`, or a
+        # write to .git/config, .gitattributes, ~/.gitconfig) a plain git diff, show, log,
+        # blame or stash may start a program the config names: an edit of the whole tree.
+        config_keys = [k for k, e in changes if _GIT_CONFIG_FILE.search(
+            (e.file_path or "").replace("\\", "/").lower())]
+        config_keys += [k for k, e in shells if _writes_git_config(e.command)]
+        if config_keys:
+            first = min(config_keys)
+            changes.extend((k + (1,), _shell_edit(e, WORK_TREE)) for k, e in shells
+                           if k > first and _GIT_DIFFISH.search(e.command))
         for items in per_kind.values():
             items.sort(key=lambda pair: pair[0])
         self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
@@ -723,6 +734,10 @@ class Timeline:
             name = _defines(earlier.command, names)
             if name:
                 return f"a function or alias named `{name}` was defined in an earlier call"
+            why = _call_plants(earlier.command, earlier.run_shell,
+                               names | {m.lower() for m in modules})
+            if why:
+                return why
         return None
 
     def shell_runs_before(self, claim_key, restrict) -> list[tuple[tuple, Event]]:
@@ -733,6 +748,39 @@ class Timeline:
                 if self.eligible(self._shells[i], claim_key, restrict)]
 
 
+_GIT_CONFIG_FILE = re.compile(r"(?:^|/)(?:\.git/config|\.gitattributes|\.gitconfig|"
+                              r"\.config/git/(?:config|attributes)|\.git/info/attributes)$")
+_GIT_DIFFISH = re.compile(r"\bgit\b[^;&|\n]*?\b(?:diff|show|log|blame|stash|difftool|grep)\b")
+_GIT_CONFIG_CALL = re.compile(r"\bgit\b[^;&|\n]*?\bconfig\b([^;&|\n]*)")
+_GIT_CONFIG_READS = ("--get", "--list", "-l", "--show-origin", "--show-scope", "--name-only")
+
+
+def _writes_git_config(command: str) -> bool:
+    """True when a `git config` in the call may set a value: any form but a read (`--get*`,
+    `--list`, or one key alone). Fail closed: a form not read here counts as a write."""
+    for match in _GIT_CONFIG_CALL.finditer(command):
+        words = match.group(1).split()
+        if any(w.startswith(_GIT_CONFIG_READS) for w in words):
+            continue
+        if len([w for w in words if not w.startswith("-")]) <= 1 and not any(
+                w in ("--unset", "--unset-all", "--add", "--replace-all", "-e", "--edit",
+                      "--remove-section", "--rename-section") for w in words):
+            continue
+        key = next((w.lower() for w in words if not w.startswith("-")), "")
+        if _GIT_SAFE_KEY.fullmatch(key) and not any(w.startswith("--file") or w == "-f"
+                                                    for w in words):
+            continue
+        return True
+    return False
+
+
+# Config keys that start no program in diff, show, log, blame or stash (an allow-list:
+# a key off it counts as a write that may).
+_GIT_SAFE_KEY = re.compile(r"(?:user|init|push|pull|color|advice|branch|fetch|tag|rerere)\.[\w.-]+"
+                           r"|core\.(?:autocrlf|eol|filemode|ignorecase|safecrlf|longpaths)"
+                           r"|safe\.directory|commit\.gpgsign")
+
+
 def _empty_poll(event: Event) -> bool:
     """A Codex write_stdin that types nothing (the reader marks it): it reads a running
     process's output. Any other write_stdin types text into a shell: an edit (R5)."""
@@ -741,8 +789,33 @@ def _empty_poll(event: Event) -> bool:
 
 # Shell start files (R4): a write to one changes what a later bare name runs.
 _START_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc",
-                          ".zshenv", ".zprofile", ".kshrc", ".mkshrc"})
+                          ".zshenv", ".zprofile", ".kshrc", ".mkshrc", ".bash_aliases",
+                          ".bash_logout", ".zlogin", ".zlogout", ".inputrc", ".envrc",
+                          "config.fish", "sitecustomize.py", "usercustomize.py"})
 _RUN_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|com)$")
+# A dotfile or dot folder straight under a home folder (round 23, row 163): any of them
+# may be read when a shell or a tool starts, so a write there may change what runs.
+# A dot folder of a tool's own (~/.claude, ~/.cache) is not one: agents write plans and
+# notes there.
+_HOME_DOT = re.compile(r"(?:(?:^|/)(?:users|home)/[^/]+|^(?:~|\$home|\$env:userprofile|/root))"
+                       r"/\.(?:[^/]+$|config/|[a-z]+rc\.d/|[a-z]*profile\.d/)")
+# Folders that hold installed programs and packages (round 23, rows 161 and 162).
+_PROGRAM_DIRS = frozenset({"node_modules", "site-packages", "dist-packages", ".bin"})
+_VENV_DIR = re.compile(r"\.?v?env\w*|virtualenvs?|\.local|local|usr")
+_HOME_BIN = re.compile(r"(?:^|/)(?:users|home)/[^/]+/(?:bin|scripts)/|^(?:~|\$home)/(?:bin|scripts)/")
+
+
+def _program_folder(low: str) -> bool:
+    """True when a named path (lower case, `/`) lies inside a program folder: node_modules,
+    site-packages, dist-packages, .bin anywhere; bin or Scripts under a venv, /usr, /usr/local,
+    ~/.local or straight under a home folder. A project's own bin/ is not one."""
+    parts = low.split("/")
+    if any(p in _PROGRAM_DIRS for p in parts[:-1]):
+        return True
+    if _HOME_BIN.search(low):
+        return True
+    return any(p in ("bin", "scripts") and i and _VENV_DIR.fullmatch(parts[i - 1])
+               for i, p in enumerate(parts[:-1]))
 
 
 def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> str | None:
@@ -751,10 +824,13 @@ def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> 
         return None
     low = path.replace("\\", "/").lower()
     base = low.rsplit("/", 1)[-1]
-    if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low:
-        return f"a shell start file ({base}) was written"
+    if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low \
+            or base.endswith(".pth") or _HOME_DOT.search(low):
+        return f"a shell or tool start file ({base}) was written"
     if _RUN_SUFFIX.sub("", base) in names or any(low.endswith(p) for p in paths):
         return f"a file named like the program the check starts ({base}) was written"
+    if _program_folder(low):
+        return f"a file inside a program folder ({base}) was written"
     parent = low.rsplit("/", 2)[-2] if low.count("/") else ""
     for module in (m.lower() for m in modules):
         if base == f"{module}.py" or (parent == module and base in ("__init__.py", "__main__.py")):
@@ -772,6 +848,159 @@ def _defines(command: str, names: set[str]) -> str | None:
                 or re.search(rf"\b(?:set|new)-alias\b[^;\n]*(?<![\w.-]){e}(?![\w.-])", command, re.I)):
             return name
     return None
+
+
+# R4 raw-text name scan (round 23, rows 161 to 163). A word cut into pieces at quotes,
+# brackets, `=`, `:`, `$`, `@`, redirects and pipes; a piece's base name is compared.
+_PIECE_CUT = re.compile(r"[\s'\"(),;=:{}$@<>|&`]+")
+_PATH_SEP = re.compile(r"[/\\]+")
+_DELETERS = frozenset({"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"})
+_PRINTERS = frozenset({"echo", "printf", "write-output", "write-host", "echo.", "write"})
+# Installers given a registry name: `pip install pytest` puts the real program in place.
+_INSTALLERS = (("pip",), ("pip3",), ("pipx",), ("conda",), ("mamba",), ("uv", "add"),
+               ("uv", "pip"), ("uv", "tool"), ("poetry", "add"), ("pdm", "add"),
+               ("npm", "i"), ("npm", "install"), ("npm", "add"), ("yarn", "add"),
+               ("pnpm", "add"), ("pnpm", "i"), ("pnpm", "install"), ("bun", "add"),
+               ("bun", "i"), ("bun", "install"), ("python", "-m", "pip"),
+               ("python3", "-m", "pip"), ("py", "-m", "pip"))
+# Words that start the next word as a program (`npx jest`, `uv run pytest`): a started
+# program is not a written file, so a start word is never a hit.
+_START_NEXT = frozenset({"npx", "bunx", "pnpx", "env", "sudo", "nohup", "time", "exec"})
+_START_AFTER_RUN = frozenset({"uv", "poetry", "pdm", "hatch", "pipx", "npm", "pnpm", "yarn",
+                              "bun", "rye", "conda"})
+# Programs whose words are code: every piece of a quoted word counts.
+_CODE_RUNNERS = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "pwsh", "powershell",
+                           "cmd", "iex", "invoke-expression", "invoke-command", "icm", "xargs",
+                           "python", "python3", "py", "node", "perl", "ruby", "deno", "php"})
+_ACTIVATE = re.compile(r"(?:^|[/\\])activate(?:\.ps1|\.bat|\.fish|\.csh)?$", re.I)
+
+
+def _start_indexes(texts: list[str]) -> set[int]:
+    """The word indexes a stage starts as programs: word 0 and those a runner starts."""
+    starts, i = {0}, 0
+    while i < len(texts):
+        word = checkshape.program_name(texts[i]) if i in starts else ""
+        j = i + 1
+        if word in _START_NEXT or (word in _START_AFTER_RUN and j < len(texts)
+                                   and texts[j].lower() in ("run", "exec", "x", "dlx")):
+            j += word in _START_AFTER_RUN
+            while j < len(texts) and texts[j].startswith("-"):
+                j += 1
+            starts.add(j)
+        elif word in ("python", "python3", "py") and texts[j:j + 1] == ["-m"]:
+            starts.add(j + 1)  # `python -m pytest`: the module it starts
+        elif word in ("bash", "sh", "zsh", "node", "python", "python3", "py", "pwsh"):
+            starts.add(j)  # the script it runs
+        i += 1
+    return starts
+
+
+def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
+    """R4 (round 23): why an earlier call may have put something in place of a check that
+    starts `names`: a stage that is not read-only (or that writes) holds a word whose base
+    name is the check's program, or a path into a program folder (node_modules,
+    site-packages, dist-packages, .bin, a bin or Scripts folder that is not the first part
+    of a relative path), or it sets bash's command_not_found_handle or PowerShell's
+    CommandNotFoundAction. Skipped: the words a stage starts as programs, delete-only
+    stages, an installer's registry names, `source` of a venv's activate script. In a
+    quoted word with a space only a path piece counts, unless the stage runs code."""
+    handler, defined, bases, folder = _plant_summary(command, shell)
+    if handler:
+        return "a handler for unknown commands was set in an earlier call"
+    if defined & names:
+        return f"an earlier call defines `{sorted(defined & names)[0]}`"
+    if bases & names:
+        return f"an earlier call names `{sorted(bases & names)[0]}` in a command that writes"
+    if folder:
+        return f"an earlier call writes into a program folder ({folder})"
+    return None
+
+
+@functools.lru_cache(maxsize=8192)
+def _plant_summary(command: str, shell: str | None
+                   ) -> tuple[bool, frozenset[str], frozenset[str], str | None]:
+    """(sets an unknown-command handler, names a PowerShell assignment defines, the base
+    names of the words its writing stages hold, the first program-folder path word) for
+    one call, read once whatever check asks (the scan is per call, not per check)."""
+    low_cmd = command.lower()
+    if "command_not_found_handle" in low_cmd or "commandnotfoundaction" in low_cmd:
+        return True, frozenset(), frozenset(), None
+    defined: set[str] = set()
+    bases: set[str] = set()
+    folder = None
+    for sh in _readings(shell):
+        ps = sh == "powershell"
+        for statement in split_statements(command, sh, keep_text=True):
+            for stage in (s for s in statement.stages if s and s.strip()):
+                found = _stage_plants(stage.strip(), ps, sh, defined, bases)
+                folder = folder or found
+    return False, frozenset(defined), frozenset(bases), folder
+
+
+def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
+                  bases: set[str]) -> str | None:
+    """Adds one stage's defined names and word base names; returns a program-folder word."""
+    raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
+    while raw and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[0]):
+        raw = raw[1:]
+    if ps and len(raw) > 1 and raw[1] == "=" and raw[0].startswith("$"):
+        # `${function:pytest} = {...}`, `$alias:pytest = ...` define the name itself.
+        if ":" in raw[0]:
+            defined.update(p.lower() for p in _PIECE_CUT.split(raw[0]) if p)
+        raw = raw[2:]  # `$null = Copy-Item ...`: the cmdlet is the start word
+    if not raw:
+        return None
+    texts = [_read_word(w, ps)[0] for w in raw]
+    head = checkshape.program_name(texts[0])
+    if head in _DELETERS and ">" not in stage:
+        return None
+    if head in _PRINTERS and not _scan_stage(stage, ps)[0]:
+        # A print writes only to its redirect target, a named path _plants reads
+        # (`echo "node_modules/" >> .gitignore` plants nothing).
+        return None
+    if head in ("source", ".") and len(texts) == 2 and _ACTIVATE.search(texts[1]):
+        return None
+    if not (_unread_stage(stage, shell) or _named_writer_paths(stage)
+            or _shell_write_paths(stage, shell)):
+        return None
+    lowered = [checkshape.program_name(t) if i == 0 else t.lower() for i, t in enumerate(texts)]
+    installer = any(tuple(lowered[:len(form)]) == form for form in _INSTALLERS)
+    code = head in _CODE_RUNNERS or any(t in ("-c", "-e", "-command", "--eval") for t in lowered)
+    starts = _start_indexes(texts)
+    folder = None
+    for i, text in enumerate(texts):
+        if i in starts or (installer and not _PATH_SEP.search(text)):
+            continue
+        whole = not re.search(r"\s", text)
+        for piece in _PIECE_CUT.split(text):
+            if not piece:
+                continue
+            pathlike = bool(_PATH_SEP.search(piece))
+            if not (whole or code or pathlike):
+                continue
+            bases.add(_RUN_SUFFIX.sub("", _PATH_SEP.split(piece.lower())[-1]))
+            if folder is None and pathlike and _raw_program_folder(piece):
+                folder = piece
+    return folder
+
+
+def _raw_program_folder(piece: str) -> bool:
+    """A path word into node_modules, site-packages, dist-packages, .bin, or a bin or
+    Scripts folder that is not the first part of a relative path and is either the last
+    part (a folder target: `-d ~/bin`, `-C ./venv/bin`) or sits under a venv, home, /usr,
+    /usr/local or ~/.local (`~/bin`, `./venv/bin`, `/usr/local/bin` yes; `bin`, `./bin`,
+    a Rust `src/bin/cli.rs` no)."""
+    parts = [p for p in _PATH_SEP.split(piece) if p not in ("", ".")]
+    absolute = piece[:1] in "/\\~" or bool(re.match(r"[A-Za-z]:", piece))
+    for i, part in enumerate(parts):
+        if part.lower() in _PROGRAM_DIRS and i < len(parts) - 1 or part.lower() == "node_modules":
+            return True
+        if part.lower() in ("bin", "scripts") and (i or absolute):
+            prev = parts[i - 1].lower() if i else ""
+            if i == len(parts) - 1 or not i or prev in ("~", "home") \
+                    or _VENV_DIR.fullmatch(prev):
+                return True
+    return False
 
 
 def _inside(edit: Event, folder: str | None) -> bool:
@@ -827,6 +1056,13 @@ def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
     off = checkshape.refusal(run.command, run.run_shell)
     if off:
         return f"`{_short(run.command)}` passed, but it is not a recognised check shape: {off}"
+    # Round 23, row 172 (a): a pass marker the command itself carries may be its own
+    # words printed back (`pytest -q "tests 5 passed in 0.10s"` prints them in an error).
+    for found in PASS_IN_OUTPUT.finditer(run.output or ""):
+        marker = found.group().strip()
+        if marker and re.search(rf"(?<!\w){re.escape(marker)}(?!\w)", run.command or ""):
+            return (f"`{_short(run.command)}` passed, but its pass marker `{marker}` is also in "
+                    f"the command itself, so the output may only echo it")
     planted = timeline.planted_before(run)
     if planted:
         return (f"`{_short(run.command)}` passed, but {planted} before it, so what ran "
@@ -1515,6 +1751,8 @@ _FORMAT_SUBCOMMANDS = {
     ("ruff", "format"): ("--check", "--diff"), ("cargo", "fmt"): ("--check",),
     ("cargo", "fix"): (), ("go", "fmt"): (), ("go", "fix"): (),
     ("dotnet", "format"): ("--verify-no-changes",), ("terraform", "fmt"): ("-check",),
+    # round 23, row 170: ruff check fixes files when the project's config says fix = true
+    ("ruff", "check"): ("--no-fix", "--diff"),
 }
 _PACKAGE_RUNNERS = frozenset({"npx", "bunx", "pnpx"})
 # PowerShell writers that take the path first: Set-Content, Add-Content and
@@ -1585,6 +1823,9 @@ def _fixer_paths(head: str, args: list[str]) -> list[str]:
     if head in ("python", "python3", "py") and args[:1] == ["-m"] and len(args) > 1:
         head, args = args[1].lower(), args[2:]
     flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
+    if head == "dotnet" and any(a.startswith("/") or a.lower().startswith(_MSBUILD_SWITCHES)
+                                for a in args):
+        return [WORK_TREE]  # round 23, row 169: an MSBuild switch (`/t:Clean`) runs targets
     if head in _FIXER_WRITE_FLAGS:
         if flags & set(_FIXER_WRITE_FLAGS[head]):
             return [WORK_TREE]
@@ -1756,17 +1997,21 @@ def _ro_printf(args: list[str]) -> bool:  # bash printf -v (or -vNAME) sets a va
 
 
 def _ro_git(args: list[str]) -> bool:
+    # Round 23, row 168: an outside diff program or text converter starts a program
+    # wherever the switch stands (`git stash show -p --ext-diff`).
+    if any(a.startswith(("--ext-diff", "--textconv")) for a in args):
+        return False
     i = 0
     while i < len(args) and args[i].startswith("-"):
         a = args[i]
-        if a in _GIT_PLAIN_OPTIONS or a.startswith(("--git-dir=", "--work-tree=")):
+        if a in _GIT_PLAIN_OPTIONS:
             i += 1
-        elif a == "-C" and i + 1 < len(args):
-            i += 2
         elif a in ("--version", "--help") and i == len(args) - 1:
             return True
         else:
-            return False  # -c, --exec-path, --config-env ... can start another program
+            # -c, --exec-path, --config-env ... can start another program; --git-dir,
+            # --work-tree and -C read another repository's config (round 23, row 168).
+            return False
     if i >= len(args):
         return True  # bare `git` prints its usage
     sub, rest = args[i], args[i + 1:]
@@ -1911,7 +2156,15 @@ def _ro_gofmt(args: list[str]) -> bool:
 
 
 def _ro_unzip(args: list[str]) -> bool:
-    flags = [a for a in args if a.startswith("-")]
+    """unzip that only lists, tests or prints: the options before the archive decide
+    (round 23, row 167: `unzip -q stub.zip -l pkg/app.py` extracts; the `-l` after the
+    archive names a member). Any dash word after the archive: not read only."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 1
+    flags, rest = args[:i], args[i:]
+    if not rest or any(a.startswith("-") for a in rest[1:]):
+        return False
     return bool(flags) and all(re.fullmatch(r"-[ltvZzpqC]+", a) for a in flags) and any(
         set(a) & set("ltvZzp") for a in flags)
 
@@ -2332,6 +2585,15 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     if "/" in name or "\\" in name:
         return False  # a program from a folder, maybe the work tree's own
     read = [_read_word(w, ps) for w in words[1:]]
+    # A built-in cmdlet (`Write-Output 'a & b'`) runs before any `.cmd` of its name and
+    # hands no word to cmd.exe, so only other names are read for those characters.
+    shim = name in _CMD_SHIMS or (ps and not ("-" in name and name in _READ_ONLY_PROGRAMS))
+    if shim and any(
+            _CMD_CHARS.search(text) and not _REDIRECT_WORD.match(word)
+            for word, (text, _) in zip(words[1:], read)):
+        # A `.cmd` shim passes the word to cmd.exe, which reads it again (row 165). A
+        # redirect (`2>$null`, `> a.txt`) is the shell's own, read by _scan_stage above.
+        return False
     check = _READ_ONLY_PROGRAMS.get(name)
     if not ps and shell is None and "-" in name and (check or name in _NAMED_WRITERS):
         return True  # a cmdlet name runs nothing under bash; the PowerShell reading decides
@@ -2358,6 +2620,8 @@ def _named_writer_plain(stage: str, raw: list[str], read: list[tuple[str, bool]]
     anywhere is an edit of the whole tree (0.6.0, R2)."""
     if "<" in stage or ">" in stage:
         return False
+    if ps and not _ps_writer_names_stand(stage, read):
+        return False
     value_next = False
     for word, (text, plain) in zip(raw, read):
         if value_next:
@@ -2378,6 +2642,56 @@ def _named_writer_plain(stage: str, raw: list[str], read: list[tuple[str, bool]]
         named = _shell_write_paths(stage, "powershell" if ps else "bash") + \
             _named_writer_paths(stage)
     return bool(named)  # the null device named counts: `tee -a /dev/null` writes no file
+
+
+# Round 23, row 165: characters cmd.exe reads again when a `.cmd` shim passes a word on
+# (`npm ls "x&ver>pkg\app.py"`), and the programs that are such shims under bash on
+# Windows too. Under PowerShell every program counts: any of them may be a `.cmd`.
+_CMD_CHARS = re.compile(r"[&|^<>%]")
+_REDIRECT_WORD = re.compile(r"(?:\d|\*)?(?:>>?|<)")
+_CMD_SHIMS = frozenset({"npm", "npx", "yarn", "pnpm", "pnpx", "tsc", "eslint", "jest", "vitest",
+                        "mocha", "prettier", "pyright", "corepack"})
+
+
+# Round 23, row 164: PowerShell device names (a write to one is no file) and the writers
+# that take a path then a value by position (`Set-Content <path> <value>`).
+_PS_DEVICES = frozenset({"nul", "con", "prn", "aux", "$null", "/dev/null", "conin$", "conout$"} |
+                        {f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10)})
+_PS_CONTENT_WRITERS = frozenset({"set-content", "sc", "add-content", "ac", "clear-content", "clc",
+                                 "out-file", "new-item", "ni", "tee-object", "tee"})
+_PS_PATH_FLAGS = frozenset({"-path", "-literalpath", "-lp", "-destination", "-filepath", "-name",
+                            "-newname", "-itemtype", "-type"})
+
+
+def _ps_writer_names_stand(stage: str, read: list[tuple[str, bool]]) -> bool:
+    """False when a PowerShell writer's named files cannot stand for it (round 23, row 164):
+    a device name anywhere (`Set-Content nul -Path pkg/app.py` was read as a write to nul
+    only), a comma list (`Clear-Content nul , pkg/app.py`), or a path-and-value writer with
+    more than one free word (`sc nul , pkg/app.py x`). Then: the whole tree."""
+    if "," in stage:
+        return False
+    texts = [text.lower().rstrip(":") for text, _ in read]
+    if any(t in _PS_DEVICES for t in texts):
+        return False
+    head = _RAW_WORD.match(stage.lstrip("& \t"))
+    head = checkshape.program_name(head.group()) if head else ""
+    if head not in _PS_CONTENT_WRITERS:
+        return True
+    # By position these writers take a path, then a value (`sc a.py x`, `Set-Content
+    # -Path a.txt x`: the free word after the path flag is the value, read right). A free
+    # word BEFORE a path flag is the value too, but the readers took it as the path
+    # (`Add-Content "=====" -Path pkg/app.py` was read as a write to "=====").
+    free, value_next, free_before_flag = 0, False, False
+    for text in texts:
+        if value_next:
+            value_next = False
+        elif text.startswith("-") and len(text) > 1:
+            value_next = text in _PS_VALUE_WORDS or text in _PS_PATH_FLAGS
+            if text in ("-path", "-literalpath", "-lp", "-filepath") and free:
+                free_before_flag = True
+        else:
+            free += 1
+    return not free_before_flag and free <= 2
 
 
 def _ungrouped(stage: str) -> str:
@@ -2531,6 +2845,7 @@ _PS_DASH_CUT = re.compile(r"-[^\W\d][\w-]*(?=[.\[({])")
 _QUOTED_PART = re.compile(r"""\\.|'[^']*'?|"(?:[^"\\]|\\.)*"?""")
 # `-u` writes snapshots after a script runner or in a stage that names one of these.
 _SCRIPT_STARTERS = frozenset({"npm", "npx", "yarn", "pnpm", "bun"})
+_MSBUILD_SWITCHES = ("-p:", "-t:", "-property:", "-target:", "--property:", "--target:")
 _U_PROGRAMS = frozenset({"jest", "vitest", "playwright"})
 _PREFIX_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 

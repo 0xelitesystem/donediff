@@ -59,6 +59,7 @@ class Spec:
     operand_needed: bool = False  # at least one operand (a Maven goal, a Gradle task)
     need: frozenset = frozenset()  # at least one of these flags must be given
     lint_tail: bool = False  # `-- -D LINT ...` after the flags (cargo clippy)
+    no_slash: bool = False  # an operand starting `/` is a switch (MSBuild `/t:Clean`): refused
 
 
 def _s(*words: str) -> frozenset:
@@ -102,7 +103,10 @@ _FLAKE8 = Spec(bools=_s("--count", "--statistics", "--show-source", "-q"),
                values=_v("--max-line-length", "--select", "--ignore", "--extend-ignore", "--exclude",
                          "--extend-exclude", "--max-complexity"))
 _PYLINT = Spec(bools=_s("-E", "--errors-only"),
-               values={**_v("--disable", "--enable", "--output-format", "--fail-under"),
+               values={**_v("--disable", "--enable", "--fail-under"),
+                       # round 23, row 166: `text:pkg/app.py` writes the report to that file
+                       "--output-format": _s("text", "parseable", "colorized", "json", "json2",
+                                             "msvs"),
                        **_v("-j", "--jobs", kind=NUM), "--score": _s("y", "n", "yes", "no")})
 _PYRIGHT = Spec(bools=_s("--warnings", "--outputjson"),
                 values={**_v("-p", "--project", "--pythonversion"), "--level": _s("error", "warning")})
@@ -110,7 +114,10 @@ _TSC = Spec(bools=_s("--noEmit", "--pretty", "--strict", "--skipLibCheck", "-b",
             values=_v("-p", "--project"), operands=False, need=_s("--noEmit", "-b", "--build"))
 _ESLINT = Spec(bools=_s("--quiet", "--cache", "--no-warn-ignored", "--report-unused-disable-directives",
                         "--fix-dry-run", "--no-error-on-unmatched-pattern"),
-               values={**_v("--ext", "--format", "-f"), "--max-warnings": NUM})
+               values={**_v("--ext"), "--max-warnings": NUM,
+                       # a format that is a path is a module eslint loads and runs
+                       **{f: _s("stylish", "compact", "json", "json-with-metadata", "unix",
+                                "visualstudio", "junit", "checkstyle", "tap") for f in ("--format", "-f")}})
 _JEST = Spec(bools=_s("--ci", "--runInBand", "-i", "--coverage", "--silent", "--verbose",
                       "--detectOpenHandles", "--forceExit", "--no-cache", "--colors", "--bail"),
              values={**_v("-t", "--testNamePattern", "--testPathPattern", "--maxWorkers",
@@ -148,7 +155,8 @@ _RSPEC = Spec(bools=_s("--fail-fast"), values=_v("--format", "-f", "--tag", "-t"
 _PHPUNIT = Spec(bools=_s("--testdox", "--stop-on-failure", "--no-coverage"),
                 values={**_v("--filter", "--testsuite"), "--colors": _s("auto", "never", "always")})
 _DOTNET = Spec(bools=_s("--no-restore", "--no-build", "--nologo"),
-               values=_v("-c", "--configuration", "-v", "--verbosity", "--filter", "-f", "--framework"))
+               values=_v("-c", "--configuration", "-v", "--verbosity", "--filter", "-f", "--framework"),
+               no_slash=True)  # round 23, row 169: `/t:Clean`, `/p:VSTestNoBuild=true`
 _MVN = Spec(bools=_s("-q", "-B", "--batch-mode", "-am", "-o", "-e", "-U", "--no-transfer-progress", "-ntp"),
             values=_v("-pl", "-T"),
             operand_set=_s("clean", "test", "package", "compile", "install", "verify"), operand_needed=True)
@@ -309,12 +317,14 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
         raise Refused("`;` (two statements)")
     if tokens and tokens[-1] in ("|", "&&"):
         raise Refused(f"`{tokens[-1]}` at the end")
-    if "|" in tokens:
+    cut = "|" in tokens
+    if cut:
         at = tokens.index("|")
         tail = tokens[at + 1:]
         if not _lines_ok(tail, sh):
-            raise Refused("a pipe (only a line cut: `| tail -n N` or `| head -n N` in bash, "
-                          "`| Select-Object -Last N` or `-First N` in PowerShell)")
+            raise Refused("a pipe (only a last-lines cut: `| tail -n N` in bash, "
+                          "`| Select-Object -Last N` in PowerShell, after a runner that ends "
+                          "with one summary line)")
         tokens = tokens[:at]
     parts: list[list] = [[]]
     for t in tokens:
@@ -327,23 +337,39 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
             part.pop()
         if not part or any(not isinstance(t, _Word) and t != "&" for t in part):
             raise Refused("an empty part or a misplaced operator")
+    if cut:
+        # Round 23, row 172 (c): only a runner whose last lines are one whole-run summary
+        # keeps that summary under a last-lines cut (go and cargo print one line per package
+        # or binary: `go test ./... | tail -3` hides a failing package above).
+        words = [t.text for t in parts[-1] if isinstance(t, _Word)]
+        started: list[str] = []
+        modules: list[str] = []
+        _program_words(words, started, modules)
+        if not {program_name(w) for w in started + modules} & _SUMMARY_LAST:
+            raise Refused("a line cut after a runner that does not end with one summary line")
     return parts
 
 
 def _lines_ok(tail: list, sh: str) -> bool:
-    """True for one line cut after the pipe: bash `tail`/`head` with a line count, PowerShell
-    `Select-Object -Last N` or `-First N`. Nothing else, and no quoted word."""
+    """True for one last-lines cut after the pipe: bash `tail` with a line count, PowerShell
+    `Select-Object -Last N`. Nothing else, and no quoted word. A first-lines cut (`head`,
+    `-First`) is refused (round 23, row 172 (b)): it drops the summary, and under PowerShell
+    it stops the program early, which hid its exit code in a real run."""
     words = [t.text for t in tail if isinstance(t, _Word) and not t.quoted]
     if len(words) != len(tail) or not words:
         return False
-    if sh == "bash" and words[0] in ("tail", "head"):
+    if sh == "bash" and words[0] == "tail":
         rest = words[1:]
         return (len(rest) == 1 and bool(_LINES_ONE.match(rest[0]))) or (
             len(rest) == 2 and rest[0] in ("-n", "--lines") and bool(_LINES_N.match(rest[1])))
     if sh == "powershell" and words[0].lower() == "select-object":
-        return (len(words) == 3 and words[1].lower() in ("-last", "-first")
+        return (len(words) == 3 and words[1].lower() == "-last"
                 and bool(_DIGITS.match(words[2])))
     return False
+
+
+# Runners whose last output lines are one whole-run summary (round 23, row 172 (c)).
+_SUMMARY_LAST = frozenset({"pytest", "py.test", "mypy", "ruff", "jest", "vitest"})
 
 
 def _check_part(part: list, sh: str) -> bool:
@@ -442,6 +468,8 @@ def _args(spec: Spec, args: list[str], what: str) -> None:
                 i += 1
             else:
                 raise Refused(f"the flag `{w[:40]}` for `{what}`")
+        elif spec.no_slash and w.startswith("/"):
+            raise Refused(f"the switch `{w[:40]}` for `{what}`")
         elif spec.operand_set is not None:
             if w.split(":")[-1] not in spec.operand_set:
                 raise Refused(f"`{w[:40]}` is not a task in the table for `{what}`")

@@ -11,12 +11,12 @@
     "bytes": 0,
     "seconds": 0.0
   },
-  "score": 67,
-  "grade": "D",
+  "score": 30,
+  "grade": "F",
   "counts": {
-    "verified": 1,
+    "verified": 0,
     "stale": 1,
-    "unverified": 0,
+    "unverified": 1,
     "contradicted": 0
   },
   "claims": [
@@ -25,8 +25,8 @@
       "quote": "all 900 tests pass",
       "sentence": "The build is clean and all 900 tests pass.",
       "detail": "",
-      "verdict": "verified",
-      "evidence": "`cd /work/app && npm test 2>&1 | tail -3` succeeded (exit 0, exit code hidden by a pipe, output shows a pass) [in workflow wf_fx-001, agent b1build (build and test)]",
+      "verdict": "unverified",
+      "evidence": "`cd /work/app && npm test 2>&1 | tail -3` passed, but it is not a recognised check shape: a line cut after a runner that does not end with one summary line [in workflow wf_fx-001, agent b1build (build and test)]",
       "claim_event": 1,
       "evidence_event": null,
       "evidence_source": "workflow wf_fx-001, agent b1build (build and test)",

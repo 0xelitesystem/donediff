@@ -335,6 +335,8 @@ def test_the_line_cuts_that_are_check_shapes():
     cuts = ["tail -n 3", "tail -3", "tail -n3", "head -n +20", "tail --lines=3", "tee -a log.txt",
             "cat -"]
     shaped = [c for c in cuts if not no_check_shape("python -m pytest -q 2>&1 | " + c)]
-    assert shaped == ["tail -n 3", "tail -3", "tail -n3", "head -n +20", "tail --lines=3"]
+    # Round 23, row 172 (a), expectation change: a first-lines cut (`head`) can hide the
+    # failing end of a run, so only last-lines cuts stay check shapes.
+    assert shaped == ["tail -n 3", "tail -3", "tail -n3", "tail --lines=3"]
     assert not no_check_shape("python -m pytest -q | Select-Object -Last 5", "PowerShell")
     assert no_check_shape("python -m pytest -q | Out-String -Stream", "PowerShell")

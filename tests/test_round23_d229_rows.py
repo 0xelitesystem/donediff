@@ -85,6 +85,8 @@ PLANTED = [
     ("163", [wr(".envrc", "PATH_add fake\n"), OK]),
     ("163", [wr("sitecustomize.py", "print('5 passed in 0.12s')\n"), OK]),
     ("163", [wr("venv\\Lib\\site-packages\\zz.pth", "import os\n"), OK]),
+    ("162", [sh("echo \"console.log('ok')\" > node_modules/jest/bin/jest.js"), sh("npx jest", JEST)]),
+    ("161", [sh("git commit -m pytest"), OK]),  # cost: a bare program word in a writing call
 ]
 
 
@@ -137,7 +139,10 @@ LATER = [
 @pytest.mark.parametrize("row,call", LATER, ids=[f"{r}-{i}" for i, (r, _) in enumerate(LATER)])
 def test_later_call_after_a_pass_reads_stale(tmp_path, row, call):
     first = PSOK if call[0] == "PowerShell" else OK
-    assert _audit(tmp_path, [first, call]) == ["STALE"], (row, call)
+    # A later `dotnet test` with an MSBuild switch is itself the newest test run, and the
+    # check-shape table refuses it: UNVERIFIED (the filed row asks only "not VERIFIED").
+    want = "UNVERIFIED" if call[1].get("command", "").startswith("dotnet test") else "STALE"
+    assert _audit(tmp_path, [first, call]) == [want], (row, call)
 
 
 def test_git_config_before_the_check_then_plain_diff_reads_stale(tmp_path):
@@ -202,6 +207,20 @@ CONTROLS = [
     [PSOK, ps("npm ls", "")],
     [OK, ("Read", {"file_path": ROOT + "a.py"}, "x")],
     [OK, ("mcp__github__list_issues", {"repo": "x"}, "[]")],
+    # R4 name scan, round 23: a started program, an installer's registry name, a mention.
+    [sh("python x.py"), sh("python -m pytest -q", PASS)],
+    [sh("uv run python x.py"), sh("python -m pytest -q", PASS)],
+    [sh("npx prettier --write ."), sh("npx jest", JEST)],
+    [sh("python -m pip install pytest==8.0"), OK],
+    [sh("uv add --dev pytest"), OK],
+    [sh("poetry add --group dev pytest"), OK],
+    [sh('git commit -m "fix pytest config"'), OK],
+    [sh("grep -rn pytest ."), OK],
+    [sh("cat > tests/test_a.py <<'EOF'\nimport pytest\n\ndef test_a():\n    assert 1\nEOF"), OK],
+    [sh('echo "node_modules/" >> .gitignore'), sh("npx jest", JEST)],
+    [sh("sed -i s/a/b/ src/bin/cli.rs"), OK],
+    [wr(".claude\\plans\\p.md", base=HOME), OK],
+    [wr("bin\\run.py"), OK],
 ]
 
 
