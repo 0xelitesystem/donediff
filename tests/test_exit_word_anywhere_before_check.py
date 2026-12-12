@@ -124,6 +124,24 @@ _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK = frozenset({
 })
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_NO_CHECK_SHAPE_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT = frozenset({
+    ('f() { echo; }; f; python -m pytest -q', 'Bash'),
+    ('exec 2>&1; python -m pytest -q', 'Bash'),
+    ('exec >/dev/null; python -m pytest -q', 'Bash'),
+    ('for x in a b; do break; done; python -m pytest -q', 'Bash'),
+    ('while true; do break; done; python -m pytest -q', 'Bash'),
+    ('foreach ($x in 1,2) { break }; python -m pytest -q', 'PowerShell'),
+    ('while ($true) { break }; python -m pytest -q', 'PowerShell'),
+    ('do { break } while ($true); python -m pytest -q', 'PowerShell'),
+    ('switch (1) { 1 { Write-Output x } }; python -m pytest -q', 'PowerShell'),
+    ('switch (1) { 1 { break } }; python -m pytest -q', 'PowerShell'),
+    ("switch -regex ('a') { 'a' { break } }; python -m pytest -q", 'PowerShell'),
+    (':outer foreach ($x in 1,2) { break }; python -m pytest -q', 'PowerShell'),
+    ('foreach ($x in 1,2) {\n  break\n}\npython -m pytest -q', 'PowerShell'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     ("pytest -q", "Bash"),
     (_T, "Bash"),
@@ -146,7 +164,7 @@ def test_a_check_after_a_loop_break_or_exec_redirect_keeps_its_verdict(tmp_path,
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT
         | _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK
-        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
+        or (command, tool) in _NO_CHECK_SHAPE_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

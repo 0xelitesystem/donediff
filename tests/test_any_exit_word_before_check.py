@@ -94,6 +94,17 @@ _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
 })
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_NO_CHECK_SHAPE_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
+    ('f() { echo; }; f; python -m pytest -q', 'Bash'),
+    ("echo 'exit 0'; python -m pytest -q", 'Bash'),
+    ("Write-Output 'return here'; python -m pytest -q", 'PowerShell'),
+    ('exec 2>&1; python -m pytest -q', 'Bash'),
+    ('for x in a b; do break; done; python -m pytest -q', 'Bash'),
+    ('foreach ($x in 1,2) { break }; python -m pytest -q', 'PowerShell'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (_T, "Bash"),
     (_T, "PowerShell"),
@@ -109,7 +120,7 @@ _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
 def test_a_check_with_no_exit_word_before_it_keeps_its_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT
-        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
+        or (command, tool) in _NO_CHECK_SHAPE_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

@@ -76,6 +76,13 @@ def test_a_hash_inside_a_word_or_quotes_stays_text(command, stages):
     assert _stages(command) == stages
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_REAL_CHECK_NEXT_TO_A_HASH_KEEPS_ITS_VERDICT = frozenset({
+    '# run the tests\npython -m pytest -q',
+    'python -m pytest -q # all of them',
+})
+
+
 @pytest.mark.parametrize("command", [
     f"# run the tests\n{_T}",
     f"{_T} # all of them",
@@ -83,7 +90,7 @@ def test_a_hash_inside_a_word_or_quotes_stays_text(command, stages):
 def test_a_real_check_next_to_a_hash_keeps_its_verdict(tmp_path, command):
     # 0.6.0 (R1), expectation change: a `#` outside quotes (a comment, a new line) is no
     # check shape, so these read UNVERIFIED.
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_REAL_CHECK_NEXT_TO_A_HASH_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command).verdict is expected
 
 

@@ -51,6 +51,12 @@ def test_a_name_off_the_allow_list_caps_the_check(tmp_path, tool, command):
     assert _verdict(tmp_path, tool, [(command, _S)]) is not Verdict.VERIFIED
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_AN_ALLOW_LISTED_NAME_KEEPS_THE_VERDICT = frozenset({
+    ('export CI=1; python -m pytest -q', 'Bash'),
+})
+
+
 @pytest.mark.parametrize("tool, command", [
     (_B, "CI=1 " + _T),
     (_B, "export CI=1; " + _T),
@@ -60,7 +66,7 @@ def test_a_name_off_the_allow_list_caps_the_check(tmp_path, tool, command):
 ])
 def test_an_allow_listed_name_keeps_the_verdict(tmp_path, tool, command):
     # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_AN_ALLOW_LISTED_NAME_KEEPS_THE_VERDICT else Verdict.VERIFIED
     assert _verdict(tmp_path, tool, [(command, _S)]) is expected
 
 

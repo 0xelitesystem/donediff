@@ -96,6 +96,12 @@ def test_a_powershell_wrapper_script_is_split_by_powershell_rules():
 
 # -- kept --
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_THESE_RUNS_STILL_VERIFY = frozenset({
+    ('python -m pytest -k "a\\"b" -q', 'Bash'),
+})
+
+
 @pytest.mark.parametrize("tool, command, output", [
     ("Bash", 'python -m pytest -k "a\\"b" -q', _S),
     ("Bash", "python -m pytest -q | tail -1", _S),
@@ -103,6 +109,6 @@ def test_a_powershell_wrapper_script_is_split_by_powershell_rules():
 ])
 def test_these_runs_still_verify(tmp_path, tool, command, output):
     # 0.6.0 (R1), expectation change: a backslash escape in bash is no check shape.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_THESE_RUNS_STILL_VERIFY else Verdict.VERIFIED
     assert _verdict(tmp_path, tool, [(command, output)]) is expected
     assert no_check_shape(command, tool) is ("\\" in command)

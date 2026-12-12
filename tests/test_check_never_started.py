@@ -83,6 +83,16 @@ def test_skipped_powershell_check_with_no_summary_is_unverified(tmp_path, comman
     assert "may not have run" in finding.evidence
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_SKIPPED_CHECK_WITH_ITS_OWN_SUMMARY_COUNTS_AS_RUN = frozenset({
+    'if false; then python -m pytest -q; fi',
+    'false && python -m pytest -q',
+    'true || python -m pytest -q',
+    'exit 0; python -m pytest -q',
+    'if [ -d tests ]; then python -m pytest -q; fi',
+})
+
+
 @pytest.mark.parametrize("command", [
     f"if false; then {_T}; fi",
     f"false && {_T}",
@@ -94,7 +104,7 @@ def test_skipped_powershell_check_with_no_summary_is_unverified(tmp_path, comman
 def test_skipped_check_with_its_own_summary_counts_as_run(tmp_path, command):
     # 0.6.0 (R1), expectation change: only `cd src && ...` is a check shape; `if`, `||`, a
     # second statement and `false &&` (no check program) read UNVERIFIED, summary or not.
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_SKIPPED_CHECK_WITH_ITS_OWN_SUMMARY_COUNTS_AS_RUN else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY).verdict is expected
 
 

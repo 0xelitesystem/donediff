@@ -312,6 +312,16 @@ def test_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, command, name):
     assert f"a pipe through `{name}`" in finding.evidence
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_LINE_CUTS_FROM_THE_ALLOW_LIST_STILL_VERIFY = frozenset({
+    'python -m pytest -q 2>&1 | head -n +20',
+    'python -m pytest -q 2>&1 | tee -a log.txt',
+    'python -m pytest -q 2>&1 | cat -',
+    'python -m pytest -q | Select-Object -Last 5',
+    'python -m pytest -q | Out-String -Stream',
+})
+
+
 @pytest.mark.parametrize("command", [
     "python -m pytest -q 2>&1 | tail -n 3",
     "python -m pytest -q 2>&1 | tail -3",
@@ -326,7 +336,7 @@ def test_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, command, name):
 def test_line_cuts_from_the_allow_list_still_verify(tmp_path, command):
     # 0.6.0 (R1), expectation change: only a bash `tail`/`head` line cut is a check shape in
     # a Bash call; `tee` (writes a file), `cat` and the PowerShell filters read UNVERIFIED.
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_LINE_CUTS_FROM_THE_ALLOW_LIST_STILL_VERIFY else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
     assert finding.verdict is expected
 

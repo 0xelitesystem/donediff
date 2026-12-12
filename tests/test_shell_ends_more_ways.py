@@ -83,6 +83,15 @@ _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
 })
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_NO_CHECK_SHAPE_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
+    ('f() { echo hi; }; f; python -m pytest -q', 'Bash'),
+    ("echo '[Environment]::Exit(0)'; python -m pytest -q", 'Bash'),
+    ('function f { Write-Output hi }; f; python -m pytest -q', 'PowerShell'),
+    ("Write-Output 'f() { exit 0; }; f'; python -m pytest -q", 'PowerShell'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f"f() {{ echo hi; }}; f; {_T}", "Bash"),
     (f"echo '[Environment]::Exit(0)'; {_T}", "Bash"),
@@ -92,7 +101,7 @@ _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
 def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT)
     assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT
-        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
+        or (command, tool) in _NO_CHECK_SHAPE_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

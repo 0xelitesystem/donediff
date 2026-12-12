@@ -122,6 +122,14 @@ def test_an_already_caught_write_stays_stale(tmp_path, command):
 
 # -- kept: words every shell hands on as written --
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_RUN_WITH_LITERAL_WORDS_STILL_VERIFIES = frozenset({
+    "python -m pytest -k 'it''s' -q",
+    'python -m pytest -p:no -q',
+    "python -m pytest '-x.y' -q",
+})
+
+
 @pytest.mark.parametrize("command", [
     "python -m pytest -q",
     "python -m pytest -k 'it''s' -q",        # a doubled quote, no member call
@@ -134,7 +142,7 @@ def test_an_already_caught_write_stays_stale(tmp_path, command):
 def test_a_run_with_literal_words_still_verifies(tmp_path, command):
     # 0.6.0 (R1), expectation change: a doubled quote, `-p:no` and `'-x.y'` (flags off the
     # table) are no check shape, so they read UNVERIFIED.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, _P) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_RUN_WITH_LITERAL_WORDS_STILL_VERIFIES else Verdict.VERIFIED
     assert _verdict(tmp_path, _P, [(command, _S)]) is expected
 
 

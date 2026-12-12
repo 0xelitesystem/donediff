@@ -455,6 +455,12 @@ def test_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
     assert finding.verdict is Verdict.UNVERIFIED
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_VERBATIM_FILTER_PASS_MARKER_STILL_VERIFIES = frozenset({
+    'python -m pytest -q | Select-Object -Last 3',
+})
+
+
 @pytest.mark.parametrize("command", [
     "python -m pytest -q | tail -3",
     "python -m pytest -q | Select-Object -Last 3",
@@ -462,7 +468,7 @@ def test_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
 def test_verbatim_filter_pass_marker_still_verifies(tmp_path, command):
     (finding,) = _audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
     # 0.6.0 (R1), expectation change: a PowerShell filter in a Bash call is no check shape.
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_VERBATIM_FILTER_PASS_MARKER_STILL_VERIFIES else Verdict.VERIFIED
     assert finding.verdict is expected
 
 

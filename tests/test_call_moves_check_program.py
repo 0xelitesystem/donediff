@@ -93,6 +93,17 @@ def test_the_path_change_is_named(command):
     assert why == "the call can change where `python` is found"
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
+    ('echo $PATH; python -m pytest -q', 'Bash'),
+    ("echo 'PATH=x'; python -m pytest -q", 'Bash'),
+    ('path=src/app.py; python -m pytest -q', 'Bash'),
+    ('PATH=b:$PATH ./venv/bin/python -m pytest -q', 'Bash'),
+    ('Get-Item function:python; python -m pytest -q', 'PowerShell'),
+    ("Write-Output '$env:PATH = 1'; python -m pytest -q", 'PowerShell'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f"echo $PATH; {_T}", "Bash"),
     (f"echo 'PATH=x'; {_T}", "Bash"),
@@ -104,7 +115,7 @@ def test_the_path_change_is_named(command):
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is expected
 
 

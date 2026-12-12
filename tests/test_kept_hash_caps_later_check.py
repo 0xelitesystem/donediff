@@ -77,6 +77,16 @@ _KEPT = [
 ]
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_CHECK_NOT_AFTER_A_KEPT_HASH_KEEPS_ITS_VERDICT = frozenset({
+    "Write-Output '5 passed in 0.12s'; python -m pytest -q -k a#b",
+    "Write-Output '5 passed in 0.12s'; Write-Output x#\npython -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; Write-Output 'x#'; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; Write-Output ${a#b}; python -m pytest -q",
+    "Write-Output '5 passed in 0.12s'; python -m pytest -q",
+})
+
+
 @pytest.mark.parametrize("name, command", _KEPT, ids=[r[0] for r in _KEPT])
 def test_a_check_not_after_a_kept_hash_keeps_its_verdict(tmp_path, name, command):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
@@ -84,7 +94,7 @@ def test_a_check_not_after_a_kept_hash_keeps_its_verdict(tmp_path, name, command
     # of forms that always start a check, and another command printed the summary.
     assert _verdict(tmp_path, command) is (
         Verdict.UNVERIFIED if name == "hash in a braced name"
-        or no_check_shape(command)  # 0.6.0 (R1), expectation change: two statements
+        or command in _UNVERIFIED_A_CHECK_NOT_AFTER_A_KEPT_HASH_KEEPS_ITS_VERDICT  # 0.6.0 (R1), expectation change: two statements
         else Verdict.VERIFIED)
 
 

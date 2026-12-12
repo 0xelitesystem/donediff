@@ -76,10 +76,20 @@ _UNVERIFIED_PLAIN_WORDS_STILL_VERIFIED = frozenset({
 })
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_NO_CHECK_SHAPE_PLAIN_WORDS_STILL_VERIFIED = frozenset({
+    'echo \'5 passed in 0.12s\'; cd "$DIR"; python -m pytest -q',
+    '"$VENV/bin/python" -m pytest -q',
+    "echo '5 passed in 0.12s'; echo 'alias q=x'; python -m pytest -q",
+    "echo '5 passed in 0.12s'; case x in x ) echo y;; esac; python -m pytest -q",
+    "echo '5 passed in 0.12s'; time -p echo y; python -m pytest -q",
+})
+
+
 @pytest.mark.parametrize("tool,command", _GREEN)
 def test_plain_words_still_verified(tmp_path, tool, command):
     assert _verdict(tmp_path, command, tool) is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_WORDS_STILL_VERIFIED
-        or no_check_shape(command, tool)  # 0.6.0 (R1), expectation change
+        or command in _NO_CHECK_SHAPE_PLAIN_WORDS_STILL_VERIFIED  # 0.6.0 (R1), expectation change
         else Verdict.VERIFIED)
 
 

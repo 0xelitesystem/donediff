@@ -100,6 +100,13 @@ def test_an_already_caught_powershell_form_stays_stale(tmp_path, after):
 
 # -- kept plain: literal text PowerShell passes as written --
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_POWERSHELL_RUN_WITH_LITERAL_TEXT_STILL_VERIFIES = frozenset({
+    "python -m pytest -k '(a or b)' -q",
+    'python -m pytest -k a,b -q',
+})
+
+
 @pytest.mark.parametrize("command", [
     "python -m pytest -q",
     "python -m pytest -k '(a or b)' -q",     # S18 quoted grouping text is literal
@@ -110,7 +117,7 @@ def test_an_already_caught_powershell_form_stays_stale(tmp_path, after):
 def test_a_powershell_run_with_literal_text_still_verifies(tmp_path, command):
     # 0.6.0 (R1), expectation change: `(` `)` (even quoted) and an unquoted `,` in PowerShell
     # are no check shape; quoted braces are.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, _P) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_POWERSHELL_RUN_WITH_LITERAL_TEXT_STILL_VERIFIES else Verdict.VERIFIED
     assert _verdict(tmp_path, _P, [(command, _S)]) is expected
     assert no_check_shape(command, _P) is ("(" in command or " a,b " in command)
 

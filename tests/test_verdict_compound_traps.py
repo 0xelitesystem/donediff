@@ -40,6 +40,12 @@ def test_a_trap_after_a_compound_keyword_is_seen(tmp_path, trap):
     assert _verdict(tmp_path, command, "5 passed").verdict is Verdict.UNVERIFIED
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_PLAIN_CHECKS_STILL_VERIFY = frozenset({
+    'python -m pytest -q && echo ok',
+})
+
+
 @pytest.mark.parametrize("command", [
     "python -m pytest -q && echo ok",
     "python -m pytest -q",
@@ -47,7 +53,7 @@ def test_a_trap_after_a_compound_keyword_is_seen(tmp_path, trap):
 def test_a_plain_checks_still_verify(tmp_path, command):
     assert not zero_exit_trap(command)
     # 0.6.0 (R1), expectation change: `&& echo ok` is no check shape (echo is no check).
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_CHECKS_STILL_VERIFY else Verdict.VERIFIED
     assert _verdict(tmp_path, command, "5 passed").verdict is expected
 
 
@@ -56,6 +62,14 @@ def test_a_plain_checks_still_verify(tmp_path, command):
 # Was VERIFIED: `exit ${PIPESTATUS[0]}` after the check is not on the read-only
 # list of commands that cannot write a file (`exit $?` is), so the run is stale.
 _STALE_STATUS_EXIT_WITH_A_TRAILING_COMMENT = frozenset({
+    "python -m pytest -q | tee log; exit ${PIPESTATUS[0]} # keep the check's status",
+})
+
+
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_STATUS_EXIT_WITH_A_TRAILING_COMMENT_VERIFIES = frozenset({
+    'python -m pytest -q; exit $?  # done',
+    'python -m pytest -q; exit $?   #',
     "python -m pytest -q | tee log; exit ${PIPESTATUS[0]} # keep the check's status",
 })
 
@@ -69,7 +83,7 @@ def test_status_exit_with_a_trailing_comment_verifies(tmp_path, command):
     assert _verdict(tmp_path, command, "5 passed").verdict is (
         Verdict.STALE if command in _STALE_STATUS_EXIT_WITH_A_TRAILING_COMMENT
         # 0.6.0 (R1), expectation change: `; exit $?` and a comment are no check shape.
-        else Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED)
+        else Verdict.UNVERIFIED if command in _UNVERIFIED_STATUS_EXIT_WITH_A_TRAILING_COMMENT_VERIFIES else Verdict.VERIFIED)
 
 
 def test_a_hash_glued_to_the_status_is_not_a_comment(tmp_path):

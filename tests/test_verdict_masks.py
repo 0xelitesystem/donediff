@@ -179,6 +179,16 @@ def test_a_marker_from_another_statement_is_no_proof(tmp_path, command):
     assert "masked_exit_code" in signals
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_SILENT_STATEMENTS_STILL_LET_A_MARKER_VERIFY = frozenset({
+    'export CI=1; python -m pytest -q 2>&1 | tail -3',
+    'CI=1; python -m pytest -q 2>&1 | tail -3',
+    'source .venv/bin/activate && python -m pytest -q 2>&1 | tail -3',
+    'bash -c "python -m pytest -q | tail -3"',
+    'python -m pytest -q 2>&1 | tee log.txt | tail -3',
+})
+
+
 @pytest.mark.parametrize("command", [
     "cd app && python -m pytest -q 2>&1 | tail -3",
     "export CI=1; python -m pytest -q 2>&1 | tail -3",
@@ -190,7 +200,7 @@ def test_a_marker_from_another_statement_is_no_proof(tmp_path, command):
 def test_silent_statements_still_let_a_marker_verify(tmp_path, command):
     # 0.6.0 (R1), expectation change: only `cd app && ...` is a check shape here; a second
     # statement, `source`, `bash -c` and `tee` read UNVERIFIED.
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_SILENT_STATEMENTS_STILL_LET_A_MARKER_VERIFY else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
     assert finding.verdict is expected
 
@@ -213,6 +223,14 @@ def test_a_filter_with_input_of_its_own_or_a_byte_cut_is_no_proof(
     assert f"a pipe through `{name}`" in finding.evidence
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_LINE_CUTS_STILL_VERIFY = frozenset({
+    'python -m pytest -q 2>&1 | head -n +20',
+    'python -m pytest -q 2>&1 | cat -',
+    'python -m pytest -q | Select-Object -Last 5',
+})
+
+
 @pytest.mark.parametrize("command", [
     "python -m pytest -q 2>&1 | tail -n 3",
     "python -m pytest -q 2>&1 | tail --lines=3",
@@ -223,7 +241,7 @@ def test_a_filter_with_input_of_its_own_or_a_byte_cut_is_no_proof(
 def test_line_cuts_still_verify(tmp_path, command):
     # 0.6.0 (R1), expectation change: `cat` and a PowerShell filter in a Bash call are no
     # check shape; bash `tail`/`head` line cuts still verify.
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_LINE_CUTS_STILL_VERIFY else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
     assert finding.verdict is expected
 

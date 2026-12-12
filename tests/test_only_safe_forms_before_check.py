@@ -211,13 +211,60 @@ _SAFE = [
 ]
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_SAFE_FORM_NAMES_NOTHING_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
+    ("echo '5 passed in 0.12s'; git status; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; ./tools/prep.sh; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; FOO=1; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; test -d pkg; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; [ -f setup.py ]; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; true; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; false; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; : ; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; pwd; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; printf '%s\\n' x; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; printf -- '-v %s' x; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; export CI=1 LANG=C; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set -e; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set -euo pipefail; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set -x -o pipefail; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set +e; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set +eux; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set -o errexit -o nounset; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; set +o errexit; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; unset CI DEBUG; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; [[ -d build ]]; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; X='5 passed'; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; time ! false; python -m pytest -q", 'Bash'),
+    ('source .venv/bin/activate && python -m pytest -q', 'Bash'),
+    ('. venv/Scripts/activate; python -m pytest -q', 'Bash'),
+    ("echo '5 passed in 0.12s'; echo x > out.txt; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; cd ${HOME}/pkg; python -m pytest -q", 'Bash'),
+    ("Write-Output '5 passed in 0.12s'; Set-Location pkg; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Write-Host x; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Test-Path pkg; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Get-ChildItem pkg; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; $env:PYTHONIOENCODING = 'utf-8'; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Remove-Item -Recurse -Force build; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Copy-Item a.txt b.txt; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; New-Item -ItemType Directory out; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Set-Content -Path out.txt -Value x; python -m pytest -q", 'PowerShell'),
+    ("Write-Output '5 passed in 0.12s'; Start-Sleep 1; python -m pytest -q", 'PowerShell'),
+    ("echo '5 passed in 0.12s'; rm -rf build; python -m pytest -q", 'Bash'),
+    ("echo '5 passed in 0.12s'; mkdir -p out; python -m pytest -q", 'Bash'),
+    ("Write-Output '5 passed in 0.12s'; git.exe status; python -m pytest -q", 'PowerShell'),
+})
+
+
 @pytest.mark.parametrize("name, command, tool", _SAFE, ids=[r[0] for r in _SAFE])
 def test_a_safe_form_names_nothing_and_only_a_check_shape_verifies(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
     # 0.6.0 (R1), expectation change: this rule still names nothing, but only a call that is a
     # check shape keeps VERIFIED; a safe form as its own statement is a second statement,
     # which is no check shape, so the call reads UNVERIFIED (the names: next test).
-    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_SAFE_FORM_NAMES_NOTHING_AND_ONLY_A_CHECK_SHAPE_VERIFIES else Verdict.VERIFIED
     assert _verdict(tmp_path, command, tool) is expected
 
 

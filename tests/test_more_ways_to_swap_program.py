@@ -90,6 +90,14 @@ def test_the_swap_is_seen(command):
     assert evidence.redefined_check(command)
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
+    ('Get-Item function:global:python; python -m pytest -q', 'PowerShell'),
+    ('Copy-Item a.txt b.txt; python -m pytest -q', 'PowerShell'),
+    ("echo 'python() { x; }'; python -m pytest -q", 'Bash'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (_T, "Bash"),
     (_T, "PowerShell"),
@@ -102,7 +110,7 @@ def test_the_swap_is_seen(command):
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command) is None
     # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, tool=tool).verdict is expected
 
 

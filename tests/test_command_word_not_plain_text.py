@@ -59,6 +59,15 @@ def test_the_rewritten_word_is_seen(command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
+    ('cd "$DIR"; python -m pytest -q', 'Bash'),
+    ('"$VENV/bin/python" -m pytest -q', 'Bash'),
+    ('DIR=src; cd $DIR; python -m pytest -q', 'Bash'),
+    ("echo 'alias q=x'; python -m pytest -q", 'Bash'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f'cd "$DIR"; {_T}', "Bash"),
     ('"$VENV/bin/python" -m pytest -q', "Bash"),
@@ -71,7 +80,7 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
                                   powershell=tool == "PowerShell") is None
     # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
-    expected = Verdict.UNVERIFIED if no_check_shape(command, tool) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is expected
 
 

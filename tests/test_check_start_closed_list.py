@@ -250,21 +250,62 @@ _PLAIN_POWERSHELL = [
 ]
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
+    'set +e; python -m pytest -q',
+    'set -o errexit -o nounset; python -m pytest -q',
+    'cd src; python -m pytest -q',
+    'cd src\npython -m pytest -q',
+    'python -m pytest -q && echo done',
+    'python -m pytest -q || exit 1',
+    'python -m pytest -q; exit $?',
+    'export CI=1; python -m pytest -q',
+    'unset CI; python -m pytest -q',
+    'set -e; python -m pytest -q',
+    'set -euo pipefail; python -m pytest -q',
+    'set -eux\npython -m pytest -q',
+    'set -o pipefail; python -m pytest -q',
+    '[ -d tests ] && echo yes; python -m pytest -q',
+    'test -d tests || echo no; python -m pytest -q',
+    '[[ -d tests ]] && echo yes; python -m pytest -q',
+    'echo start; python -m pytest -q',
+    "printf 'a\\n'; python -m pytest -q",
+    'pwd; python -m pytest -q',
+    'time python -m pytest -q',
+    'git status --short; python -m pytest -q',
+    'npm start & python -m pytest -q',
+    "echo '{ ( ) } `x` <<EOF'; python -m pytest -q",
+    'echo ${HOME}; python -m pytest -q',
+    "python -m pytest -q -k 'a or (b)'",
+    'cat <<< x; python -m pytest -q',
+    '"C:/Program Files/Python314/python.exe" -m pytest -q',
+    '2>/dev/null cd src; python -m pytest -q',
+})
+
+
 # 0.6.0 (R1), expectation change: this list still names no reason, but only a call that is a
 # check shape keeps VERIFIED; a second statement, `||`, `time`, a quoted program name in
 # bash or a new line is no check shape, so those calls read UNVERIFIED (names: below).
 @pytest.mark.parametrize("command", _PLAIN_BASH)
 def test_a_plain_bash_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path, command):
     assert _reason(command) is None
-    expected = Verdict.UNVERIFIED if no_check_shape(command) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES else Verdict.VERIFIED
     assert _verdicts(tmp_path, command)[0] == [expected]
+
+
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_UNVERIFIED_A_PLAIN_POWERSHELL_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
+    'cd src\npython -m pytest -q',
+    '$env:CI="1"\npython -m pytest -q',
+    'Write-Output start; python -m pytest -q',
+})
 
 
 @pytest.mark.parametrize("command", _PLAIN_POWERSHELL)
 def test_a_plain_powershell_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path,
                                                                                        command):
     assert _reason(command, _P) is None
-    expected = Verdict.UNVERIFIED if no_check_shape(command, _P) else Verdict.VERIFIED
+    expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_POWERSHELL_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES else Verdict.VERIFIED
     assert _verdicts(tmp_path, command, tool=_P)[0] == [expected]
 
 

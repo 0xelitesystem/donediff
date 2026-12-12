@@ -103,6 +103,23 @@ _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
 })
 
 
+# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+_NO_CHECK_SHAPE_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
+    ('cd "$DIR"; python -m pytest -q', 'Bash'),
+    ('"$VENV/bin/python" -m pytest -q', 'Bash'),
+    ("echo 'alias q=x'; python -m pytest -q", 'Bash'),
+    ('if [ -f x ]; then :; fi; python -m pytest -q', 'Bash'),
+    ('[ -d build ] || mkdir build; python -m pytest -q', 'Bash'),
+    ('[[ -d build ]] || mkdir build; python -m pytest -q', 'Bash'),
+    ('case x in x) echo x;; esac; python -m pytest -q', 'Bash'),
+    ('>/dev/null echo x; python -m pytest -q', 'Bash'),
+    ('CI=1 >/dev/null echo x; python -m pytest -q', 'Bash'),
+    ('while false; do :; done; python -m pytest -q', 'Bash'),
+    ('if ($true) { Write-Output x }; python -m pytest -q', 'PowerShell'),
+    ("if ($ok) { 'yes' } else { 'no' }; python -m pytest -q", 'PowerShell'),
+})
+
+
 @pytest.mark.parametrize("command, tool", [
     (f'cd "$DIR"; {_T}', "Bash"),
     ('"$VENV/bin/python" -m pytest -q', "Bash"),
@@ -122,7 +139,7 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
                                   powershell=tool == "PowerShell") is None) is (command not in _REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT)
     assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
                     tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT
-        or no_check_shape((_PS if tool == "PowerShell" else _SH) + command, tool)  # 0.6.0 (R1)
+        or (command, tool) in _NO_CHECK_SHAPE_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT  # 0.6.0 (R1)
         else Verdict.VERIFIED)
 
 
