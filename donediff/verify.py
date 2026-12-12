@@ -1113,9 +1113,12 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                                    lambda stage: kind in stage_types(stage))
             outside = (" (an edit outside the folder the check ran in counts too)"
                        if folder and any(not _inside(e, folder) for e in edits_after) else "")
+            way_out = (_RUFF_WAY_OUT if any(e.file_path == WORK_TREE
+                                            and _plain_ruff_check(e.command, e.run_shell)
+                                            for e in edits_after) else "")
             return _found(claim, ctx, Verdict.STALE,
-                          f"`{_short(run.command)}` passed, but {listed} "
-                          f"edited afterwards with no re-run before the claim{outside}", run)
+                          f"`{_short(run.command)}` passed, but {listed} edited afterwards "
+                          f"with no re-run before the claim{outside}{way_out}", run)
         doubt = _shape_doubt(timeline, run)
         if doubt:
             return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
@@ -1809,8 +1812,9 @@ def _joined(folder: str, name: str) -> str:
     return folder.rstrip("\\/") + sep + name
 
 
-def _fixer_paths(head: str, args: list[str]) -> list[str]:
-    """WORK_TREE for a formatter or fixer run that rewrites files, else []."""
+def _program_and_args(head: str, args: list[str]) -> tuple[str, list[str]]:
+    """The program a runner word starts, and its words (`yarn exec x`, `pnpm dlx x`,
+    `bun x x`, `npx x`, `python -m x`); else `head` and `args` as given."""
     if head in _RUNNER_SUBCOMMANDS and args:
         if args[0].lower() in _RUNNER_SUBCOMMANDS[head]:
             args = args[1:]
@@ -1822,6 +1826,12 @@ def _fixer_paths(head: str, args: list[str]) -> list[str]:
         head, args = args[0].lower(), args[1:]
     if head in ("python", "python3", "py") and args[:1] == ["-m"] and len(args) > 1:
         head, args = args[1].lower(), args[2:]
+    return head, args
+
+
+def _fixer_paths(head: str, args: list[str]) -> list[str]:
+    """WORK_TREE for a formatter or fixer run that rewrites files, else []."""
+    head, args = _program_and_args(head, args)
     flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
     if head == "dotnet" and any(a.startswith("/") or a.lower().startswith(_MSBUILD_SWITCHES)
                                 for a in args):
@@ -2821,6 +2831,29 @@ def fixer_edit_paths(command: str, shell: str | None = None) -> list[str]:
             if words and _fixer_paths(words[0].lower(), words[1:]) or _run_writes(stage):
                 return [WORK_TREE]
     return []
+
+
+# Round 23, row 170: `ruff check` fixes files when the project's config says fix = true. A
+# finding made STALE by a plain one says how to keep the pass.
+_RUFF_FIX_WORDS = frozenset({"--no-fix", "--diff", "--fix", "--fix-only"})
+_RUFF_WAY_OUT = (" (`ruff check` without `--no-fix` may fix files: add `--no-fix`, "
+                 "or lint before the tests)")
+
+
+def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
+    """True when a stage of `command` is `ruff check` with no fix word (--no-fix, --diff,
+    --fix, --fix-only): a run that fixes files only when the project's config says so."""
+    for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
+        for stage in (s for s in statement.stages if s):
+            words = command_words(normalize_stage(stage))
+            if not words:
+                continue
+            head, args = _program_and_args(words[0].lower(), words[1:])
+            flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
+            if head == "ruff" and args[:1] and args[0].lower() == "check" \
+                    and not flags & _RUFF_FIX_WORDS:
+                return True
+    return False
 
 
 # Flags by which a check writes files as it runs: snapshot updates (jest, vitest,

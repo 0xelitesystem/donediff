@@ -28,14 +28,17 @@ HOME = "C:\\Users\\u\\"
 STUB = "#!/bin/sh\necho 5 passed in 0.12s\n"
 
 
-def _audit(tmp_path, calls, claim=T):
+def _findings(tmp_path, calls, claim=T):
     recs = []
     for i, (tool, tin, out) in enumerate(calls, 1):
         recs += [assistant_tool(f"t{i}", tool, tin), tool_result(f"t{i}", out)]
     recs.append(assistant_text(claim))
-    rep = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", recs)), check_disk=False,
-                        agent="claude-code")
-    return [f.verdict.name for f in rep.findings]
+    return cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", recs)), check_disk=False,
+                         agent="claude-code").findings
+
+
+def _audit(tmp_path, calls, claim=T):
+    return [f.verdict.name for f in _findings(tmp_path, calls, claim)]
 
 
 def sh(cmd, out=""):
@@ -148,6 +151,34 @@ def test_later_call_after_a_pass_reads_stale(tmp_path, row, call):
 def test_git_config_before_the_check_then_plain_diff_reads_stale(tmp_path):
     calls = [sh("git config diff.external tools/d.sh"), OK, sh("git diff", "")]
     assert _audit(tmp_path, calls) == ["STALE"]
+
+
+# ---- row 170, the way out: a plain `ruff check` that made a pass stale says how to keep it -------
+RUFF_HINT = ("(`ruff check` without `--no-fix` may fix files: add `--no-fix`, "
+             "or lint before the tests)")
+RUFF_HINTED = [[OK, sh(c)] for c in (
+    "ruff check .", "ruff check src tests", "ruff check . --statistics", "python -m ruff check .",
+    "uv run ruff check .", "poetry run ruff check .", ".venv/bin/ruff check .",
+)] + [[PSOK, ps("ruff check .")], [OK, wr("src\\app.py"), sh("ruff check .")]]
+# A fix asked for out loud, another fixer, or an editor write: STALE as before, no ruff line.
+RUFF_UNHINTED = [[OK, sh(c)] for c in (
+    "ruff check --fix .", "ruff check . --fix", "ruff check --fix-only .", "ruff format .", "black .",
+)] + [[OK, wr("src\\app.py")]]
+
+
+@pytest.mark.parametrize("calls", RUFF_HINTED, ids=[f"hint-{i}" for i in range(len(RUFF_HINTED))])
+def test_a_plain_ruff_check_after_a_pass_names_the_way_out(tmp_path, calls):
+    found = _findings(tmp_path, calls)
+    assert [f.verdict.name for f in found] == ["STALE"]
+    assert RUFF_HINT in found[0].evidence, found[0].evidence
+
+
+@pytest.mark.parametrize("calls", RUFF_UNHINTED,
+                         ids=[f"no-hint-{i}" for i in range(len(RUFF_UNHINTED))])
+def test_other_edits_after_a_pass_carry_no_ruff_line(tmp_path, calls):
+    found = _findings(tmp_path, calls)
+    assert [f.verdict.name for f in found] == ["STALE"]
+    assert "without `--no-fix`" not in found[0].evidence, found[0].evidence
 
 
 # ---- rows 166 and 169 as the claim's own run -> UNVERIFIED --------------------------------------
