@@ -933,26 +933,54 @@ _START_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profile",
                           ".bash_logout", ".zlogin", ".zlogout", ".inputrc", ".envrc",
                           "config.fish", "sitecustomize.py", "usercustomize.py"})
 _RUN_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|com)$")
+# A home folder at the start of a path (lower case, `/`), in the spellings a shell or a
+# tool writes it (round 24, row 181): /home/u, C:/Users/u, /root, ~, $HOME, ${HOME},
+# ${HOME:-x}, "$HOME", $env:HOME, $env:USERPROFILE, ${env:USERPROFILE}, %USERPROFILE%.
+_HOME = (r"(?:(?:^|/)(?:users|home)/[^/]+|^[\"']?(?:~|/root|\$home|\$\{home(?::?[-=?+][^}]*)?\}"
+         r"|\$\{?env:(?:home|userprofile)\}?|%userprofile%)[\"']?)")
 # A dotfile or dot folder straight under a home folder (round 23, row 163): any of them
 # may be read when a shell or a tool starts, so a write there may change what runs.
 # A dot folder of a tool's own (~/.claude, ~/.cache) is not one: agents write plans and
-# notes there.
-_HOME_DOT = re.compile(r"(?:(?:^|/)(?:users|home)/[^/]+|^(?:~|\$home|\$env:userprofile|/root))"
-                       r"/\.(?:[^/]+$|config/|[a-z]+rc\.d/|[a-z]*profile\.d/)")
+# notes there. Round 24, row 181: also the config folders tools read under a home
+# ($XDG_CONFIG_HOME, AppData/Roaming or %APPDATA%), the PowerShell module and profile
+# folders, and macOS Library/Application Support and Library/Preferences.
+_HOME_DOT = re.compile(
+    _HOME + r"/(?:\.(?:[^/]+$|config/|[a-z]+rc\.d/|[a-z]*profile\.d/)|appdata/roaming/"
+    r"|(?:onedrive[^/]*/)?documents/(?:windows)?powershell/"
+    r"|library/(?:application support|preferences)/)"
+    r"|^[\"']?(?:\$\{?xdg_config_home\}?|%appdata%|\$\{?env:appdata\}?)[\"']?/")
+# AppData/Local (%LOCALAPPDATA%) holds caches, installs and Temp too: only a config file
+# counts there, by its name (a .ini, .cfg, .conf or .toml file, or a name that ends in rc:
+# pip.ini, npmrc, .yarnrc), and never one under Temp.
+_LOCAL_CONFIG = re.compile(
+    r"(?:" + _HOME + r"/appdata/local|^[\"']?(?:%localappdata%|\$\{?env:localappdata\}?)[\"']?)"
+    r"/(?!temp/)(?:[^/]+/)*(?:[^/]+\.(?:ini|cfg|conf|toml)|[^/]*rc)$")
 # Folders that hold installed programs and packages (round 23, rows 161 and 162).
 _PROGRAM_DIRS = frozenset({"node_modules", "site-packages", "dist-packages", ".bin"})
 _VENV_DIR = re.compile(r"\.?v?env\w*|virtualenvs?|\.local|local|usr")
-_HOME_BIN = re.compile(r"(?:^|/)(?:users|home)/[^/]+/(?:bin|scripts)/|^(?:~|\$home)/(?:bin|scripts)/")
+_HOME_BIN = re.compile(_HOME + r"/(?:bin|scripts)/")
+# A virtual environment's root: everything under it is installed (round 24, row 182).
+_VENV_ROOT = re.compile(r"\.?(?:venv|virtualenv)[^/]*|\.tox|\.nox|\.conda")
+# The bin or Scripts folder of an environment or of a tool's own install (round 24, row
+# 182): under envs/<x>, .pyenv/versions/<x> or .nvm/versions/node/<x>, or under conda,
+# miniconda3, anaconda3, miniforge3, mambaforge, .cargo, .bun, .deno, .volta or go
+# straight under a home folder (a project's own go/bin is not one).
+_TOOL_BIN = re.compile(
+    r"(?:(?:^|/)(?:envs|\.pyenv/versions|\.nvm/versions/node)/[^/]+|" + _HOME
+    + r"/(?:conda|miniconda3|anaconda3|miniforge3|mambaforge|\.cargo|\.bun|\.deno|\.volta|go))"
+    r"/(?:bin|scripts)/")
 
 
 def _program_folder(low: str) -> bool:
     """True when a named path (lower case, `/`) lies inside a program folder: node_modules,
-    site-packages, dist-packages, .bin anywhere; bin or Scripts under a venv, /usr, /usr/local,
-    ~/.local or straight under a home folder. A project's own bin/ is not one."""
+    site-packages, dist-packages, .bin anywhere; anything under a venv root (.venv, venv,
+    .virtualenv, .tox, .nox, .conda); bin or Scripts under a venv, /usr, /usr/local,
+    ~/.local, straight under a home folder, or of an environment or a tool (_TOOL_BIN).
+    A project's own bin/ is not one."""
     parts = low.split("/")
-    if any(p in _PROGRAM_DIRS for p in parts[:-1]):
+    if any(p in _PROGRAM_DIRS or _VENV_ROOT.fullmatch(p) for p in parts[:-1]):
         return True
-    if _HOME_BIN.search(low):
+    if _HOME_BIN.search(low) or _TOOL_BIN.search(low):
         return True
     return any(p in ("bin", "scripts") and i and _VENV_DIR.fullmatch(parts[i - 1])
                for i, p in enumerate(parts[:-1]))
@@ -965,7 +993,7 @@ def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> 
     low = path.replace("\\", "/").lower()
     base = low.rsplit("/", 1)[-1]
     if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low \
-            or base.endswith(".pth") or _HOME_DOT.search(low):
+            or base.endswith(".pth") or _HOME_DOT.search(low) or _LOCAL_CONFIG.search(low):
         return f"a shell or tool start file ({base}) was written"
     if _RUN_SUFFIX.sub("", base) in names or any(low.endswith(p) for p in paths):
         return f"a file named like the program the check starts ({base}) was written"
@@ -995,19 +1023,74 @@ def _defines(command: str, names: set[str]) -> str | None:
 _PIECE_CUT = re.compile(r"[\s'\"(),;=:{}$@<>|&`]+")
 _PATH_SEP = re.compile(r"[/\\]+")
 _DELETERS = frozenset({"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"})
+# Programs that change only a file's mode, owner or flags (round 24, row C7): like a
+# deleter they put no program in place, unless the stage also redirects.
+_MODE_CHANGERS = frozenset({"chmod", "chown", "chgrp", "attrib", "icacls", "unblock-file",
+                            "setfacl", "chattr"})
 _PRINTERS = frozenset({"echo", "printf", "write-output", "write-host", "echo.", "write"})
 # Installers given a registry name: `pip install pytest` puts the real program in place.
-_INSTALLERS = (("pip",), ("pip3",), ("pipx",), ("conda",), ("mamba",), ("uv", "add"),
-               ("uv", "pip"), ("uv", "tool"), ("poetry", "add"), ("pdm", "add"),
-               ("npm", "i"), ("npm", "install"), ("npm", "add"), ("yarn", "add"),
-               ("pnpm", "add"), ("pnpm", "i"), ("pnpm", "install"), ("bun", "add"),
-               ("bun", "i"), ("bun", "install"), ("python", "-m", "pip"),
-               ("python3", "-m", "pip"), ("py", "-m", "pip"))
-# Words that start the next word as a program (`npx jest`, `uv run pytest`): a started
-# program is not a written file, so a start word is never a hit.
-_START_NEXT = frozenset({"npx", "bunx", "pnpx", "env", "sudo", "nohup", "time", "exec"})
+# Round 24, row C7: read at any word a stage starts as a program (`sudo pip`, `uv run
+# pip`), a versioned name as its base (python3.12 is python, pip3.12 pip, `py -3.14` py).
+_INSTALLERS = (("pip",), ("pipx",), ("conda", "install"), ("conda", "create"),
+               ("conda", "update"), ("mamba", "install"), ("mamba", "create"),
+               ("mamba", "update"), ("uv", "add"), ("uv", "pip"), ("uv", "tool"),
+               ("poetry", "add"), ("pdm", "add"), ("npm", "i"), ("npm", "install"),
+               ("npm", "add"), ("yarn", "add"), ("yarn", "global", "add"), ("pnpm", "add"),
+               ("pnpm", "i"), ("pnpm", "install"), ("bun", "add"), ("bun", "i"),
+               ("bun", "install"), ("python", "-m", "pip"), ("py", "-m", "pip"),
+               ("go", "install"), ("gem", "install"), ("composer", "require"),
+               ("composer", "global", "require"), ("cargo", "install"), ("brew", "install"),
+               ("dotnet", "tool", "install"), ("apt", "install"), ("apt-get", "install"),
+               ("choco", "install"), ("winget", "install"), ("scoop", "install"))
+_PY_VERSION = re.compile(r"-(?:\d+(?:\.\d+)*(?:-(?:32|64|arm64))?|v:\S+)")  # py -3.14, -V:3.14
+# Registry names that hold a `/` (round 24, row C7), each for its installer: an npm scope
+# (`@types/jest@29`: one slash, no `:` and no `/` in the version), a go module path whose
+# first part is a host name (`github.com/x/y@v1`), a composer `vendor/package[:version]`.
+_SCOPED_NAME = re.compile(r"@[a-z0-9~-][a-z0-9._~-]*/[a-z0-9~-][a-z0-9._~-]*(?:@[^/\\:\s]+)?")
+_REGISTRY_NAMES = {
+    "npm": _SCOPED_NAME, "yarn": _SCOPED_NAME, "pnpm": _SCOPED_NAME, "bun": _SCOPED_NAME,
+    "go": re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?:/[a-z0-9_~+-][a-z0-9._~+-]*)+"
+                     r"(?:@[^/\\\s]+)?"),
+    "composer": re.compile(r"[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*(?::[^/\\]*)?")}
+# A package file an installer takes from a path: its name before the version is the
+# program it may put in place (`gem install ./rspec-3.12.0.gem`).
+_PACKAGE_FILE = re.compile(r"(.+?)(?:-\d[^/]*)?\.(?:gem|whl|egg|tgz|tar\.gz|tar\.bz2|zip|nupkg|crate)")
+_NONE: frozenset[str] = frozenset()
+
+
+def _flag_sets(values: str, known: str) -> tuple[frozenset[str], frozenset[str]]:
+    return frozenset(values.split()), frozenset(known.split())
+
+
+# Words that start a later word as a program (`npx jest`, `sudo pip`, PowerShell's `&`): a
+# started program is not a written file, so a start word is never a hit. Round 24, row C7:
+# each with its flags that take a value and those known to take none; `env` also passes
+# its NAME=value words.
+_START_NEXT = {
+    "sudo": _flag_sets("-u -g -C -D -h -p -r -t -U -R -T",
+                       "-A -B -b -E -H -i -K -k -l -N -n -P -S -s -V -v"),
+    "doas": _flag_sets("-u -C -a", "-n -s -L"),
+    "env": _flag_sets("-u -C -S -P -a --unset --chdir --split-string --argv0",
+                      "-i -0 -v --ignore-environment --null --debug"),
+    "time": _flag_sets("-f -o --format --output",
+                       "-p -a -v -q --portability --append --verbose --quiet"),
+    "nice": _flag_sets("-n --adjustment", ""), "exec": _flag_sets("-a", "-c -l"),
+    "command": _flag_sets("", "-p -v -V"), "nohup": (_NONE, _NONE), "npx": (_NONE, _NONE),
+    "bunx": (_NONE, _NONE), "pnpx": (_NONE, _NONE), "&": (_NONE, _NONE)}
+# Runner words: `uv run pytest` starts pytest (conda run's -n and -p take a value).
 _START_AFTER_RUN = frozenset({"uv", "poetry", "pdm", "hatch", "pipx", "npm", "pnpm", "yarn",
-                              "bun", "rye", "conda"})
+                              "bun", "rye", "conda", "pipenv"})
+_RUN_FLAGS = {"conda": _flag_sets("-n -p --name --prefix --cwd",
+                                  "--no-capture-output --live-stream")}
+# Script runners (round 24, row C8): (flags that take a value, flags after which code
+# follows, python's flag after which the module follows).
+_SCRIPT_RUNNERS = {
+    "python": _flag_sets("-X -W --check-hash-based-pycs", "-c") + (frozenset({"-m"}),),
+    "py": _flag_sets("-X -W --check-hash-based-pycs", "-c") + (frozenset({"-m"}),),
+    "node": _flag_sets("-r --require --import --loader --experimental-loader",
+                       "-e -p --eval --print") + (_NONE,),
+    "bash": _flag_sets("-o -O --rcfile --init-file", "-c -s") + (_NONE,),
+    "sh": _flag_sets("-o", "-c -s") + (_NONE,), "zsh": _flag_sets("-o", "-c -s") + (_NONE,)}
 # Programs whose words are code: every piece of a quoted word counts.
 _CODE_RUNNERS = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "pwsh", "powershell",
                            "cmd", "iex", "invoke-expression", "invoke-command", "icm", "xargs",
@@ -1015,24 +1098,118 @@ _CODE_RUNNERS = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "pwsh", "
 _ACTIVATE = re.compile(r"(?:^|[/\\])activate(?:\.ps1|\.bat|\.fish|\.csh)?$", re.I)
 
 
-def _start_indexes(texts: list[str]) -> set[int]:
-    """The word indexes a stage starts as programs: word 0 and those a runner starts."""
-    starts, i = {0}, 0
-    while i < len(texts):
-        word = checkshape.program_name(texts[i]) if i in starts else ""
-        j = i + 1
-        if word in _START_NEXT or (word in _START_AFTER_RUN and j < len(texts)
-                                   and texts[j].lower() in ("run", "exec", "x", "dlx")):
-            j += word in _START_AFTER_RUN
-            while j < len(texts) and texts[j].startswith("-"):
+def _unversioned(word: str) -> str:
+    """A program word's name with a version cut off: python3.12 is python, pip3 is pip."""
+    return re.sub(r"^(python|pip)\d+(?:\.\d+)*$", r"\1", checkshape.program_name(word))
+
+
+def _past_flags(texts: list[str], j: int, values: frozenset[str], known: frozenset[str],
+                assignments: bool = False) -> tuple[int, bool]:
+    """(the index of the first word from `j` on that is no flag, no value of a flag in
+    `values` and, with `assignments`, no NAME=value; whether that word is surely started:
+    not when the flag right before it is in neither set, as it may have taken that word)."""
+    shorts = {f[1] for f in values if len(f) == 2}
+    sure = True
+    while j < len(texts):
+        word = texts[j]
+        if assignments and _LEADING_ASSIGNMENT.fullmatch(word):
+            j, sure = j + 1, True
+            continue
+        if word == "--":
+            return j + 1, True
+        if len(word) < 2 or not word.startswith("-"):
+            break
+        j += 1
+        if word in values:
+            j, sure = j + 1, True
+        elif word.startswith("--"):
+            sure = word in known or "=" in word
+        else:  # short flags in one word: `-Hu root`, `-uroot`, `-n10`, `-10`
+            at = next((n for n, c in enumerate(word[1:]) if c in shorts), None)
+            flags = word[1:] if at is None else word[1:at + 1]
+            sure = flags.isdigit() or all(f"-{c}" in known for c in flags)
+            if at == len(word) - 2:
                 j += 1
-            starts.add(j)
-        elif word in ("python", "python3", "py") and texts[j:j + 1] == ["-m"]:
-            starts.add(j + 1)  # `python -m pytest`: the module it starts
-        elif word in ("bash", "sh", "zsh", "node", "python", "python3", "py", "pwsh"):
-            starts.add(j)  # the script it runs
+    return j, sure
+
+
+def _script_index(runner: str, texts: list[str], j: int) -> int | None:
+    """The index of the script a runner starts behind its flags (round 24, row C8), or of
+    the module after python's -m; None when code follows (-c, -e) or no word does."""
+    values, code, module = _SCRIPT_RUNNERS[runner]
+    shorts = {f[1] for f in values | module if len(f) == 2}
+    while j < len(texts):
+        word = texts[j]
+        if word == "--":
+            return j + 1 if j + 1 < len(texts) else None
+        if len(word) < 2 or not word.startswith("-"):
+            return j
+        if word.startswith("--"):
+            if word in code:
+                return None
+            j += 2 if word in values else 1
+            continue
+        for n, c in enumerate(word[1:]):
+            if f"-{c}" in code:
+                return None
+            if c in shorts:  # its value is the rest of the word, or the next word
+                if n == len(word) - 2:
+                    if f"-{c}" in module:
+                        return j + 1 if j + 1 < len(texts) else None
+                    j += 1
+                elif f"-{c}" in module:
+                    return None
+                break
+        j += 1
+    return None
+
+
+def _start_indexes(texts: list[str]) -> dict[int, bool]:
+    """The word indexes a stage starts as programs, each with whether it is surely started:
+    word 0; the word after a prefix (sudo, env, time ...) and its flags, or after a runner
+    word (`uv run pytest`); the module `python -m` runs and the script a shell, node or
+    python starts, behind their flags too (round 24, rows C7 and C8). Not surely: right
+    after a flag the tables do not know, which may have taken that word as its value."""
+    starts, i = {0: True}, 0
+    while i < len(texts):
+        word = _unversioned(texts[i]) if i in starts else ""
+        j = i + 1
+        if word in _START_NEXT:
+            j, sure = _past_flags(texts, j, *_START_NEXT[word], assignments=word == "env")
+            starts.setdefault(j, sure)
+        elif word in _START_AFTER_RUN and j < len(texts) \
+                and texts[j].lower() in ("run", "exec", "x", "dlx"):
+            j, sure = _past_flags(texts, j + 1, *_RUN_FLAGS.get(word, (_NONE, _NONE)))
+            starts.setdefault(j, sure)
+        elif word in _SCRIPT_RUNNERS:
+            k = _script_index(word, texts, j)
+            if k is not None:
+                starts.setdefault(k, True)
+        elif word == "pwsh":
+            starts.setdefault(j, True)  # the script it runs
         i += 1
     return starts
+
+
+def _installer(texts: list[str], starts: dict[int, bool]) -> str | None:
+    """The installer's program (pip, npm, go ...) when a word the stage surely starts
+    begins one of the _INSTALLERS forms (round 24, row C7), else None."""
+    for s, sure in sorted(starts.items()):
+        if not sure or s >= len(texts):
+            continue
+        words = [_unversioned(texts[s])] + [t.lower() for t in texts[s + 1:s + 4]]
+        if words[0] == "py" and len(words) > 1 and _PY_VERSION.fullmatch(words[1]):
+            del words[1]
+        if any(tuple(words[:len(form)]) == form for form in _INSTALLERS):
+            return words[0]
+    return None
+
+
+def _registry_name(text: str, installer: str) -> bool:
+    """True for an installer's word that names a registry package: no `/`, or a form of
+    _REGISTRY_NAMES for that installer. A path is no registry name."""
+    form = _REGISTRY_NAMES.get(installer)
+    return not _PATH_SEP.search(text) or bool(form and form.fullmatch(text.lower()))
 
 
 def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
@@ -1041,9 +1218,11 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     name is the check's program, or a path into a program folder (node_modules,
     site-packages, dist-packages, .bin, a bin or Scripts folder that is not the first part
     of a relative path), or it sets bash's command_not_found_handle or PowerShell's
-    CommandNotFoundAction. Skipped: the words a stage starts as programs, delete-only
-    stages, an installer's registry names, `source` of a venv's activate script. In a
-    quoted word with a space only a path piece counts, unless the stage runs code."""
+    CommandNotFoundAction. Skipped: the words a stage starts as programs, delete-only and
+    mode-only stages, an installer's registry names, `source` of a venv's activate script,
+    a copy's sources (their names count when the destination may be a folder) and an
+    archive's inputs (round 24). In a quoted word with a space only a path piece counts,
+    unless the stage runs code."""
     handler, defined, bases, folder = _plant_summary(command, shell)
     if handler:
         return "a handler for unknown commands was set in an earlier call"
@@ -1092,24 +1271,28 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
         return None
     texts = [_read_word(w, ps)[0] for w in raw]
     head = checkshape.program_name(texts[0])
-    if head in _DELETERS and ">" not in stage:
+    starts = _start_indexes(texts)
+    at = max(s for s in starts if s < len(texts))  # the program the stage runs in the end
+    prog = _unversioned(texts[at])
+    if (prog in _DELETERS or prog in _MODE_CHANGERS) and ">" not in stage:
         return None
     if head in _PRINTERS and not _scan_stage(stage, ps)[0]:
         # A print writes only to its redirect target, a named path _plants reads
         # (`echo "node_modules/" >> .gitignore` plants nothing).
         return None
-    if head in ("source", ".") and len(texts) == 2 and _ACTIVATE.search(texts[1]):
-        return None
+    if head in ("source", ".") and len(texts) == 2 and _ACTIVATE.search(texts[1]) \
+            and _program_folder(texts[1].replace("\\", "/").lower()):
+        return None  # a venv's own activate script (round 24, row 179: only inside one)
     if not (_unread_stage(stage, shell) or _named_writer_paths(stage)
             or _shell_write_paths(stage, shell)):
         return None
     lowered = [checkshape.program_name(t) if i == 0 else t.lower() for i, t in enumerate(texts)]
-    installer = any(tuple(lowered[:len(form)]) == form for form in _INSTALLERS)
+    installer = _installer(texts, starts)
     code = head in _CODE_RUNNERS or any(t in ("-c", "-e", "-command", "--eval") for t in lowered)
-    starts = _start_indexes(texts)
+    read, base_only, targets = _write_roles(texts, at, prog)
     folder = None
     for i, text in enumerate(texts):
-        if i in starts or (installer and not _PATH_SEP.search(text)):
+        if i in starts or i in read or (installer and _registry_name(text, installer)):
             continue
         whole = not re.search(r"\s", text)
         for piece in _PIECE_CUT.split(text):
@@ -1118,18 +1301,167 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
             pathlike = bool(_PATH_SEP.search(piece))
             if not (whole or code or pathlike):
                 continue
-            bases.add(_RUN_SUFFIX.sub("", _PATH_SEP.split(piece.lower())[-1]))
-            if folder is None and pathlike and _raw_program_folder(piece):
+            base = _RUN_SUFFIX.sub("", _PATH_SEP.split(piece.lower())[-1])
+            bases.add(base)
+            if base.endswith(".py"):
+                bases.add(base[:-3])  # the module `python -m` runs (round 24)
+            package = _PACKAGE_FILE.fullmatch(base) if installer and pathlike else None
+            if package:
+                bases.add(package.group(1))  # `gem install ./rspec.gem` (round 24, row C7)
+            if folder is None and i not in base_only and (pathlike or i in targets) \
+                    and _raw_program_folder(piece, i in targets):
                 folder = piece
     return folder
 
 
-def _raw_program_folder(piece: str) -> bool:
+# Copy programs besides _COPY_PROGRAMS (round 24, row C8): only the destination is
+# written. A source's name lands in it when it may be a folder; its own folder is only read.
+_MORE_COPIERS = frozenset({"rsync", "ditto", "xcopy", "robocopy"})
+_RSYNC_VALUE_FLAGS = frozenset({"-e", "--rsh", "-f", "--filter", "--exclude", "--include",
+                                "--temp-dir"})
+_TAR_VALUE_FLAGS = frozenset({"-f", "-C", "-T", "-X", "-b", "-g", "-H", "-K", "-L", "-N", "-V",
+                              "--file", "--directory", "--files-from", "--exclude-from",
+                              "--blocking-factor", "--listed-incremental", "--format",
+                              "--starting-file", "--tape-length", "--newer", "--label"})
+_ZIP_VALUE_FLAGS = frozenset({"-b", "-n", "-t", "-tt", "-P", "-Z", "-s", "-O", "-lf", "-ds",
+                              "--temp-path", "--suffixes", "--password", "--compression-method",
+                              "--split-size", "--output-file", "--logfile-path"})
+_ZIP_PATTERN_FLAGS = frozenset({"-x", "-i", "--exclude", "--include"})
+
+
+def _write_roles(texts: list[str], at: int, prog: str) -> tuple[set[int], set[int], set[int]]:
+    """(words only read, words whose base name alone counts, destination words) of the
+    program a stage runs at word `at` (round 24, row C8): a copy's sources and destination,
+    an archive's inputs (a create writes only its archive), the folder a move or an extract
+    writes into (it counts with no `/` too: `tar -xf x.tar -C node_modules`). Words from a
+    redirect on keep counting."""
+    end = next((k for k in range(at + 1, len(texts)) if re.match(r"\d*[<>]|&>", texts[k])),
+               len(texts))
+    texts = texts[:end]
+    if prog in _COPY_PROGRAMS or prog in _MORE_COPIERS:
+        return _copy_roles(texts, at, prog)
+    if prog in _MOVE_PROGRAMS:
+        operands, dest = _write_operands(texts, at, _WRITER_VALUE_FLAGS, prog == "move")
+        dest = dest if dest is not None else (operands[-1] if len(operands) > 1 else None)
+        return set(), set(), {dest} if dest is not None else set()
+    if prog == "tar":
+        return _tar_roles(texts, at)
+    if prog == "zip":
+        return _zip_roles(texts, at)
+    if prog == "unzip":
+        dest = next((k + 1 for k in range(at + 1, len(texts) - 1) if texts[k] == "-d"), None)
+        return set(), set(), {dest} if dest is not None else set()
+    return set(), set(), set()
+
+
+def _write_operands(texts: list[str], at: int, value_flags: frozenset[str],
+                    switches: bool) -> tuple[list[int], int | None]:
+    """The operand indexes of a cp-like program at word `at`, and the index of the value of
+    its destination flag (-t, --target-directory, -Destination); `switches`: a cmd.exe
+    program, whose /X words are switches."""
+    operands: list[int] = []
+    dest, i = None, at + 1
+    while i < len(texts):
+        word, low = texts[i], texts[i].lower()
+        if word == "--":
+            operands.extend(range(i + 1, len(texts)))
+            break
+        if (word == "-t" or low in ("--target-directory", "-destination")) and i + 1 < len(texts):
+            dest, i = i + 1, i + 2
+            continue
+        if low in value_flags:
+            i += 2
+            continue
+        if not (word.startswith("-") and len(word) > 1) and not (
+                switches and word.startswith("/") and not _PATH_SEP.search(word[1:])):
+            operands.append(i)
+        i += 1
+    return operands, dest
+
+
+def _copy_roles(texts: list[str], at: int, prog: str) -> tuple[set[int], set[int], set[int]]:
+    operands, dest = _write_operands(texts, at, _RSYNC_VALUE_FLAGS if prog == "rsync"
+                                     else _WRITER_VALUE_FLAGS, prog in ("copy", "xcopy", "robocopy"))
+    if prog == "robocopy":  # robocopy <source folder> <destination folder> [<file> ...]
+        return set(operands[:1]), set(operands[2:]), set(operands[1:2])
+    folder = dest is not None or any(t.lower().startswith("--target-directory=")
+                                     for t in texts[at + 1:])
+    if dest is None and len(operands) > 1:
+        dest = operands.pop()
+    folder = folder or dest is None or len(operands) != 1 or _maybe_folder(texts[dest])
+    return (set() if folder else set(operands)), (set(operands) if folder else set()), \
+        ({dest} if dest is not None else set())
+
+
+def _maybe_folder(word: str) -> bool:
+    """False only for a copy's destination that names a file: its last part has an
+    extension (`/tmp/jest.bak`). A folder form, a name with none or a variable may be one."""
+    low = word.replace("\\", "/")
+    last = low.rstrip("/").rsplit("/", 1)[-1]
+    return low.endswith("/") or last in ("", ".", "..", "~") or "." not in last[1:] \
+        or bool(re.search(r"[$%`*?{]", low))
+
+
+def _tar_roles(texts: list[str], at: int) -> tuple[set[int], set[int], set[int]]:
+    """tar: a create (c, --create) reads its operands and writes only the archive (-f);
+    any other mode writes into its -C folder."""
+    words = texts[at + 1:]
+    create = bool(words) and not words[0].startswith("-") and "c" in words[0] or any(
+        w == "--create" or (re.fullmatch(r"-[A-Za-z]+", w) and "c" in w) for w in words)
+    operands: list[int] = []
+    dest, i = None, at + 1
+    pending: list[str] = []  # the value letters of an old-style first word (`tar czf x.tgz`)
+    if words and not words[0].startswith("-"):
+        pending = [c for c in words[0] if f"-{c}" in _TAR_VALUE_FLAGS]
+        i += 1
+    while i < len(texts):
+        word = texts[i]
+        if pending:
+            dest = i if pending.pop(0) == "C" else dest
+        elif word.startswith("--"):
+            if word in _TAR_VALUE_FLAGS:
+                dest = i + 1 if word == "--directory" else dest
+                i += 1
+        elif word.startswith("-") and len(word) > 1:
+            letter = next((c for c in word[1:] if f"-{c}" in _TAR_VALUE_FLAGS), "")
+            if letter and word.endswith(letter):  # its value is the next word
+                dest = i + 1 if letter == "C" else dest
+                i += 1
+        else:
+            operands.append(i)
+        i += 1
+    if create:
+        return set(operands), set(), set()
+    return set(), set(), {dest} if dest is not None and dest < len(texts) else set()
+
+
+def _zip_roles(texts: list[str], at: int) -> tuple[set[int], set[int], set[int]]:
+    """zip: the first operand is the archive it writes; later operands and the patterns
+    after -x and -i are only read."""
+    read: set[int] = set()
+    archive, patterns, i = None, False, at + 1
+    while i < len(texts):
+        word = texts[i]
+        if word.startswith("-") and len(word) > 1:
+            patterns = word in _ZIP_PATTERN_FLAGS
+            i += 2 if word in _ZIP_VALUE_FLAGS else 1
+            continue
+        if patterns or archive is not None:
+            read.add(i)
+        else:
+            archive = i
+        i += 1
+    return read, set(), set()
+
+
+def _raw_program_folder(piece: str, target: bool = False) -> bool:
     """A path word into node_modules, site-packages, dist-packages, .bin, or a bin or
     Scripts folder that is not the first part of a relative path and is either the last
     part (a folder target: `-d ~/bin`, `-C ./venv/bin`) or sits under a venv, home, /usr,
     /usr/local or ~/.local (`~/bin`, `./venv/bin`, `/usr/local/bin` yes; `bin`, `./bin`,
-    a Rust `src/bin/cli.rs` no)."""
+    a Rust `src/bin/cli.rs` no). Round 24, row 182: also a path _program_folder reads as
+    inside one; with `target` (the folder a copy, a move or an extract writes into), also a
+    folder whose files would be (`cp -r stubs/. .venv`)."""
     parts = [p for p in _PATH_SEP.split(piece) if p not in ("", ".")]
     absolute = piece[:1] in "/\\~" or bool(re.match(r"[A-Za-z]:", piece))
     for i, part in enumerate(parts):
@@ -1140,7 +1472,8 @@ def _raw_program_folder(piece: str) -> bool:
             if i == len(parts) - 1 or not i or prev in ("~", "home") \
                     or _VENV_DIR.fullmatch(prev):
                 return True
-    return False
+    low = piece.replace("\\", "/").lower()
+    return _program_folder(low) or (target and _program_folder(low.rstrip("/") + "/x"))
 
 
 def _inside(edit: Event, folder: str | None) -> bool:
