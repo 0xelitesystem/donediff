@@ -780,6 +780,12 @@ def is_junction(path) -> bool:
         return False
 
 
+def _anchor_and_parts(path: Path) -> tuple[str, str, list[str]]:
+    """A Path's drive, its root and the parts after them."""
+    parts = list(path.parts)
+    return path.drive, path.root, parts[1:] if path.drive or path.root else parts
+
+
 def links_spliced(path, junctions: bool = False) -> Path | None:
     """`path` made absolute with every link on the way replaced by its target.
 
@@ -791,19 +797,47 @@ def links_spliced(path, junctions: bool = False) -> Path | None:
     pending = list(Path(os.path.abspath(path)).parts)
     if not pending:
         return Path(os.path.abspath(path))
-    current = Path(pending.pop(0))
-    hops = 0
-    while pending:
-        part = pending.pop(0)
+    # The walk is kept as text, and each step joins only its own part: a Path built with `/`
+    # keeps every part it came from and joins them all again for each disk call, so a long
+    # path took time with the square of its length (round 24). The text at each step is the
+    # one that Path gave: the drive, the root, then the parts walked, one separator apart.
+    anchor = Path(pending[0])
+    drive, root, walked = _anchor_and_parts(anchor)
+    text, index, hops = str(anchor), 1, 0
+    while index < len(pending):
+        part = pending[index]
+        index += 1
         if part in ("", "."):
             continue
         if part == "..":
-            current = current.parent  # `current` holds no link, so this is exact
+            if walked:  # the walk holds no link, so this is exact
+                last = walked.pop()
+                text = text[:len(text) - len(last) - (1 if walked else 0)]
             continue
-        step = current / part
+        if root and part[1:2] != ":":
+            # A name under a root: the join adds it after one separator.
+            step_drive, step_root, added, keep = drive, root, [part], True
+            step = text + os.sep + part if walked else text + part
+        else:
+            # A drive in the part (C:x, a stream name on Windows) or no root: pathlib joins
+            # the part to the drive and root alone, and the parts walked stay only when the
+            # drive (in any case) and the root stay.
+            joined = Path(drive + root) / part
+            step_drive, step_root, added = _anchor_and_parts(joined)
+            keep = step_drive.lower() == drive.lower() and step_root == root
+            if keep:
+                body = text[len(drive) + len(root):]
+                step = (step_drive + step_root + body + (os.sep if body and added else "")
+                        + os.sep.join(added))
+            else:
+                step = str(joined)
         try:
             if not (os.path.islink(step) or (junctions and is_junction(step))):
-                current = step
+                if keep:
+                    walked.extend(added)
+                else:
+                    walked = added
+                drive, root, text = step_drive, step_root, step
                 continue
             target = os.readlink(step)
         except (OSError, ValueError):
@@ -814,12 +848,14 @@ def links_spliced(path, junctions: bool = False) -> Path | None:
         hops += 1
         if hops > MAX_LINK_HOPS or _remote_form(target):
             return None
-        target_path = Path(target) if os.path.isabs(target) else current / target
+        target_path = Path(target) if os.path.isabs(target) else Path(text) / target
         if _remote_form(target_path):
             return None
         parts = list(target_path.parts)
-        current, pending = Path(parts[0]), parts[1:] + pending
-    return current
+        anchor = Path(parts[0])
+        drive, root, walked = _anchor_and_parts(anchor)
+        text, pending, index = str(anchor), parts[1:] + pending[index:], 0
+    return Path(text)
 
 
 def _links_reach_network(path: Path) -> bool:
