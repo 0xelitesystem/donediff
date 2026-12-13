@@ -1111,13 +1111,22 @@ _ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 _REDIRECT_WORD = re.compile(r"^(?:\d+|\{[A-Za-z_]\w*\})?(?:&>>?|>>|>\||>&|<&|<>|<<<|>|<)(.*)$")
 
 
+def _lead_end(words: list[str], leads: frozenset[str]) -> int:
+    """The index past the leading words of `words` that are in `leads` (any case)
+    or assignments. An index, not a cut list: a cut per word took time with the
+    square of a long run of them (round 24)."""
+    i = 0
+    while i < len(words) and (words[i].lower() in leads or _ASSIGNMENT_WORD.match(words[i])):
+        i += 1
+    return i
+
+
 def _exec_replaces_shell(stage: str) -> bool:
     """True for `exec <command>`: the shell becomes that command and nothing
     after it in the call runs. `exec` with only redirections (`exec >log
     2>&1`) keeps the shell going."""
     words = command_words(stage.strip().lstrip("({!& \t"))
-    while words and (words[0].lower() in _EXEC_LEADS or _ASSIGNMENT_WORD.match(words[0])):
-        words = words[1:]
+    words = words[_lead_end(words, _EXEC_LEADS):]
     if not words or words[0] != "exec":
         return False
     i = 1
@@ -1389,8 +1398,7 @@ def _exec_only_redirects(stage: str) -> bool:
     """True for `exec` followed only by redirections (`exec 2>&1`, `exec >log`):
     the shell keeps going."""
     words = command_words(stage.strip().lstrip("({!& \t"))
-    while words and (words[0].lower() in _EXEC_LEADS or _ASSIGNMENT_WORD.match(words[0])):
-        words = words[1:]
+    words = words[_lead_end(words, _EXEC_LEADS):]
     if len(words) < 2 or words[0] != "exec":
         return False
     i = 1
@@ -1985,9 +1993,7 @@ def _stage_words(stage: str) -> list[str]:
     """The stage's words, quotes removed, without the leading words that
     only shape control flow (`then`, `do`, `{` ...) and env assignments."""
     words = command_words(stage.strip().lstrip("({!& \t"))
-    while words and (words[0].lower() in _LEAD_WORDS or _ASSIGNMENT_WORD.match(words[0])):
-        words = words[1:]
-    return words
+    return words[_lead_end(words, _LEAD_WORDS):]
 
 
 # A function header written as one word: `f()`, `f(){`.
@@ -2740,6 +2746,35 @@ def _paren_end(text: str, start: int) -> int:
     return -1
 
 
+_PAREN_OR_QUOTE = re.compile(r"[()'\"]")
+
+
+def _paren_closes(text: str) -> dict[int, int]:
+    """_paren_end for every `(` on one walk of `text` from its start, in one pass:
+    {index of the `(`: index of its `)`, -1 for none}. The walk skips quotes as
+    _paren_end does, so a scan from any `(` it reads goes the same way and finds
+    the same close; a `(` inside quotes is not read. A scan per `(` took time with
+    the square of a long run of open groups (round 24)."""
+    closes: dict[int, int] = {}
+    opened: list[int] = []
+    found = _PAREN_OR_QUOTE.search(text)
+    while found is not None:
+        i = found.start()
+        ch = text[i]
+        if ch == "(":
+            closes[i] = -1
+            opened.append(i)
+        elif ch == ")":
+            if opened:
+                closes[opened.pop()] = i
+        else:
+            i = text.find(ch, i + 1)
+            if i < 0:
+                break  # a quote with no close: a scan that reaches it finds no `)`
+        found = _PAREN_OR_QUOTE.search(text, i + 1)
+    return closes
+
+
 def _ps_args_safe(words: list[str], blocks: bool, drives: bool = False) -> bool:
     """True when no PowerShell argument runs code in the shell's scope: no
     subexpression or group outside quotes (`$(...)`, `@(...)`, `(...)`, also inside
@@ -2778,27 +2813,39 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
     `check` the stage is a check: only a dot-source or a call operator in front
     and code in its arguments are read."""
     text = stage.strip()
-    while text:
-        flow = _PS_FLOW.match(text)
-        cond = _PS_CONDITION.match(text)
-        if flow and flow.end():
-            text = text[flow.end():]
-        elif cond or text.startswith("("):
-            start = cond.end() - 1 if cond else 0
-            close = _paren_end(text, start)
+    # One walk of an index and one cut at the end, every close found in one pass: a cut
+    # per flow word or group, and a scan of the rest per open `(`, took time with the
+    # square of a long run of them (round 24).
+    pos, n = 0, len(text)
+    closes: dict[int, int] | None = None
+    while pos < n:
+        flow = _PS_FLOW.match(text, pos)
+        cond = _PS_CONDITION.match(text, pos)
+        if flow and flow.end() > pos:
+            pos = flow.end()
+        elif cond or text.startswith("(", pos):
             if _depth >= 3:
-                return text[:30]
+                return text[pos:pos + 30]
+            start = cond.end() - 1 if cond else pos
+            if closes is None:
+                closes = _paren_closes(text)
+            close = closes.get(start)
+            if close is None:  # not on the walk (every `(` read here is): scan for it
+                close = _paren_end(text, start)
             if close < 0:  # the group goes on in the next stages: read this part alone
-                text = text[start + 1:]
+                pos = start + 1
                 continue
             why = _ps_unsafe(text[start + 1:close], names, _depth=_depth + 1)
             if why:
                 return why
-            text = text[close + 1:].lstrip()
-            if text and not text.startswith(("{", "}")) and not cond:
-                return text[:30]  # a value used after its group: `(...).Method()`
+            pos = close + 1
+            while pos < n and text[pos].isspace():
+                pos += 1
+            if pos < n and not text.startswith(("{", "}"), pos) and not cond:
+                return text[pos:pos + 30]  # a value used after its group: `(...).Method()`
         else:
             break
+    text = text[pos:]
     if text.startswith("$") and _PS_PLAIN_EXPR.fullmatch(text):
         return None  # a value: `$false`, `$n -gt 0`
     words = _PS_RAW_WORD.findall(text)
