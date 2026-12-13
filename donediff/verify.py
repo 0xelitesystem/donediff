@@ -2291,14 +2291,13 @@ _FORMATTER_READ_ONLY = {
 }
 # Subcommands that format in place unless told to check: ruff format, cargo fmt,
 # cargo fix, cargo clippy --fix, go fmt, go fix, dotnet format, terraform fmt.
+# `ruff check` has its own rule (round 24, row 170: _ruff_check_read_only).
 _FORMAT_SUBCOMMANDS = {
     ("ruff", "format"): ("--check", "--diff"), ("cargo", "fmt"): ("--check",),
     ("cargo", "fix"): (), ("go", "fmt"): (), ("go", "fix"): (),
     ("dotnet", "format"): ("--verify-no-changes",), ("terraform", "fmt"): ("-check",),
-    # round 23, row 170: ruff check fixes files when the project's config says fix = true
-    ("ruff", "check"): ("--no-fix", "--diff"),
 }
-_PACKAGE_RUNNERS = frozenset({"npx", "bunx", "pnpx"})
+_PACKAGE_RUNNERS = frozenset({"npx", "bunx", "pnpx", "uvx"})
 # PowerShell writers that take the path first: Set-Content, Add-Content and
 # Clear-Content aliases, New-Item, and their options that take a value.
 _PS_PATH_WRITERS = frozenset({"sc", "ac", "clc", "clear-content", "new-item", "ni"})
@@ -2382,6 +2381,8 @@ def _fixer_paths(head: str, args: list[str]) -> list[str]:
             return [WORK_TREE]
     if head in _FORMATTER_READ_ONLY:
         return [] if flags & set(_FORMATTER_READ_ONLY[head]) else [WORK_TREE]
+    if head == "ruff" and args[:1] and args[0].lower() == "check":
+        return [] if _ruff_check_read_only(_ruff_check_flags(args[1:])) else [WORK_TREE]
     if args and (head, args[0].lower()) in _FORMAT_SUBCOMMANDS:
         read_only = _FORMAT_SUBCOMMANDS[(head, args[0].lower())]
         return [] if flags & set(read_only) else [WORK_TREE]
@@ -3374,26 +3375,45 @@ def fixer_edit_paths(command: str, shell: str | None = None) -> list[str]:
     return []
 
 
-# Round 23, row 170: `ruff check` fixes files when the project's config says fix = true. A
-# finding made STALE by a plain one says how to keep the pass.
-_RUFF_FIX_WORDS = frozenset({"--no-fix", "--diff", "--fix", "--fix-only"})
-_RUFF_WAY_OUT = (" (`ruff check` without `--no-fix` may fix files: add `--no-fix`, "
-                 "or lint before the tests)")
+# Round 23, row 170: `ruff check` fixes files when the project's config says fix = true.
+# Round 24: with `--no-fix` too when it says fix-only = true (only `--no-fix-only` undoes
+# that). Read only after a pass: `--diff`, or both `--no-fix` and `--no-fix-only`, and no
+# flag of _RUFF_WRITES (a fix, a noqa edit, an output file, watch mode, another config). A
+# finding made STALE by a `ruff check` with none of those flags says how to keep the pass.
+_RUFF_WRITES = frozenset({"--fix", "--fix-only", "--add-noqa", "--output-file", "-o", "--watch",
+                          "-w", "--config"})
+_RUFF_WAY_OUT = (" (`ruff check` may fix files when the project's config sets `fix` or "
+                 "`fix-only`: add `--no-fix --no-fix-only`, use `--diff`, or lint before the tests)")
+
+
+def _ruff_check_flags(args: list[str]) -> set[str]:
+    """The flag names among the words after `ruff check`, lowercased, without `=value`. A
+    short flag joined to others or to its value (`-qw`, `-oout.txt`) adds `-o` or `-w` when it
+    holds that letter (fail closed)."""
+    flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
+    return flags | {"-" + c for f in flags if not f.startswith("--") for c in "ow" if c in f[1:]}
+
+
+def _ruff_check_read_only(flags: set[str]) -> bool:
+    """True when `ruff check` with these flags writes nothing, whatever the project's config
+    says: `--diff`, or both `--no-fix` and `--no-fix-only`, and no flag of _RUFF_WRITES."""
+    return not flags & _RUFF_WRITES and (
+        "--diff" in flags or {"--no-fix", "--no-fix-only"} <= flags)
 
 
 def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
-    """True when a stage of `command` is `ruff check` with no fix word (--no-fix, --diff,
-    --fix, --fix-only): a run that fixes files only when the project's config says so."""
+    """True when a stage of `command` is `ruff check` with no flag of _RUFF_WRITES and not
+    read only: a run that fixes files only when the project's config says so."""
     for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
         for stage in (s for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
             if not words:
                 continue
             head, args = _program_and_args(words[0].lower(), words[1:])
-            flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
-            if head == "ruff" and args[:1] and args[0].lower() == "check" \
-                    and not flags & _RUFF_FIX_WORDS:
-                return True
+            if head == "ruff" and args[:1] and args[0].lower() == "check":
+                flags = _ruff_check_flags(args[1:])
+                if not flags & _RUFF_WRITES and not _ruff_check_read_only(flags):
+                    return True
     return False
 
 

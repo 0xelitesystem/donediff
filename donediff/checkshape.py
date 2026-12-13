@@ -92,8 +92,8 @@ _MYPY = Spec(bools=_s("--strict", "--ignore-missing-imports", "--no-incremental"
                       "--check-untyped-defs", "--disallow-untyped-defs", "--warn-unused-ignores",
                       "--no-color-output", "--show-column-numbers"),
              values=_v("--python-version", "-p", "--package", "-m", "--module", "--exclude"))
-_RUFF_CHECK = Spec(bools=_s("--no-fix", "--statistics", "--no-cache", "-q", "--quiet", "--show-fixes",
-                            "--diff"),
+_RUFF_CHECK = Spec(bools=_s("--no-fix", "--no-fix-only", "--statistics", "--no-cache", "-q", "--quiet",
+                            "--show-fixes", "--diff"),
                    values=_v("--select", "--ignore", "--extend-select", "--extend-ignore",
                              "--output-format", "--target-version", "--line-length", "--exclude",
                              "--extend-exclude"))
