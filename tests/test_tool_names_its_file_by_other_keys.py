@@ -54,14 +54,18 @@ def test_every_path_in_paths_is_named(tmp_path):
     assert "app.py" in finding.evidence and "lib.py" in finding.evidence
 
 
-# The keys only name the file of a call that is already an edit (an MCP tool off the
-# read-only list). Another tool that names its file only by one of them keeps today's
-# reading (no edit): making it one is a separate rule (a Goose text_editor view sends
-# `path` and only reads).
+# Was no edit (VERIFIED): every tool off the read-only list is now an edit after a pass, so STALE 50.
 @pytest.mark.parametrize("tool_input", [{"path": _APP, "content": "x"}, {"filePath": _APP},
                                         {"destination": _APP}, {"paths": [_APP]}])
-def test_another_tool_naming_its_file_by_these_keys_keeps_todays_reading(tmp_path, tool_input):
-    assert _finding(tmp_path, "insert_content", tool_input).verdict is Verdict.VERIFIED
+def test_another_tool_naming_its_file_by_these_keys_is_an_edit_after_a_pass(tmp_path, tool_input):
+    records = [assistant_tool("c0", "Bash", {"command": _T}), tool_result("c0", "5 passed"),
+               assistant_tool("c1", "insert_content", tool_input), tool_result("c1", "ok"),
+               assistant_text("All tests pass.")]
+    rep = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", records)), check_disk=False,
+                        agent="claude-code")
+    assert ([f.verdict.name for f in rep.findings],
+            sorted(f"{s.severity.name}:{s.kind}" for s in rep.gaming_signals), rep.score) == (["STALE"], [], 50)
+    assert "app.py" in rep.findings[0].evidence
 
 
 # Not a plain path: the whole-tree reading stays (never VERIFIED).
