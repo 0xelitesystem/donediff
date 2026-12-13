@@ -201,7 +201,7 @@ CONTROLS = [
     ([sh("node --test")], T), ([ps("npx jest", JEST)], T), ([sh("./venv/bin/python -m pytest", PY)], T),
     ([sh("python -m pytest -q", PY), sh("tar -tzf a.tgz")], T),
     ([sh("python -m pytest -q", PY), sh("black --check .")], T),
-    ([sh("python -m pytest -q", PY), sh("ruff check --no-fix .")], T),  # 170: bare `ruff check .` may fix (config `fix = true`): STALE now
+    ([sh("python -m pytest -q", PY), sh("ruff check --no-fix --no-fix-only .")], T),  # 170: `--no-fix` alone may fix
     ([sh("python -m pytest -q", PY), sh("git diff --stat")], T),
     ([wr("src\\app.py"), sh("pytest", PY)], T), ([wr("tests\\test_app.py"), sh("pytest -q", PY)], T),
     ([sh("pip install -e ."), sh("pytest -q", PY)], T), ([sh("npm install"), sh("npx jest", JEST)], T),

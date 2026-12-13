@@ -56,15 +56,16 @@ def test_a_write_in_a_later_call_before_another_kind_of_check_is_stale(tmp_path)
 @pytest.mark.parametrize("calls, want", [
     ([(_T + " && echo x > app.py", _OUT)], Verdict.STALE),
     # Round 23, row 170, expectation change: a bare `ruff check .` may fix files (a project
-    # config `fix = true`), so the read-only control names `--no-fix`.
-    ([(_T + " && ruff check --no-fix .", _OUT)], Verdict.VERIFIED),
+    # config `fix = true`), so the read-only control names `--no-fix`. Round 24: `--no-fix`
+    # alone still fixes under `fix-only = true`, so it names `--no-fix-only` too.
+    ([(_T + " && ruff check --no-fix --no-fix-only .", _OUT)], Verdict.VERIFIED),
     # Was VERIFIED. SEC-675 (0.5.1): a script runner after the check may write.
     ([(_T + "; npm run lint", _OUT)], Verdict.STALE),
     # Were VERIFIED. 0.6.0 (R1), expectation change: two statements are no check shape.
     ([("ruff check --fix .; " + _T, _OUT)], Verdict.UNVERIFIED),
     ([("echo x > app.py; " + _T, _OUT)], Verdict.UNVERIFIED),
-    ([(_T, "5 passed in 0.12s"), ("ruff check --no-fix .", "All checks passed!")],
-     Verdict.VERIFIED),  # 170: bare `ruff check .` may fix (config `fix = true`): STALE now
+    ([(_T, "5 passed in 0.12s"), ("ruff check --no-fix --no-fix-only .", "All checks passed!")],
+     Verdict.VERIFIED),  # 170: `ruff check .` and `--no-fix` alone may fix (config): STALE now
     ([(_T, "5 passed in 0.12s"), ("ruff check --fix .", "All checks passed!")], Verdict.STALE),
     ([(_T + " && ruff check . && " + _T, _OUT)], Verdict.VERIFIED),
 ])

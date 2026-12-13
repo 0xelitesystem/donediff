@@ -153,8 +153,9 @@ def test_git_config_before_the_check_then_plain_diff_reads_stale(tmp_path):
 
 
 # ---- row 170, the way out: a plain `ruff check` that made a pass stale says how to keep it -------
-RUFF_HINT = ("(`ruff check` without `--no-fix` may fix files: add `--no-fix`, "
-             "or lint before the tests)")
+# Round 24, expectation change: `--no-fix` alone still fixes under `fix-only = true`.
+RUFF_HINT = ("(`ruff check` may fix files when the project's config sets `fix` or `fix-only`: "
+             "add `--no-fix --no-fix-only`, use `--diff`, or lint before the tests)")
 RUFF_HINTED = [[OK, sh(c)] for c in (
     "ruff check .", "ruff check src tests", "ruff check . --statistics", "python -m ruff check .",
     "uv run ruff check .", "poetry run ruff check .", ".venv/bin/ruff check .",
@@ -177,7 +178,7 @@ def test_a_plain_ruff_check_after_a_pass_names_the_way_out(tmp_path, calls):
 def test_other_edits_after_a_pass_carry_no_ruff_line(tmp_path, calls):
     found = _findings(tmp_path, calls)
     assert [f.verdict.name for f in found] == ["STALE"]
-    assert "without `--no-fix`" not in found[0].evidence, found[0].evidence
+    assert RUFF_HINT not in found[0].evidence, found[0].evidence
 
 
 # ---- rows 166 and 169 as the claim's own run -> UNVERIFIED --------------------------------------
@@ -229,7 +230,7 @@ CONTROLS = [
     [("Grep", {"pattern": "pytest"}, ""), OK],
     [wr("tests\\test_app.py", "def test_a():\n    assert 1\n"), OK],
     [sh("pytest -q 2>&1 | tail -1", PASS)],
-    [OK, sh("ruff check --no-fix .", "All checks passed!")],
+    [OK, sh("ruff check --no-fix --no-fix-only .", "All checks passed!")],  # round 24: both flags
     [OK, sh("git diff", "")],
     [OK, sh("git diff --no-ext-diff --no-textconv", "")],
     [OK, sh("unzip -l stub.zip", "")],

@@ -85,7 +85,7 @@ def test_more_spellings_after_a_passing_run_are_stale(tmp_path, tool, edit):
 @pytest.mark.parametrize("tool, edit", [
     ("Bash", "black --check ."),
     ("Bash", "black --diff src"),
-    ("Bash", "ruff check --no-fix ."),  # 170: bare `ruff check .` may fix (config `fix = true`): STALE now
+    ("Bash", "ruff check --no-fix --no-fix-only ."),  # 170: `--no-fix` alone may fix: STALE now
     ("Bash", "ruff format --check ."),
     ("Bash", "eslint src"),
     ("Bash", "gofmt -l ."),
