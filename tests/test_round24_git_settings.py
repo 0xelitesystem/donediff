@@ -120,6 +120,27 @@ def test_an_alias_set_before_the_pass_then_called_reads_stale(tmp_path):
     assert _read(tmp_path, [sh("git config alias.x '!sh'"), OK, sh("git x")]) == STALE
 
 
+# A git variable (or HOME, XDG_CONFIG_HOME) exported before the pass: the exported-loader rule
+# reads it first (it can change what the check runs, so the check never ran): UNVERIFIED 25.
+EXPORTED = [
+    ("export GIT_EXTERNAL_DIFF", [sh("export GIT_EXTERNAL_DIFF=x"), OK, sh("git diff")]),
+    ("export GIT_CONFIG_GLOBAL", [sh("export GIT_CONFIG_GLOBAL=x"), OK, sh("git diff")]),
+    ("export GIT_CONFIG_PARAMETERS",
+     [sh("export GIT_CONFIG_PARAMETERS=\"'diff.external'='x'\""), OK, sh("git diff")]),
+    ("export GIT_CONFIG_COUNT",
+     [sh("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.external GIT_CONFIG_VALUE_0=x"), OK,
+      sh("git diff")]),
+    ("export HOME", [sh("export HOME=x"), OK, sh("git diff")]),
+    ("export XDG_CONFIG_HOME", [sh("export XDG_CONFIG_HOME=x"), OK, sh("git diff")]),
+    ("PowerShell $env:GIT_EXTERNAL_DIFF", [ps("$env:GIT_EXTERNAL_DIFF = 'x'"), PSOK, ps("git diff")]),
+]
+
+
+@pytest.mark.parametrize("calls", [c for _, c in EXPORTED], ids=[r for r, _ in EXPORTED])
+def test_a_git_variable_exported_before_the_pass_reads_unverified(tmp_path, calls):
+    assert _read(tmp_path, calls) == (["UNVERIFIED"], [], 25)
+
+
 # ---- row 176 and row 174 on the read side: every later git call, however it is spelled --------
 READS = [
     "git status", "git log -1", "git show HEAD", "git blame x", "git grep x", "git ls-files",
