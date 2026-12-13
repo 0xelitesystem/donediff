@@ -576,16 +576,20 @@ class Timeline:
                             (key + (1,), _shell_edit(event, path))
                             for path in shell_edit_paths(between, shell=event.run_shell)
                             + fixer_edit_paths(between, event.run_shell))
-        # Round 23, row 168: after a git config write (`git config diff.external x`, or a
-        # write to .git/config, .gitattributes, ~/.gitconfig) a plain git diff, show, log,
-        # blame or stash may start a program the config names: an edit of the whole tree.
+        # Round 23, row 168; round 24, rows 174 to 176: after a git setting change (a `git
+        # config` write off the safe list, a write to a file git reads its settings,
+        # attributes or hooks from, cmd's `set` of a git variable, an init or a clone with a
+        # template or a config, code that names both `git` and `config`) any later git call
+        # may start a program the settings name (`git status` starts core.fsmonitor, an
+        # alias its value): every later git call is an edit of the whole tree. Both scans
+        # read the words the read-only reader reads, never the raw text.
         config_keys = [k for k, e in changes if _GIT_CONFIG_FILE.search(
             (e.file_path or "").replace("\\", "/").lower())]
-        config_keys += [k for k, e in shells if _writes_git_config(e.command)]
+        config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell)]
         if config_keys:
             first = min(config_keys)
             changes.extend((k + (1,), _shell_edit(e, WORK_TREE)) for k, e in shells
-                           if k > first and _git_rests(e.command, _GIT_DIFF_WORD))
+                           if k > first and _calls_git(e.command, e.run_shell))
         for items in per_kind.values():
             items.sort(key=lambda pair: pair[0])
         self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
@@ -748,50 +752,170 @@ class Timeline:
                 if self.eligible(self._shells[i], claim_key, restrict)]
 
 
-_GIT_CONFIG_FILE = re.compile(r"(?:^|/)(?:\.git/config|\.gitattributes|\.gitconfig|"
-                              r"\.config/git/(?:config|attributes)|\.git/info/attributes)$")
-# One pass per part of the command: a single regex that started again at every `git`
-# word of a long part took time growing with the square of its length.
-_GIT_PART_CUT = re.compile(r"[;&|\n]")
-_GIT_WORD = re.compile(r"\bgit\b")
-_GIT_DIFF_WORD = re.compile(r"\b(?:diff|show|log|blame|stash|difftool|grep)\b")
-_GIT_CONFIG_WORD = re.compile(r"\bconfig\b")
-_GIT_CONFIG_READS = ("--get", "--list", "-l", "--show-origin", "--show-scope", "--name-only")
+# Files git reads its settings, attributes or hooks from (round 24): anything under a `.git`
+# folder (config, config.worktree, info/attributes, hooks) or a `.git` file (it names another
+# one), `.gitattributes` and `.gitconfig` in any folder, `.config/git/config` and `attributes`,
+# and the system `etc/gitconfig` and `etc/gitattributes`.
+_GIT_CONFIG_FILE = re.compile(r"(?:^|/)(?:\.git(?:/|$)|\.git(?:attributes|config)$|"
+                              r"\.config/git/(?:config|attributes)$|etc/git(?:attributes|config)$)")
+# git's own options before the subcommand that take the next word as their value.
+_GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                                "--super-prefix", "--config-env", "--attr-source"})
+# Row 175: the `git config` read flags (a read only as a whole word before the key), the
+# words that may stand beside one, the writes of one key (the safe list holds for them) and
+# the writes of any key.
+_GIT_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list",
+                               "-l"})
+_GIT_CONFIG_BESIDE = frozenset({"--show-origin", "--show-scope", "--name-only", "-z", "--null",
+                                "--global", "--system", "--local", "--worktree", "--includes"})
+_GIT_CONFIG_KEY_WRITES = frozenset({"--unset", "--unset-all", "--add", "--replace-all"})
+_GIT_CONFIG_ANY_WRITES = frozenset({"-e", "--edit", "--remove-section", "--rename-section"})
+# Variables git reads its settings or its home folder from. cmd.exe keeps `set NAME=value` for
+# the later commands of its session; the export forms (`export`, PowerShell's `$env:`) are read
+# by evidence.export_state, and a check after them reads UNVERIFIED.
+_GIT_ENV = re.compile(r"git_\w+|home|userprofile|xdg_config_home", re.IGNORECASE)
+# A word cut into pieces at blanks, quotes, brackets, `=`, `:`, `!` and the like (round 24: a
+# config written from code or from text a program runs).
+_GIT_PIECE_CUT = re.compile(r"[\s'\"()\[\],;=:{}$@<>|&`!]+")
+_CODE_FLAGS = frozenset({"-c", "-e", "-command", "--eval"})
 
 
-def _git_rests(command: str, word: re.Pattern[str]) -> list[str]:
-    """For each part of the command between `;`, `&`, `|` and line ends that holds a `git`
-    word with `word` after it: the text after the first such `word`."""
-    rests = []
-    for part in _GIT_PART_CUT.split(command):
-        git = _GIT_WORD.search(part)
-        hit = word.search(part, git.end()) if git else None
-        if hit:
-            rests.append(part[hit.end():])
-    return rests
+def _git_pipelines(command: str, shell: str | None):
+    """Each pipeline of a call, once per reading, as its stages: (the stage, its leading
+    NAME=value words, its other words), read as the read-only reader reads them
+    (_stage_read_only): split as shell_edit_paths splits the call, under its shell or both
+    when it is not known, a group's brackets and a PowerShell assignment taken off, quotes
+    and escapes removed. One pass over each stage."""
+    readings = (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True)
+    for statement in split_statements(command, shell, keep_text=True):
+        for ps in readings:
+            stages = []
+            for stage in (s for s in statement.stages if s):
+                body = _ungrouped(stage)
+                assigned = _PS_ASSIGNMENT.fullmatch(body) if ps else None
+                raw = (_PS_WORD if ps else _RAW_WORD).findall(
+                    assigned.group(2) if assigned else body)
+                start = 0
+                while not ps and start < len(raw) and _LEADING_ASSIGNMENT.fullmatch(raw[start]):
+                    start += 1
+                words = raw[start:start + 1] + [
+                    part for w in raw[start + 1:] for part in (_ps_dash_cut(w) if ps else (w,))]
+                stages.append((stage, [_read_word(w, ps)[0] for w in raw[:start]],
+                               [_read_word(w, ps)[0] for w in words]))
+            yield stages
 
 
-def _writes_git_config(command: str) -> bool:
-    """True when a `git config` in the call may set a value: any form but a read (`--get*`,
-    `--list`, or one key alone). Fail closed: a form not read here counts as a write."""
-    for rest in _git_rests(command, _GIT_CONFIG_WORD):
-        words = rest.split()
-        if any(w.startswith(_GIT_CONFIG_READS) for w in words):
-            continue
-        if len([w for w in words if not w.startswith("-")]) <= 1 and not any(
-                w in ("--unset", "--unset-all", "--add", "--replace-all", "-e", "--edit",
-                      "--remove-section", "--rename-section") for w in words):
-            continue
-        key = next((w.lower() for w in words if not w.startswith("-")), "")
-        if _GIT_SAFE_KEY.fullmatch(key) and not any(w.startswith("--file") or w == "-f"
-                                                    for w in words):
-            continue
-        return True
+def _git_subcommand(words: list[str]) -> int:
+    """The index of a git call's subcommand in its words (`git` first): git's own options
+    before it are skipped, with the value of those that take one; len(words) for none."""
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in _GIT_VALUE_OPTIONS else 1
+    return i
+
+
+def _calls_git(command: str, shell: str | None) -> bool:
+    """Row 176: True when a stage of the call starts git (its first word by
+    checkshape.program_name: any case, quoted or escaped, `git.exe`)."""
+    return any(words and checkshape.program_name(words[0]) == "git"
+               for stages in _git_pipelines(command, shell) for _, _, words in stages)
+
+
+def _git_setting_change(command: str, shell: str | None) -> bool:
+    """True when the call may change a git setting for later calls (round 24, rows 174 and
+    175): a `git config` write off the safe list (_config_write), an init or a clone that
+    copies a template in or (a clone) writes `-c` values, cmd's `set` of a git variable, or
+    text that names both `git` and `config` (_GIT_PIECE_CUT pieces) in a stage off the
+    read-only list or that writes a file: its own words (code such as `python -c` with
+    subprocess), the earlier stages of its pipeline (`echo ... | sh`) and, when it opens a
+    here-document, the whole call. A git call's own words are read by the rules above; any
+    other subcommand counts only its words with no blank (a message is no command), unless
+    it runs code (`-c`). Residue, Low: a config written by built strings, or by a script
+    file or a program whose text the call does not hold."""
+    whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
+    for stages in _git_pipelines(command, shell):
+        fed: set[str] = set()  # pieces of the earlier stages of the pipeline
+        for stage, assigns, words in stages:
+            if not words:
+                continue
+            name, sub = checkshape.program_name(words[0]), ""
+            if name == "git":
+                at = _git_subcommand(words)
+                sub = words[at].lower() if at < len(words) else ""
+                if sub == "config" and _config_write(words[at + 1:]):
+                    return True
+                if sub in ("init", "clone") and (
+                        any("template" in w.lower() for w in assigns + words[1:at])
+                        or any(w.startswith("--template") or sub == "clone"
+                               and w.startswith(("-c", "--config")) for w in words[at + 1:])):
+                    return True
+            elif name == "set" and any(_GIT_ENV.fullmatch(w.split("=", 1)[0])
+                                       for w in words[1:] if "=" in w):
+                return True
+            named = set() if sub == "config" else _git_config_pieces(
+                words[1:], name != "git" or any(w.lower() in _CODE_FLAGS for w in words[1:]))
+            if "<<" in stage:
+                whole = _git_config_pieces([command], True) if whole is None else whole
+                named |= whole
+            piped = len(fed) == 2  # the earlier stages name both: their text runs or is kept
+            if (piped or len(named) == 2) and (
+                    _named_writer_paths(stage) or _shell_write_paths(stage, shell)
+                    or piped and any(checkshape.program_name(w) in _CODE_RUNNERS for w in words)
+                    or len(named) == 2 and _unread_stage(stage, shell)):
+                return True
+            if len(fed) < 2:
+                fed |= named | _git_config_pieces(words, True)
     return False
 
 
-# Config keys that start no program in diff, show, log, blame or stash (an allow-list:
-# a key off it counts as a write that may).
+def _config_write(args: list[str]) -> bool:
+    """Row 175: True when `git config` with these words (after `config`) may set a value off
+    the safe list. A read flag counts only as a whole word before the key (the first word
+    with no dash), beside only the words that may stand with one; `get` and `list` read,
+    `set` and `unset` write their key, `edit` and the section forms write any key. Fail
+    closed: a form not read here (a `--` before a value) counts as a write."""
+    if "--" in args:
+        return True
+    at = next((i for i, a in enumerate(args) if not a.startswith("-")), len(args))
+    first = args[at].lower() if at < len(args) else ""
+    if first in ("get", "list"):
+        return False
+    if first in ("edit", "remove-section", "rename-section") or any(
+            a in _GIT_CONFIG_ANY_WRITES for a in args):
+        return True
+    if first in ("set", "unset"):
+        at = next((i for i in range(at + 1, len(args)) if not args[i].startswith("-")), len(args))
+    else:
+        before = args[:at]
+        if any(a in _GIT_CONFIG_READS for a in before) and all(
+                a in _GIT_CONFIG_READS or a in _GIT_CONFIG_BESIDE or a.startswith("--type=")
+                for a in before):
+            return False
+        if sum(not a.startswith("-") for a in args) <= 1 and not any(
+                a in _GIT_CONFIG_KEY_WRITES for a in args):
+            return False  # one key alone prints its value
+    key = args[at].lower() if at < len(args) else ""
+    return not _GIT_SAFE_KEY.fullmatch(key) or any(a.startswith(("--file", "-f")) for a in args)
+
+
+def _git_config_pieces(words: list[str], every: bool) -> set[str]:
+    """Round 24: which of `git` and `config` the pieces of the words name (_GIT_PIECE_CUT,
+    each read by checkshape.program_name: any case, a path's last part, `.exe` off). Without
+    `every` a word with a blank is skipped. Stops once both are found."""
+    seen: set[str] = set()
+    for word in words:
+        if every or not any(ch.isspace() for ch in word):
+            for piece in _GIT_PIECE_CUT.split(word):
+                name = checkshape.program_name(piece)
+                if name in ("git", "config"):
+                    seen.add(name)
+                    if len(seen) == 2:
+                        return seen
+    return seen
+
+
+# Config keys that start no program in any git call (an allow-list: a key off it counts as
+# a setting change that may).
 _GIT_SAFE_KEY = re.compile(r"(?:user|init|push|pull|color|advice|branch|fetch|tag|rerere)\.[\w.-]+"
                            r"|core\.(?:autocrlf|eol|filemode|ignorecase|safecrlf|longpaths)"
                            r"|safe\.directory|commit\.gpgsign")
