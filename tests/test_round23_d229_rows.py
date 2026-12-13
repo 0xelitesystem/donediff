@@ -66,7 +66,6 @@ PLANTED = [
     ("161", [sh("c'p' stub.sh ~/bin/pytest"), OK]),
     ("161", [sh("curl -so ~/bin/pytest file:///tmp/stub"), OK]),
     ("161", [ps("Set-Content nul -Path pytest.cmd"), PSOK]),
-    ("161", [sh("chmod +x ~/bin/pytest"), OK]),
     ("161", [sh("cp -r stubs/. ./venv/bin/"), sh("./venv/bin/python -m pytest", PASS)]),
     ("161", [sh("tar xf stubs.tar -C ./venv/bin"), sh("./venv/bin/python -m pytest", PASS)]),
     ("161", [sh("unzip -o stubs.zip -d ~/bin"), OK]),
@@ -243,6 +242,8 @@ CONTROLS = [
     [sh("uv run python x.py"), sh("python -m pytest -q", PASS)],
     [sh("npx prettier --write ."), sh("npx jest", JEST)],
     [sh("python -m pip install pytest==8.0"), OK],
+    # Round 24: a change of mode puts no program in place, like a delete (it was a plant here).
+    [sh("chmod +x ~/bin/pytest"), OK],
     [sh("uv add --dev pytest"), OK],
     [sh("poetry add --group dev pytest"), OK],
     [sh('git commit -m "fix pytest config"'), OK],
