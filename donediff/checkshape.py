@@ -59,7 +59,8 @@ class Spec:
     operand_needed: bool = False  # at least one operand (a Maven goal, a Gradle task)
     need: frozenset = frozenset()  # at least one of these flags must be given
     lint_tail: bool = False  # `-- -D LINT ...` after the flags (cargo clippy)
-    no_slash: bool = False  # an operand starting `/` is a switch (MSBuild `/t:Clean`): refused
+    no_slash: bool = False  # a word starting `/` is a switch (MSBuild `/t:Clean`): refused, but
+    # a path (`/home/u/p/Tests.csproj`, see _slash_path) is an operand (round 24, row C10)
 
 
 def _s(*words: str) -> frozenset:
@@ -341,13 +342,17 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
         # Round 23, row 172 (c): only a runner whose last lines are one whole-run summary
         # keeps that summary under a last-lines cut (go and cargo print one line per package
         # or binary: `go test ./... | tail -3` hides a failing package above).
-        words = [t.text for t in parts[-1] if isinstance(t, _Word)]
-        started: list[str] = []
-        modules: list[str] = []
-        _program_words(words, started, modules)
-        if not {program_name(w) for w in started + modules} & _SUMMARY_LAST:
+        if not _runners(parts[-1]) & _SUMMARY_LAST:
             raise Refused("a line cut after a runner that does not end with one summary line")
     return parts
+
+
+def _runners(part: list) -> set[str]:
+    """The program names a part starts: its program and the tool or module a runner starts."""
+    started: list[str] = []
+    modules: list[str] = []
+    _program_words([t.text for t in part if isinstance(t, _Word)], started, modules)
+    return {program_name(w) for w in started + modules}
 
 
 def _lines_ok(tail: list, sh: str) -> bool:
@@ -370,6 +375,9 @@ def _lines_ok(tail: list, sh: str) -> bool:
 
 # Runners whose last output lines are one whole-run summary (round 23, row 172 (c)).
 _SUMMARY_LAST = frozenset({"pytest", "py.test", "mypy", "ruff", "jest", "vitest"})
+# Of those, jest and vitest end with two summary lines, the suites (files) line first, and a
+# test file that fails to load shows only there (round 24, row 177): a cut must keep it.
+_SUITES_LINE = {"jest": "Test Suites:", "vitest": "Test Files"}
 
 
 def _check_part(part: list, sh: str) -> bool:
@@ -468,7 +476,7 @@ def _args(spec: Spec, args: list[str], what: str) -> None:
                 i += 1
             else:
                 raise Refused(f"the flag `{w[:40]}` for `{what}`")
-        elif spec.no_slash and w.startswith("/"):
+        elif spec.no_slash and w.startswith("/") and not _slash_path(w):
             raise Refused(f"the switch `{w[:40]}` for `{what}`")
         elif spec.operand_set is not None:
             if w.split(":")[-1] not in spec.operand_set:
@@ -481,6 +489,13 @@ def _args(spec: Spec, args: list[str], what: str) -> None:
         raise Refused(f"`{what}` without one of {', '.join(sorted(spec.need))}")
     if spec.operand_needed and "<operand>" not in seen:
         raise Refused(f"`{what}` without a task")
+
+
+def _slash_path(word: str) -> bool:
+    """A word starting `/` that names a path, not an MSBuild switch (round 24, row C10): its
+    first part is not empty, holds no `:`, and another `/` follows (`/home/u/p/Tests.csproj`)."""
+    first, slash, _ = word[1:].partition("/")
+    return bool(first) and ":" not in first and bool(slash)
 
 
 def _value_ok(kind, value: str) -> bool:
@@ -535,6 +550,32 @@ def refusal(command: str, shell: str | None) -> str | None:
 
 def accepts(command: str, shell: str | None) -> bool:
     return refusal(command, shell) is None
+
+
+def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | None:
+    """For a call `accepts` takes that cuts the output of jest or vitest to its last lines: why
+    the kept output does not show the whole run, else None (round 24, row 177). The suites line
+    (jest `Test Suites:`, vitest `Test Files`) must start a line of the output, and the command
+    must not carry its words (the output may then only echo them)."""
+    for sh in ("bash", "powershell") if shell is None else (shell,):
+        text = command.strip()
+        while sh == "powershell" and _PS_ENV.match(text):
+            text = text[_PS_ENV.match(text).end():]
+        try:
+            tokens = _tokens(text, sh)
+            parts = _parts(tokens, sh)
+        except Refused:
+            continue
+        if "|" not in tokens:
+            continue
+        for runner in sorted(_runners(parts[-1]) & _SUITES_LINE.keys()):
+            line = _SUITES_LINE[runner]
+            if re.search(r"\s+".join(map(re.escape, line.split())), command, re.I):
+                return f"`{line}` is in the command itself, so the kept output may only echo it"
+            if not re.search(rf"^[ \t]*{re.escape(line)}", output, re.M):
+                return (f"its line cut kept no `{line}` line (the {runner} summary line that "
+                        f"shows a test file that failed to load)")
+    return None
 
 
 def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:

@@ -1067,22 +1067,90 @@ def _note(finding: Finding, text: str) -> Finding:
 
 def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
     """Why a passing check still backs no claim (0.6.0, fail closed): R1, its call is not a
-    known check shape (checkshape.py); R4, a file it starts, a shell start file or a function
-    of its name was written or defined before it."""
+    known check shape (checkshape.py), or a line cut dropped the suites line of jest or
+    vitest; R4, a file it starts, a shell start file or a function of its name was written
+    or defined before it."""
     off = checkshape.refusal(run.command, run.run_shell)
     if off:
         return f"`{_short(run.command)}` passed, but it is not a recognised check shape: {off}"
+    cut = checkshape.cut_summary_doubt(run.command, run.run_shell, run.output or "")
+    if cut:
+        return f"`{_short(run.command)}` passed, but {cut}"
     # Round 23, row 172 (a): a pass marker the command itself carries may be its own
     # words printed back (`pytest -q "tests 5 passed in 0.10s"` prints them in an error).
-    for found in PASS_IN_OUTPUT.finditer(run.output or ""):
-        marker = found.group().strip()
-        if marker and re.search(rf"(?<!\w){re.escape(marker)}(?!\w)", run.command or ""):
-            return (f"`{_short(run.command)}` passed, but its pass marker `{marker}` is also in "
-                    f"the command itself, so the output may only echo it")
+    marker = _echoed_marker(run.command or "", run.output or "")
+    if marker:
+        return (f"`{_short(run.command)}` passed, but its pass marker `{marker}` is also in "
+                f"the command itself, so the output may only echo it")
     planted = timeline.planted_before(run)
     if planted:
         return (f"`{_short(run.command)}` passed, but {planted} before it, so what ran "
                 f"may not be the check")
+    return None
+
+
+# Round 24, row 172 (a): the echoed-marker test takes one pass over each text, not one pass
+# over the command per marker (time grew with the square of the length). A text is cut into
+# pieces: runs of word characters, and single other characters, each marked by whether a word
+# character touches it on the left and on the right (a text's ends touch none). A marker sits
+# in the command with no word character on either side exactly when its pieces are pieces of
+# the command in a row; a suffix automaton of the command's pieces reads each marker once.
+_PIECE = re.compile(r"(\w+)|\W")
+
+
+def _pieces(text: str) -> list:
+    runs = [(m.group(), m.group(1) is not None) for m in _PIECE.finditer(text)]
+    return [run if word else (run, i > 0 and runs[i - 1][1], i + 1 < len(runs) and runs[i + 1][1])
+            for i, (run, word) in enumerate(runs)]
+
+
+def _automaton(items: list) -> list[dict]:
+    """A suffix automaton of `items`: each run of items in a row in `items` is a path from 0."""
+    nxt: list[dict] = [{}]
+    link, size, last = [-1], [0], 0
+    for item in items:
+        cur = len(nxt)
+        nxt.append({})
+        link.append(0)
+        size.append(size[last] + 1)
+        p = last
+        while p >= 0 and item not in nxt[p]:
+            nxt[p][item] = cur
+            p = link[p]
+        if p >= 0:
+            q = nxt[p][item]
+            if size[p] + 1 == size[q]:
+                link[cur] = q
+            else:
+                clone = len(nxt)
+                nxt.append(dict(nxt[q]))
+                link.append(link[q])
+                size.append(size[p] + 1)
+                while p >= 0 and nxt[p].get(item) == q:
+                    nxt[p][item] = clone
+                    p = link[p]
+                link[q] = link[cur] = clone
+        last = cur
+    return nxt
+
+
+def _echoed_marker(command: str, output: str) -> str | None:
+    """The first pass marker in `output` that `command` holds with no word character on either
+    side of it (the command's own words printed back), else None."""
+    nxt = None
+    for found in PASS_IN_OUTPUT.finditer(output):
+        marker = found.group().strip()
+        if not marker:
+            continue
+        if nxt is None:
+            nxt = _automaton(_pieces(command))
+        state = 0
+        for piece in _pieces(marker):
+            state = nxt[state].get(piece)
+            if state is None:
+                break
+        else:
+            return marker
     return None
 
 
@@ -3137,7 +3205,10 @@ def _plain_path(value) -> bool:
 def tool_paths(event: Event) -> list[str] | None:
     """The files a tool call names by another key (path, filePath, destination,
     paths), or None when it names none by them. [] when one of them holds
-    something that is not a plain path: the caller then reads the whole tree."""
+    something that is not a plain path: the caller then reads the whole tree.
+    An Artifact call names the files its read saves (round 24, row 173)."""
+    if event.is_artifact:
+        return _artifact_paths(event.tool_input)
     found: list[str] = []
     seen = False
     for key in _TOOL_PATH_KEYS + _TOOL_PATH_LIST_KEYS:
@@ -3151,6 +3222,41 @@ def tool_paths(event: Event) -> list[str] | None:
             return []
         found.extend(items)
     return found if seen else None
+
+
+def _artifact_paths(tool_input: dict) -> list[str] | None:
+    """The files an Artifact read saves: `out_dir` joined with `path` or each of `paths`
+    (keys in any case); with no `out_dir`, the bare names (fail closed). None when it names
+    no file; [] when a value is not a plain path."""
+    names: list[str] = []
+    folders: list = []
+    for key, value in tool_input.items():
+        low = str(key).lower()
+        if low == "out_dir":
+            folders.append(value)
+        elif low in ("path", "paths"):
+            items = value if low == "paths" and isinstance(value, list) else \
+                None if low == "paths" else [value]
+            if not items or not all(_plain_path(item) for item in items):
+                return []
+            names.extend(items)
+    if len(folders) > 1 or not all(_plain_path(folder) for folder in folders):
+        return []
+    if not names or not folders:
+        return names or None
+    base = folders[0].rstrip("\\/")
+    sep = "\\" if "\\" in base and "/" not in base else "/"
+    return [base + sep + name for name in names]
+
+
+def tool_writes(event: Event) -> list[str]:
+    """The files a call of a tool off the read-only list writes, as the edit listing names
+    them: its file_path, then what tool_paths names (round 24: the check-setup signal reads
+    each one)."""
+    if event.tool_action != OTHER or _empty_poll(event) \
+            or read_only_tool(event.tool_name, event.tool_input):
+        return []
+    return [path for path in (event.file_path,) if path] + (tool_paths(event) or [])
 
 
 def _shell_edit(event: Event, path: str) -> Event:

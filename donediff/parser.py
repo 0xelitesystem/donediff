@@ -37,7 +37,8 @@ import re
 from pathlib import Path
 
 from .evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, log_int, passed_counts
-from .models import CLAUDE_CODE_ACTIONS, SHELL, Delivery, Event, EventKind, Session
+from .models import (ARTIFACT_SAVE_KEYS, CLAUDE_CODE_ACTIONS, SAVE_TARGET_KEYS, SHELL,
+                     WRITE_INPUT_KEYS, Delivery, Event, EventKind, Session)
 
 MAX_LINE = 32 * 1024 * 1024  # bytes (characters in text mode) of one line; longer is skipped
 MAX_FILE = 512 * 1024 * 1024  # bytes of one Claude Code transcript; a larger one is not read
@@ -121,6 +122,12 @@ _PATH_KEYS = ("path",         # MCP filesystem write_file / edit_file, Cline and
               "filePath",     # OpenCode write, edit and multiedit
               "destination")  # MCP filesystem move_file
 _PATH_LIST_KEYS = ("paths",)  # MCP filesystem read_multiple_files
+# The keys models.read_only_tool reads, in any spelling (round 24, row 173): a key that hands a
+# tool text to write or a command, or one that names where it saves. A save key is kept as a
+# path (text, or a list of text, else None); any other only as present (None): its text is
+# not held. `edits` stays as kept below: the editors' list, or nothing.
+_READ_TEST_KEYS = (WRITE_INPUT_KEYS - {"edits"}) | SAVE_TARGET_KEYS | ARTIFACT_SAVE_KEYS
+_SAVE_KEYS = SAVE_TARGET_KEYS | ARTIFACT_SAVE_KEYS
 _EDIT_KEYS = ("old_string", "new_string")
 # Edit pairs kept per session: one kept pair costs about 15 times its
 # JSON, so 512 MiB of tiny MultiEdit pairs held 7.6 GB. Past the budget a
@@ -163,6 +170,15 @@ def kept_input(tool_input, edits: bool = True) -> dict:
         kept["edits"] = [{key: _text(edit[key]) for key in _EDIT_KEYS if key in edit}
                          for edit in pairs
                          if isinstance(edit, dict) and any(edit.get(key) for key in _EDIT_KEYS)]
+    for key, value in tool_input.items():
+        low = str(key).lower()
+        if key in kept or low not in _READ_TEST_KEYS:
+            continue
+        if low in _SAVE_KEYS:
+            listed = isinstance(value, list) and all(isinstance(v, str) for v in value)
+            kept[key] = value if isinstance(value, str) else list(value) if listed else None
+        else:
+            kept[key] = None
     return kept
 
 

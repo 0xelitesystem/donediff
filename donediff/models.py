@@ -47,8 +47,10 @@ READ_ONLY_TOOLS = frozenset({
     # (0.6.0, round 23): the task list (create, update, list, get, stop a task), a
     # question to the user, plan mode in and out, the agent and notice lists, the cron
     # list, the language server's reads, stopping a background shell, a wake-up timer,
-    # publishing a page from a file it reads. Skill, SlashCommand, SendMessage, Monitor
-    # and EnterWorktree can start work or a command, so they stay edits.
+    # publishing a page from a file it reads or reading a published page (its read with
+    # `path` or `paths` saves files, so that form is an edit: round 24). Skill,
+    # SlashCommand, SendMessage, Monitor and EnterWorktree can start work or a command,
+    # so they stay edits.
     "taskcreate", "taskupdate", "tasklist", "taskget", "taskstop", "askuserquestion",
     "exitplanmode", "enterplanmode", "listagents", "readnotifications", "cronlist", "lsp",
     "killshell", "schedulewakeup", "artifact",
@@ -66,6 +68,14 @@ READ_ONLY_TOOL_PREFIXES = ("read", "list", "get", "search", "find", "view", "sta
 WRITE_INPUT_KEYS = frozenset({"content", "contents", "new_string", "old_string", "new_source",
                               "edits", "command", "cmd", "commands", "script", "code", "patch",
                               "diff"})
+# A tool input key that names where a tool saves what it reads: any read-only-named tool
+# given one writes a file, so it is an edit whatever its name says (round 24, row 173).
+SAVE_TARGET_KEYS = frozenset({"out_dir", "output_dir", "outdir", "output_path", "output_file",
+                              "save_path", "save_to", "save_as", "download_path", "dest",
+                              "destination", "target_path", "target_file"})
+# Claude Code's Artifact reads a published page; with `path` or `paths` its read saves the
+# published files into `out_dir` (round 24, row 173): only its publish and plain read only read.
+ARTIFACT_SAVE_KEYS = frozenset({"out_dir", "path", "paths"})
 # Words that join two actions in one MCP name (`get_then_erase`, `view_and_wipe`).
 _JOIN_WORDS = frozenset({"and", "then", "or"})
 # ... unless that last name holds a write verb anywhere (`find_and_replace`,
@@ -84,9 +94,14 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
     """True for a tool on the read-only list: by its whole name, or for an MCP
     tool (mcp__server__name) by its last part's name or first word, when no part
     of that last name is a write verb (fail closed). Never when its input carries
-    text to write or a command (WRITE_INPUT_KEYS), and never for an MCP name of more
-    than three parts or one that joins two actions (round 23)."""
-    if tool_input and any(str(key).lower() in WRITE_INPUT_KEYS for key in tool_input):
+    text to write or a command (WRITE_INPUT_KEYS) or names where it saves
+    (SAVE_TARGET_KEYS), never for an Artifact read that saves files
+    (ARTIFACT_SAVE_KEYS), and never for an MCP name of more than three parts or one
+    that joins two actions (rounds 23 and 24). Input keys are read in any case."""
+    keys = {str(key).lower() for key in tool_input} if tool_input else set()
+    if keys & WRITE_INPUT_KEYS or keys & SAVE_TARGET_KEYS:
+        return False
+    if artifact_tool(name) and keys & ARTIFACT_SAVE_KEYS:
         return False
     low = (name or "").lower()
     if low.startswith("mcp__"):
@@ -102,6 +117,12 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
             return False
         return last.lower() in READ_ONLY_TOOLS or words[0] in READ_ONLY_TOOL_PREFIXES
     return low in READ_ONLY_TOOLS
+
+
+def artifact_tool(name: str) -> bool:
+    """Claude Code's Artifact tool, by its whole name or an MCP name's last part, any case."""
+    low = (name or "").lower()
+    return low == "artifact" or (low.startswith("mcp__") and low.rsplit("__", 1)[-1] == "artifact")
 
 
 @dataclass
@@ -214,6 +235,11 @@ class Event:
 
     def is_file_edit(self) -> bool:
         return self.tool_action in FILE_ACTIONS
+
+    @property
+    def is_artifact(self) -> bool:
+        """A call of Claude Code's Artifact tool (its read may save files, round 24)."""
+        return artifact_tool(self.tool_name)
 
     def mark_not_run(self, status: str, output: str = "") -> None:
         """The agent's own record says this call never ran (declined, skipped)

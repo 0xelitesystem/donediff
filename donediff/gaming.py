@@ -115,8 +115,11 @@ def _setup_file(path: str) -> bool:
 
 def _setup_change(event: Event) -> str | None:
     """Why one call changed a check's setup, or None (the check-setup signal's only test)."""
-    if event.is_file_edit() and _setup_file(event.file_path):
-        return f"{base_name(event.file_path)} written: a check run after it may run differently"
+    from .verify import tool_writes  # here, not at the top: verify is the larger module
+    named = next((p for p in ([event.file_path] if event.is_file_edit() else tool_writes(event))
+                  if _setup_file(p)), None)
+    if named:
+        return f"{base_name(named)} written: a check run after it may run differently"
     command = event.command
     if not command:
         return None
