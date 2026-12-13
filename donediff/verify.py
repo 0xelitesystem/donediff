@@ -1555,7 +1555,7 @@ def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
 _PIECE = re.compile(r"(\w+)|\W")
 
 
-def _pieces(text: str) -> list:
+def _marker_pieces(text: str) -> list:
     runs = [(m.group(), m.group(1) is not None) for m in _PIECE.finditer(text)]
     return [run if word else (run, i > 0 and runs[i - 1][1], i + 1 < len(runs) and runs[i + 1][1])
             for i, (run, word) in enumerate(runs)]
@@ -1600,9 +1600,9 @@ def _echoed_marker(command: str, output: str) -> str | None:
         if not marker:
             continue
         if nxt is None:
-            nxt = _automaton(_pieces(command))
+            nxt = _automaton(_marker_pieces(command))
         state = 0
-        for piece in _pieces(marker):
+        for piece in _marker_pieces(marker):
             state = nxt[state].get(piece)
             if state is None:
                 break
