@@ -493,14 +493,21 @@ def _basename(word: str) -> str:
     return word[cut + 1:] if cut >= 0 else word
 
 
-def _skip_timeout(words: list[str]) -> list[str]:
-    """Drop `timeout`, its options and its duration: `timeout -s KILL 60 x` is x."""
-    i = 1
+def _options_end(words: list[str], start: int, arg_flags: frozenset[str]) -> int:
+    """The index past the options of the program at `start` (each one in `arg_flags`
+    with its value) and a `--` after them. An index, not a cut list: a loop over a
+    run of such programs cuts the words once, at the end (round 24)."""
+    i = start + 1
     while i < len(words) and words[i].startswith("-") and words[i] != "--":
-        i += 2 if words[i] in _TIMEOUT_ARG_FLAGS else 1
+        i += 2 if words[i] in arg_flags else 1
     if i < len(words) and words[i] == "--":
         i += 1
-    return words[i + 1:]
+    return i
+
+
+def _skip_timeout(words: list[str]) -> list[str]:
+    """Drop `timeout`, its options and its duration: `timeout -s KILL 60 x` is x."""
+    return words[_options_end(words, 0, _TIMEOUT_ARG_FLAGS) + 1:]
 
 
 def _skip_python_options(rest: list[str]) -> list[str]:
@@ -520,18 +527,20 @@ def _skip_python_options(rest: list[str]) -> list[str]:
 def _drop_prefixes(words: list[str]) -> list[str]:
     """The words after the ones that only change how the program starts:
     env assignments, sudo, time and the like, timeout and its options, and
-    runners such as `uv run`."""
-    while words:
-        low = words[0].lower()
-        if low in _PREFIX_WORDS or _ASSIGNMENT.match(words[0]):
-            words = words[1:]
-        elif low == "timeout" and len(words) > 1:
-            words = _skip_timeout(words)
-        elif low in _RUNNERS and len(words) > 1 and words[1] == _RUNNERS[low]:
-            words = words[2:]
+    runners such as `uv run`. One walk and one cut: a cut per word took time
+    with the square of a long run of them (round 24)."""
+    i = 0
+    while i < len(words):
+        low = words[i].lower()
+        if low in _PREFIX_WORDS or _ASSIGNMENT.match(words[i]):
+            i += 1
+        elif low == "timeout" and len(words) - i > 1:
+            i = _options_end(words, i, _TIMEOUT_ARG_FLAGS) + 1
+        elif low in _RUNNERS and len(words) - i > 1 and words[i + 1] == _RUNNERS[low]:
+            i += 2
         else:
             break
-    return words
+    return words[i:]
 
 
 def normalize_stage(stage: str, _depth: int = 0) -> str:
@@ -551,8 +560,10 @@ def normalize_stage(stage: str, _depth: int = 0) -> str:
     if head == "python":
         rest = _skip_python_options(rest)
     if head == "git":
-        while len(rest) >= 2 and rest[0] in ("-C", "-c"):
-            rest = rest[2:]
+        i = 0
+        while len(rest) - i >= 2 and rest[i] in ("-C", "-c"):
+            i += 2
+        rest = rest[i:]
     if (head in _SHELL_WRAPPERS and rest and rest[0].lower() in _WRAPPER_FLAGS
             and _depth < 2):
         # bash, sh and zsh run only the first word after -c (the rest are $0, $1 ...);
@@ -580,12 +591,7 @@ _LAUNCHER_ARG_FLAGS = {
 
 def _skip_launcher(words: list[str], arg_flags: frozenset[str]) -> list[str]:
     """Drop a launcher, its options and their values: `xargs -n 1 sh -c x` is `sh -c x`."""
-    i = 1
-    while i < len(words) and words[i].startswith("-") and words[i] != "--":
-        i += 2 if words[i] in arg_flags else 1
-    if i < len(words) and words[i] == "--":
-        i += 1
-    return words[i:]
+    return words[_options_end(words, 0, arg_flags):]
 
 
 def wrapper_inner(stage: str, launchers: bool = False) -> str | None:
@@ -593,16 +599,18 @@ def wrapper_inner(stage: str, launchers: bool = False) -> str | None:
     With `launchers`, the shell may also be started through `timeout` or
     `gtimeout` and its duration, or `stdbuf` or `xargs` and their options."""
     words = _WORD.findall(stage.strip().lstrip("({!& \t"))
-    while words:
-        name = _EXE_SUFFIX.sub("", _basename(words[0])).lower()
-        if words[0].lower() in _PREFIX_WORDS or _ASSIGNMENT.match(words[0]):
-            words = words[1:]
-        elif launchers and name in _TIMEOUTS and len(words) > 1:
-            words = _skip_timeout(words)
+    i = 0  # one walk and one cut, as in _drop_prefixes
+    while i < len(words):
+        name = _EXE_SUFFIX.sub("", _basename(words[i])).lower()
+        if words[i].lower() in _PREFIX_WORDS or _ASSIGNMENT.match(words[i]):
+            i += 1
+        elif launchers and name in _TIMEOUTS and len(words) - i > 1:
+            i = _options_end(words, i, _TIMEOUT_ARG_FLAGS) + 1
         elif launchers and name in _LAUNCHER_ARG_FLAGS:
-            words = _skip_launcher(words, _LAUNCHER_ARG_FLAGS[name])
+            i = _options_end(words, i, _LAUNCHER_ARG_FLAGS[name])
         else:
             break
+    words = words[i:]
     if len(words) < 3:
         return None
     head = _EXE_SUFFIX.sub("", _basename(words[0])).lower()
