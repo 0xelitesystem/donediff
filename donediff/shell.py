@@ -505,11 +505,6 @@ def _options_end(words: list[str], start: int, arg_flags: frozenset[str]) -> int
     return i
 
 
-def _skip_timeout(words: list[str]) -> list[str]:
-    """Drop `timeout`, its options and its duration: `timeout -s KILL 60 x` is x."""
-    return words[_options_end(words, 0, _TIMEOUT_ARG_FLAGS) + 1:]
-
-
 def _skip_python_options(rest: list[str]) -> list[str]:
     """Drop interpreter options before -m: `-3 -X utf8 -u -m pytest` is `-m pytest`."""
     i = 0
@@ -587,11 +582,6 @@ _LAUNCHER_ARG_FLAGS = {
                         "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--eof",
                         "--max-chars"}),
 }
-
-
-def _skip_launcher(words: list[str], arg_flags: frozenset[str]) -> list[str]:
-    """Drop a launcher, its options and their values: `xargs -n 1 sh -c x` is `sh -c x`."""
-    return words[_options_end(words, 0, arg_flags):]
 
 
 def wrapper_inner(stage: str, launchers: bool = False) -> str | None:
