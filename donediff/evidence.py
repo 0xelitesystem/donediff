@@ -475,9 +475,6 @@ def _fails_again(statements) -> bool:
 _STATUS_INDEX = re.compile(r"PIPESTATUS\[(\d+)\]", re.IGNORECASE)
 _STATUS_LAST = re.compile(r"\$(?:\?|\{\?\})")
 _STATUS_NATIVE = re.compile(r"\$\{?LASTEXITCODE\b", re.IGNORECASE)
-# PowerShell cmdlets (Verb-Noun) and their common aliases: they leave
-# $LASTEXITCODE alone, so after `npm test | Select-Object` it is still npm's.
-_PS_CMDLET = re.compile(r"[a-z]+-[a-z]+|select|where|sort|measure|foreach|%|\?|ft|fl")
 
 
 def _reads_own_stage(text: str, stages: list[str], own: set[int], pipefail: bool) -> bool:
