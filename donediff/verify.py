@@ -558,6 +558,11 @@ class Timeline:
         self._not_for_done = {id(e) for _, e in tool_edits}
         per_kind: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         for key, event in shells:
+            # Round 24: a run the after-pass reading takes as writing nothing writes where a
+            # variable it reads names (_OUTPUT_PATH_VARS: `export RUFF_OUTPUT_FILE=src/app.py`,
+            # then `ruff check --diff .`), as its inline form does: after its own run too.
+            if _writes_by_variable(event.command, event.run_shell, event.exported_before):
+                changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
             if not event.check_types & CHECK_TYPES:
                 changes.extend((key, _shell_edit(event, path))
                                for path in shell_edit_paths(event.command,
@@ -1532,14 +1537,17 @@ def _note(finding: Finding, text: str) -> Finding:
     return replace(finding, evidence=f"{finding.evidence}; {text}")
 
 
-def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
+def _shape_doubt(timeline: Timeline, run: Event, kind: ClaimType | None = None) -> str | None:
     """Why a passing check still backs no claim (0.6.0, fail closed): R1, its call is not a
-    known check shape (checkshape.py), or a line cut dropped the suites line of jest or
+    known check shape (checkshape.py), a stage of the claim's `kind` is `ruff check --diff`
+    (round 24, _RUFF_DIFF_DOUBT), or a line cut dropped the suites line of jest or
     vitest; R4, a file it starts, a shell start file or a function of its name was written
     or defined before it."""
     off = checkshape.refusal(run.command, run.run_shell)
     if off:
         return f"`{_short(run.command)}` passed, but it is not a recognised check shape: {off}"
+    if kind is not None and _ruff_diff_stage(run.command, run.run_shell, kind):
+        return f"`{_short(run.command)}` passed, but {_RUFF_DIFF_DOUBT}"
     cut = checkshape.cut_summary_doubt(run.command, run.run_shell, run.output or "")
     if cut:
         return f"`{_short(run.command)}` passed, but {cut}"
@@ -1666,11 +1674,13 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                        if folder and any(not _inside(e, folder) for e in edits_after) else "")
             way_out = (_RUFF_WAY_OUT if any(e.file_path == WORK_TREE
                                             and _plain_ruff_check(e.command, e.run_shell)
+                                            and not _writes_by_variable(e.command, e.run_shell,
+                                                                        e.exported_before)
                                             for e in edits_after) else "")
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} edited afterwards "
                           f"with no re-run before the claim{outside}{way_out}", run)
-        doubt = _shape_doubt(timeline, run)
+        doubt = _shape_doubt(timeline, run, kind)
         if doubt:
             return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     return _rewound_cap(timeline, kind, run_key, ctx, claim, _found(
@@ -1926,7 +1936,7 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
             if _command_failed(run):
                 return _found(claim, ctx, Verdict.CONTRADICTED,
                               f"check after final edit failed: `{_short(run.command)}`", run)
-            doubt = _no_proof(run, claim_type) or _shape_doubt(timeline, run)
+            doubt = _no_proof(run, claim_type) or _shape_doubt(timeline, run, claim_type)
             if doubt:
                 return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
             found = _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
@@ -3428,6 +3438,78 @@ def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
                 flags = _ruff_check_flags(args[1:])
                 if not flags & _RUFF_WRITES and not _ruff_check_read_only(flags):
                     return True
+    return False
+
+
+# Round 24: `ruff check --diff` implies `--fix-only` (`ruff check --help`): a real ruff exits 0
+# when the only errors are ones it cannot fix, so as the claim's own run a pass shows only that
+# nothing was left to fix. After a pass it writes nothing and keeps that reading.
+_RUFF_DIFF_DOUBT = ("`--diff` implies `--fix-only`: `ruff check` then exits 0 when the only errors "
+                    "are ones it cannot fix, so the pass does not show that the lint passes (lint "
+                    "without `--diff`)")
+
+
+def _ruff_diff_stage(command: str, shell: str | None, kind: ClaimType) -> bool:
+    """True when a stage of `command` that backs `kind` is `ruff check` with `--diff`."""
+    for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
+        for stage in (s for s in statement.stages if s):
+            words = command_words(normalize_stage(stage))
+            if not words or kind not in stage_types(stage):
+                continue
+            head, args = _program_and_args(words[0].lower(), words[1:])
+            if head == "ruff" and args[:1] and args[0].lower() == "check" \
+                    and "--diff" in _ruff_check_flags(args[1:]):
+                return True
+    return False
+
+
+# Round 24: variables that a program the after-pass reading takes as writing nothing
+# (_plain_check_stage) reads as the path of a file or folder it writes, each from the program's
+# own help or docs: `ruff check --help` (`-o, --output-file`, `--cache-dir`), `ruff format
+# --help` (`--cache-dir`), mypy's `--cache-dir`, pylint's persistent data folder, the pip
+# pyright's cache folder, coverage's `--data-file` (pytest with pytest-cov), and the folders the
+# go command writes. A loader name (_exported_loader: PYTEST_*, GOFLAGS, CARGO_* ...) caps a
+# later check already. Lower case, as export_state keeps names: Windows hands a program its
+# variables whatever their case.
+_OUTPUT_PATH_VARS = {
+    ("ruff", "check"): frozenset({"ruff_output_file", "ruff_cache_dir"}),
+    ("ruff", "format"): frozenset({"ruff_cache_dir"}),
+    ("mypy",): frozenset({"mypy_cache_dir"}),
+    ("pylint",): frozenset({"pylinthome"}),
+    ("pyright",): frozenset({"pyright_python_cache_dir"}),
+    ("pytest",): frozenset({"coverage_file"}), ("py.test",): frozenset({"coverage_file"}),
+    ("go",): frozenset({"gocache", "gomodcache", "gotmpdir"}),
+}
+_OUTPUT_PATH_NAMES = frozenset().union(*_OUTPUT_PATH_VARS.values())
+
+
+def _output_path_vars(stage: str) -> frozenset[str]:
+    """The variables of _OUTPUT_PATH_VARS that the stage's program reads."""
+    words = command_words(normalize_stage(stage))
+    if not words:
+        return frozenset()
+    head, args = _program_and_args(words[0].lower(), words[1:])
+    found = _OUTPUT_PATH_VARS.get((head,), frozenset())
+    if args:
+        found |= _OUTPUT_PATH_VARS.get((head, args[0].lower()), frozenset())
+    return found
+
+
+def _writes_by_variable(command: str, shell: str | None, exported: frozenset[str]) -> bool:
+    """True when a stage of `command` that the after-pass reading takes as writing nothing
+    (_plain_check_stage) starts a program after a variable it reads as an output path
+    (_OUTPUT_PATH_VARS) was set: by an earlier call (`exported`, export_state of each earlier
+    call) or by a statement before it in this call."""
+    if not command or not (_OUTPUT_PATH_NAMES & exported
+                           or _OUTPUT_PATH_NAMES & export_state(command, shell)):
+        return False
+    for sh in _readings(shell):
+        seen = set(exported)
+        for statement in split_statements(command, sh):
+            for stage in (s for s in statement.stages if s):
+                if _output_path_vars(stage) & seen and _plain_check_stage(stage, shell):
+                    return True
+            seen |= export_state(command[statement.start:statement.end], sh)
     return False
 
 
