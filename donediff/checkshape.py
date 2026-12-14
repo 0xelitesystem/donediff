@@ -342,6 +342,10 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
         # Round 23, row 172 (c): only a runner whose last lines are one whole-run summary
         # keeps that summary under a last-lines cut (go and cargo print one line per package
         # or binary: `go test ./... | tail -3` hides a failing package above).
+        if not any(isinstance(t, _Word) for t in parts[-1]):
+            # A last part of `&` alone names no program to cut after; without the cut
+            # it reads "`&`", so it reads the same here (round 24: it raised IndexError).
+            raise Refused("`&`")
         if not _runners(parts[-1]) & _SUMMARY_LAST:
             raise Refused("a line cut after a runner that does not end with one summary line")
     return parts
