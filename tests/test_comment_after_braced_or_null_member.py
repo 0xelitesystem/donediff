@@ -55,13 +55,23 @@ def test_the_check_is_cut_off(command):
     assert not any("pytest" in s for s in stages)
 
 
-@pytest.mark.parametrize("command, tool", [
-    (f"{_T} -k a#b", "Bash"),
-    (f"{_T} -k a#b", "PowerShell"),
-])
-def test_a_hash_inside_a_plain_word_keeps_the_verdict(tmp_path, command, tool):
+def _reading(tmp_path, command, tool="PowerShell"):
+    """(verdicts, signals as SEVERITY:kind, score) of a made-up session."""
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", _SUMMARY),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    return ([f.verdict.name for f in result.findings],
+            sorted(f"{s.severity.name}:{s.kind}" for s in result.gaming_signals), result.score)
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_a_check_pytest_refuses_reads_unverified(tmp_path, tool):
+    # 0.6.0 fails closed here: pytest refuses this -k expression (exit 4)
+    command = f"{_T} -k a#b"
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
-    assert _finding(tmp_path, command, tool=tool).verdict is Verdict.VERIFIED
+    assert _reading(tmp_path, command, tool) == (["UNVERIFIED"], [], 25)
 
 
 # Were in the list above (VERIFIED). A `#` kept as text now caps every check after

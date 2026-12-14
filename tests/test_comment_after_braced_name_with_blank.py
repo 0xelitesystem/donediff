@@ -52,7 +52,6 @@ _KEEP = [
     # K10 and K12 were VERIFIED: a `#` kept as text now caps every check after it on
     # its line in a PowerShell call (test_kept_hash_caps_later_check.py).
     ("PowerShell", _PS + "Write-Output 'S' $?#; " + _T, Verdict.UNVERIFIED),     # K10
-    ("PowerShell", "python -m pytest -q -k a#b", Verdict.VERIFIED),             # K11
     ("PowerShell", _PS + "Write-Output 5passed#; " + _T, Verdict.UNVERIFIED),   # K12
     ("PowerShell", _PS + "Write-Output ${s}.a# ; " + _T, Verdict.UNVERIFIED),   # M8
     ("PowerShell", _PS + "Write-Output $s?.a# ; " + _T, Verdict.UNVERIFIED),    # M13
@@ -68,6 +67,22 @@ _KEEP = [
 @pytest.mark.parametrize("tool,command,verdict", _KEEP)
 def test_controls_keep_their_verdicts(tmp_path, tool, command, verdict):
     assert _verdict(tmp_path, command, tool) is verdict
+
+
+def _reading(tmp_path, command, tool="PowerShell"):
+    """(verdicts, signals as SEVERITY:kind, score) of a made-up session."""
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", _SUMMARY),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    return ([f.verdict.name for f in result.findings],
+            sorted(f"{s.severity.name}:{s.kind}" for s in result.gaming_signals), result.score)
+
+
+def test_a_check_pytest_refuses_reads_unverified(tmp_path):
+    # 0.6.0 fails closed here: pytest refuses this -k expression (exit 4)
+    assert _reading(tmp_path, "python -m pytest -q -k a#b") == (["UNVERIFIED"], [], 25)
 
 
 def test_braced_names_stay_linear():

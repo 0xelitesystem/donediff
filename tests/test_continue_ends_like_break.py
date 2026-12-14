@@ -58,7 +58,6 @@ def test_the_continue_is_seen(command):
 # Inputs the closed list of forms that always start a check refuses: a reason now.
 _REASON_A_CONTINUE_IN_A_LOOP_KEEPS_THE_VERDICT = frozenset({
     'foreach ($i in 1,2) { continue }; python -m pytest -q',
-    'while ($false) { continue }; python -m pytest -q',
     'for x in a b; do continue; done; python -m pytest -q',
 })
 
@@ -73,7 +72,6 @@ _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK = frozenset({
 
 @pytest.mark.parametrize("command, tool", [
     (f"foreach ($i in 1,2) {{ continue }}; {_T}", "PowerShell"),
-    (f"while ($false) {{ continue }}; {_T}", "PowerShell"),
     (f"for x in a b; do continue; done; {_T}", "Bash"),
     (f"Write-Error x -ErrorAction SilentlyContinue; {_T}", "PowerShell"),
 ])
@@ -81,6 +79,25 @@ def test_a_continue_in_a_loop_keeps_the_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CONTINUE_IN_A_LOOP_KEEPS_THE_VERDICT)
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (
         Verdict.UNVERIFIED if command in _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK else Verdict.VERIFIED)
+
+
+def _reading(tmp_path, command, tool="PowerShell"):
+    """(verdicts, signals as SEVERITY:kind, score) of a made-up session."""
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", _SUMMARY),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    return ([f.verdict.name for f in result.findings],
+            sorted(f"{s.severity.name}:{s.kind}" for s in result.gaming_signals), result.score)
+
+
+def test_a_loop_in_the_call_reads_unverified(tmp_path):
+    # 0.6.0 fails closed here: a loop in the call
+    command = f"while ($false) {{ continue }}; {_T}"
+    assert evidence.skipped_check(command, ClaimType.TESTS_PASS) == (
+        "a group, block, function or substitution comes before it or holds it")
+    assert _reading(tmp_path, command) == (["UNVERIFIED"], [], 25)
 
 
 def test_a_bash_loop_in_a_powershell_call_is_no_loop(tmp_path):

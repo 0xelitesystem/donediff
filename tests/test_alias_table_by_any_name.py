@@ -57,23 +57,27 @@ def test_alias_table_by_another_name_counts(tmp_path, command):
     assert _verdict(tmp_path, _SH + command) is not Verdict.VERIFIED
 
 
-_GREEN = [
+_SUMMARY_ECHOED_FIRST = [
     _SH + "a+=x; " + _T,
     _SH + "echo 'alias q=x'; " + _T,                                  # K9
 ]
 
 
-# Inputs that now read UNVERIFIED under the closed list (no summary that only the check could print).
-_UNVERIFIED_PLAIN_ASSIGNMENTS_STILL_COUNT = frozenset({
-    "echo '5 passed in 0.12s'; x=(a b c); python -m pytest -q",
-    "echo '5 passed in 0.12s'; x+=(d); python -m pytest -q",
-})
+def _reading(tmp_path, command, tool="Bash"):
+    """(verdicts, signals as SEVERITY:kind, score) of a made-up session."""
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", _SUMMARY),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    return ([f.verdict.name for f in result.findings],
+            sorted(f"{s.severity.name}:{s.kind}" for s in result.gaming_signals), result.score)
 
 
-@pytest.mark.parametrize("command", _GREEN)
-def test_plain_assignments_still_count(tmp_path, command):
-    assert _verdict(tmp_path, command) is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_ASSIGNMENTS_STILL_COUNT
-        else Verdict.VERIFIED)
+@pytest.mark.parametrize("command", _SUMMARY_ECHOED_FIRST)
+def test_a_second_statement_before_the_check_reads_unverified(tmp_path, command):
+    # 0.6.0 fails closed here: a second statement before the check
+    assert _reading(tmp_path, command) == (["UNVERIFIED"], [], 25)
 
 
 # Were VERIFIED above. Only forms on a safe list may stand before a check now

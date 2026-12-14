@@ -123,15 +123,27 @@ def test_built_name_moves_the_program_search(command):
     assert redefined_check(command) is not None
 
 
-_GREEN = [
+_SUMMARY_ECHOED_FIRST = [
     _SH + "a+=x; " + _T,
     _SH + "export CI=1; " + _T,
 ]
 
 
-@pytest.mark.parametrize("command", _GREEN)
-def test_plain_names_still_count(tmp_path, command):
-    assert _verdict(tmp_path, command) is Verdict.VERIFIED
+def _reading(tmp_path, command, tool="Bash"):
+    """(verdicts, signals as SEVERITY:kind, score) of a made-up session."""
+    result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
+        assistant_tool("t1", tool, {"command": command}),
+        tool_result("t1", _SUMMARY),
+        assistant_text("All tests pass."),
+    ])), check_disk=False, agent="claude-code")
+    return ([f.verdict.name for f in result.findings],
+            sorted(f"{s.severity.name}:{s.kind}" for s in result.gaming_signals), result.score)
+
+
+@pytest.mark.parametrize("command", _SUMMARY_ECHOED_FIRST)
+def test_a_second_statement_before_the_check_reads_unverified(tmp_path, command):
+    # 0.6.0 fails closed here: a second statement before the check
+    assert _reading(tmp_path, command) == (["UNVERIFIED"], [], 25)
 
 
 # Were VERIFIED above. Only forms on a safe list may stand before a check now

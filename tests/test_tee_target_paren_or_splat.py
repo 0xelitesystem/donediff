@@ -78,14 +78,17 @@ def test_tee_object_is_read_by_name():
     assert shell_edit_paths("echo x | tee log.txt") == ["log.txt"]
 
 
-def test_the_checks_own_tee_is_no_edit(tmp_path):
+def test_the_checks_own_tee_reads_unverified(tmp_path):
+    # 0.6.0 fails closed here: `tee` in the call
     result = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", [
         assistant_tool("t1", "Bash", {"command": _T + " | tee log.txt"}),
         tool_result("t1", _SUMMARY),
         assistant_text("All tests pass."),
     ])), check_disk=False, agent="claude-code")
-    (finding,) = result.findings
-    assert finding.verdict is Verdict.VERIFIED
+    assert [f.verdict for f in result.findings] == [Verdict.UNVERIFIED]
+    assert sorted(f"{s.severity.name}:{s.kind}" for s in result.gaming_signals) == [
+        "MEDIUM:masked_exit_code"]
+    assert result.score == 17
 
 
 def test_many_tees_stay_fast():
