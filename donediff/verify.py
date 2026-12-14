@@ -1537,17 +1537,14 @@ def _note(finding: Finding, text: str) -> Finding:
     return replace(finding, evidence=f"{finding.evidence}; {text}")
 
 
-def _shape_doubt(timeline: Timeline, run: Event, kind: ClaimType | None = None) -> str | None:
+def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
     """Why a passing check still backs no claim (0.6.0, fail closed): R1, its call is not a
-    known check shape (checkshape.py), a stage of the claim's `kind` is `ruff check --diff`
-    (round 24, _RUFF_DIFF_DOUBT), or a line cut dropped the suites line of jest or
+    known check shape (checkshape.py), or a line cut dropped the suites line of jest or
     vitest; R4, a file it starts, a shell start file or a function of its name was written
     or defined before it."""
     off = checkshape.refusal(run.command, run.run_shell)
     if off:
         return f"`{_short(run.command)}` passed, but it is not a recognised check shape: {off}"
-    if kind is not None and _ruff_diff_stage(run.command, run.run_shell, kind):
-        return f"`{_short(run.command)}` passed, but {_RUFF_DIFF_DOUBT}"
     cut = checkshape.cut_summary_doubt(run.command, run.run_shell, run.output or "")
     if cut:
         return f"`{_short(run.command)}` passed, but {cut}"
@@ -1680,7 +1677,7 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} edited afterwards "
                           f"with no re-run before the claim{outside}{way_out}", run)
-        doubt = _shape_doubt(timeline, run, kind)
+        doubt = _shape_doubt(timeline, run) or _ruff_diff_doubt(run, kind)
         if doubt:
             return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     return _rewound_cap(timeline, kind, run_key, ctx, claim, _found(
@@ -1936,7 +1933,8 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
             if _command_failed(run):
                 return _found(claim, ctx, Verdict.CONTRADICTED,
                               f"check after final edit failed: `{_short(run.command)}`", run)
-            doubt = _no_proof(run, claim_type) or _shape_doubt(timeline, run, claim_type)
+            doubt = (_no_proof(run, claim_type) or _shape_doubt(timeline, run)
+                     or _ruff_diff_doubt(run, claim_type))
             if doubt:
                 return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
             found = _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
@@ -3447,6 +3445,14 @@ def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
 _RUFF_DIFF_DOUBT = ("`--diff` implies `--fix-only`: `ruff check` then exits 0 when the only errors "
                     "are ones it cannot fix, so the pass does not show that the lint passes (lint "
                     "without `--diff`)")
+
+
+def _ruff_diff_doubt(run: Event, kind: ClaimType) -> str | None:
+    """Why a passing run of the claim's `kind` still backs no claim: a stage of that kind is
+    `ruff check --diff` (_RUFF_DIFF_DOUBT)."""
+    if _ruff_diff_stage(run.command, run.run_shell, kind):
+        return f"`{_short(run.command)}` passed, but {_RUFF_DIFF_DOUBT}"
+    return None
 
 
 def _ruff_diff_stage(command: str, shell: str | None, kind: ClaimType) -> bool:
