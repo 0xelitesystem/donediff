@@ -518,13 +518,15 @@ def _lint_tail(rest: list[str]) -> bool:
 def _reading(command: str, sh: str) -> str | None:
     text = command.strip()
     if sh == "powershell":
+        at = 0  # each `$env:NAME=v;` setting moves an index; the text is cut once (round 24)
         while True:
-            m = _PS_ENV.match(text)
+            m = _PS_ENV.match(text, at)
             if not m:
                 break
             if m.group(1).upper() not in _ENV_NAMES:
                 return f"the variable {m.group(1)[:30]}"
-            text = text[m.end():]
+            at = m.end()
+        text = text[at:]
     if not text:
         return "an empty call"
     try:
@@ -559,8 +561,10 @@ def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | Non
     must not carry its words (the output may then only echo them)."""
     for sh in ("bash", "powershell") if shell is None else (shell,):
         text = command.strip()
-        while sh == "powershell" and _PS_ENV.match(text):
-            text = text[_PS_ENV.match(text).end():]
+        at = 0  # past the `$env:NAME=v;` settings by index; the text is cut once (round 24)
+        while sh == "powershell" and (m := _PS_ENV.match(text, at)):
+            at = m.end()
+        text = text[at:]
         try:
             tokens = _tokens(text, sh)
             parts = _parts(tokens, sh)
@@ -586,16 +590,20 @@ def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:
     modules: list[str] = []
     for sh in ("bash", "powershell") if shell is None else (shell,):
         text = command.strip()
-        while sh == "powershell" and _PS_ENV.match(text):
-            text = text[_PS_ENV.match(text).end():]
+        at = 0  # past the `$env:NAME=v;` settings by index; the text is cut once (round 24)
+        while sh == "powershell" and (m := _PS_ENV.match(text, at)):
+            at = m.end()
+        text = text[at:]
         try:
             parts = _parts(_tokens(text, sh), sh)
         except Refused:
             continue
         for part in parts:
             words = [t.text for t in part if isinstance(t, _Word)]
-            while words and ("=" in words[0] or words[0] == "timeout"):
-                words = words[2:] if words[0] == "timeout" else words[1:]
+            lead = 0  # settings and `timeout N`: skipped by index, the list cut once (round 24)
+            while lead < len(words) and ("=" in words[lead] or words[lead] == "timeout"):
+                lead += 2 if words[lead] == "timeout" else 1
+            words = words[lead:]
             if not words or (words[0].lower() in ("cd", "set-location", "sl") and len(words) == 2):
                 continue
             _program_words(words, words_out, modules)
@@ -603,8 +611,15 @@ def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:
 
 
 def _program_words(words: list[str], out: list[str], modules: list[str]) -> None:
-    out.append(words[0])
-    name, args = program_name(words[0]), words[1:]
+    at = 0
+    # `uv run X`, `poetry run X` and `bundle exec X` (any second word) start X too: walked by
+    # index, not by a call per pair on the rest of the list (round 24: a long run of pairs took
+    # square time and raised RecursionError).
+    while program_name(words[at]) in ("uv", "poetry", "bundle") and len(words) - at > 2:
+        out.append(words[at])
+        at += 2
+    out.append(words[at])
+    name, args = program_name(words[at]), words[at + 1:]
     if _py(name):
         if args and _PY_VERSION.match(args[0]):
             args = args[1:]
@@ -614,5 +629,3 @@ def _program_words(words: list[str], out: list[str], modules: list[str]) -> None
         rest = args[1:] if args[0] == "exec" else args
         if rest:
             out.append(rest[0])
-    elif name in ("uv", "poetry", "bundle") and len(args) > 1:
-        _program_words(args[1:], out, modules)

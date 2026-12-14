@@ -260,6 +260,9 @@ _PLAIN_CONDITION = re.compile(
     r"\(\s*(?:\$\w+(?!\w)|\d+(?!\w)|-\w+(?!\w)|'[^']*'|\"[^\"$`]*\"|[!\s])*\)\s*\{?\s*")
 # Event.run_shell to skipped_check's `powershell`: a shell not known reads None (both ways).
 _SHELL_FLAG = {"powershell": True, "bash": False}
+# A word and the blanks after it, matched in place by _quiet_statement (round 24).
+_TEXT_RUN = re.compile(r"\S+")
+_BLANK_RUN = re.compile(r"\s*")
 
 
 def _quiet_statement(text: str) -> bool:
@@ -270,14 +273,17 @@ def _quiet_statement(text: str) -> bool:
     if re.search(r"\$\(|`|<\(", text):
         return False
     rest = text.strip()
+    at = 0  # each flow word or bracket moves an index; the text is cut once (round 24)
     while True:
-        word = rest.split(None, 1)[0] if rest else ""
+        run = _TEXT_RUN.match(rest, at)
+        word = run.group() if run else ""
         if word.lower() in _FLOW_WORDS:
-            rest = rest[len(word):].strip()
-        elif rest[:1] in "{}" and rest:
-            rest = rest[1:].strip()
+            at = _BLANK_RUN.match(rest, run.end()).end()
+        elif rest[at:at + 1] in "{}" and at < len(rest):
+            at = _BLANK_RUN.match(rest, at + 1).end()
         else:
             break
+    rest = rest[at:]
     condition = _PLAIN_CONDITION.match(rest)
     if condition:
         rest = rest[condition.end():].strip()  # `if ($false) { cd x`: the rest must be quiet
@@ -366,8 +372,10 @@ def _pieces(text: str) -> list[str]:
 def _piece_prints_no_summary(piece: str, loops: dict[str, bool], funcs: dict[str, int],
                              at: int) -> bool:
     words = _PIECE_WORD.findall(piece)
-    while words and words[0].lower() in _FLOW_WORDS:
-        words = words[1:]
+    lead = 0  # the flow words first: skipped by index, the list cut once (round 24)
+    while lead < len(words) and words[lead].lower() in _FLOW_WORDS:
+        lead += 1
+    words = words[lead:]
     if not words or _quiet_statement(" ".join(words)):
         return True
     name = words[0].lower()
@@ -1260,8 +1268,10 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
                   bases: set[str]) -> str | None:
     """Adds one stage's defined names and word base names; returns a program-folder word."""
     raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
-    while raw and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[0]):
-        raw = raw[1:]
+    lead = 0  # leading assignments: skipped by index, the list cut once (round 24)
+    while lead < len(raw) and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[lead]):
+        lead += 1
+    raw = raw[lead:]
     if ps and len(raw) > 1 and raw[1] == "=" and raw[0].startswith("$"):
         # `${function:pytest} = {...}`, `$alias:pytest = ...` define the name itself.
         if ":" in raw[0]:
@@ -1842,8 +1852,10 @@ def _same_claimed_file(write_path: str, write_base: str, detail: str, cwd: str) 
     if a is not None and a == b:
         return True
     tail = detail.replace("\\", "/").lower()
-    while tail.startswith("./"):
-        tail = tail[2:]
+    lead = 0  # leading `./` parts: skipped by index, the text cut once (round 24)
+    while tail.startswith("./", lead):
+        lead += 2
+    tail = tail[lead:]
     if tail.startswith("/") or ":" in tail or ".." in tail.split("/"):
         return False  # absolute or climbing: only the exact path above counts
     return ("/" + write_path.replace("\\", "/").lower()).endswith("/" + tail)
@@ -3114,14 +3126,16 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     if ps:  # a bare dash word cut before `.`, `[`, `(`, `{` is two words
         words = words[:1] + [part for w in words[1:] for part in _ps_dash_cut(w)]
     if not ps:
-        while words:
-            assignment = _LEADING_ASSIGNMENT.fullmatch(words[0])
+        lead = 0  # print-only settings: skipped by index, the list cut once (round 24)
+        while lead < len(words):
+            assignment = _LEADING_ASSIGNMENT.fullmatch(words[lead])
             if not assignment:
                 break
             value, plain = _read_word(assignment.group(2), ps)
             if assignment.group(1) not in _PRINT_ONLY_NAMES or not plain:
                 return False
-            words = words[1:]
+            lead += 1
+        words = words[lead:]
         if not words:
             return True  # only print settings
     if not words:
@@ -3465,8 +3479,10 @@ def _flag_readings(stage: str, shell: str | None = None) -> tuple[list[list[str]
     expanded = False
     for ps in (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True):
         raws = (_PS_WORD if ps else _RAW_WORD).findall(_ungrouped(stage))
-        while raws and _PREFIX_ASSIGNMENT.match(raws[0]):
-            raws = raws[1:]
+        lead = 0  # leading assignments: skipped by index, the list cut once (round 24)
+        while lead < len(raws) and _PREFIX_ASSIGNMENT.match(raws[lead]):
+            lead += 1
+        raws = raws[lead:]
         stop_parsing = "--%" in raws[1:]
         words = []
         for n, raw in enumerate(raws):
