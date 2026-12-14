@@ -176,7 +176,6 @@ FED = [
                                 "subprocess.run(['git','config','diff.external','./d.sh'])\nEOF"),
                              OK, sh("git diff")]),
     ("powershell-piped-into-iex", [ps(f"'{CFG}' | Invoke-Expression"), PSOK, ps("git diff")]),
-    ("script-written-then-run", [sh(f'echo "{CFG}" > s.sh; sh s.sh'), OK, sh("git diff")]),
     ("powershell-script-written", [ps(f"Set-Content s.ps1 '{CFG}'"), PSOK, ps("git diff")]),
 ]
 
@@ -184,6 +183,13 @@ FED = [
 @pytest.mark.parametrize("calls", [c for _, c in FED], ids=[r for r, _ in FED])
 def test_a_change_in_text_a_program_runs_or_a_file_keeps_reads_stale(tmp_path, calls):
     assert _read(tmp_path, calls) == STALE
+
+
+def test_a_script_written_then_run_before_the_pass_reads_stale_with_the_setup_signal(tmp_path):
+    # The script the session wrote runs before the check, so a setup change sits on top of the
+    # edit after the pass.
+    calls = [sh(f'echo "{CFG}" > s.sh; sh s.sh'), OK, sh("git diff")]
+    assert _read(tmp_path, calls) == (["STALE"], ["MEDIUM:check_setup_changed"], 42)
 
 
 # ---- controls: VERIFIED 100, no signal ------------------------------------------------------------
