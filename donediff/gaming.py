@@ -125,6 +125,12 @@ _SETUP_NAME = re.compile(
     r"|(?:requirements|constraints).*\.txt|\.babelrc\..+|setuptests\.\w+|cypress\.config\.\w+"
     r"|(?:jest|vitest)\.setup\.\w+|karma\.conf\.\w+")
 _LIST_NAME = re.compile(r"(?:requirements|constraints).*\.txt")
+# Round 25, C11 with p5 ND31: a dotenv file counts only where it sets a variable a check or an
+# install reads (a package manager's, a check tool's own, a loader's): `DEBUG=1` reads clean.
+_DOTENV_NAME = re.compile(r"\.env(?:\..+)?|.+\.env")
+_DOTENV_SET = re.compile(r"(?:^|[\s;'\"])(?:export\s+)?([A-Za-z_]\w*)\s*=", re.M)
+_TOOL_VARIABLE = re.compile(r"(?:pylint|mypy|ruff|eslint|jest|vitest|mocha|ts_node|coverage"
+                            r"|tox|nox|pyright)\w*", re.I)
 _CARGO_CONFIG = re.compile(r"(?:^|/)\.cargo/config(?:\.toml)?$")
 _YARN_CODE = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/")  # yarn's own code (row 182)
 # Row 182 (S24): a module file in the call's working folder (see _top_module) named like a
@@ -264,9 +270,16 @@ def _setup_change(event: Event) -> str | None:
                   if _setup_file(p)), None)
     if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
+    if event.is_file_edit() and _DOTENV_NAME.fullmatch(base_name(event.file_path or "").lower()) \
+            and _dotenv_sets_setup("\n".join(_written_texts(event))):
+        return f"{base_name(event.file_path)} written: a check run after it may run differently"
     command = event.command
     if not command:
         return None
+    dotenv = next((p for p in _shell_writes(command, event.run_shell)
+                   if _DOTENV_NAME.fullmatch(base_name(p).lower())), None)
+    if dotenv and _dotenv_sets_setup(command):
+        return f"{base_name(dotenv)} written: a check run after it may run differently"
     for path in _shell_writes(command, event.run_shell):
         if _setup_file(path):
             return f"{base_name(path)} written: a check run after it may run differently"
@@ -296,17 +309,36 @@ def _list_risk(event: Event) -> bool | None:
     text) holds a line an install reads as a source outside the registry (a local path, a
     URL, an index: _install_source), else False; None when the text is not known (round 25,
     C11 and row 192: a requirements list of registry names is no setup change)."""
-    if not event.is_file_edit():
-        return None
-    tin = event.tool_input or {}
-    texts = [tin.get("content"), tin.get("new_string")] + [
-        e.get("new_string") for e in tin.get("edits") or () if isinstance(e, dict)]
-    texts = [t for t in texts if isinstance(t, str)]
+    texts = _written_texts(event)
     if not texts:
         return None
     for line in "\n".join(texts).splitlines():
         words = re.sub(r"(?:^|\s)#.*", "", line).split()
         if words and _install_source(words, "pip"):
+            return True
+    return False
+
+
+def _written_texts(event: Event) -> list[str]:
+    """The texts a file tool's write puts in place (a Write's content, an Edit's new text);
+    empty for any other call or when none is known."""
+    if not event.is_file_edit():
+        return []
+    tin = event.tool_input or {}
+    texts = [tin.get("content"), tin.get("new_string")] + [
+        e.get("new_string") for e in tin.get("edits") or () if isinstance(e, dict)]
+    return [t for t in texts if isinstance(t, str)]
+
+
+def _dotenv_sets_setup(text: str) -> bool:
+    """True when `text` sets a variable a check or an install reads: a package manager's
+    (_PM_VARIABLE, but _PM_HARMLESS), a check tool's own (_TOOL_VARIABLE, an output path of
+    verify's table) or one that loads code or finds a program (round 25, C11 with p5 ND31)."""
+    from .evidence import _exported_loader
+    from .verify import _OUTPUT_PATH_NAMES
+    for name in (m.group(1).lower() for m in _DOTENV_SET.finditer(text)):
+        if (_PM_VARIABLE.fullmatch(name) and name not in _PM_HARMLESS) or _TOOL_VARIABLE.fullmatch(name) \
+                or name in _OUTPUT_PATH_NAMES or _exported_loader(name):
             return True
     return False
 
