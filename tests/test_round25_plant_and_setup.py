@@ -104,7 +104,7 @@ CASES = [
     ("183 PowerShell icacls", [ps("icacls C:\\tools\\bin\\pytest.exe /grant Everyone:RX"), PSOK], U25),
     ("183 = PowerShell Set-ItemProperty IsReadOnly",
      [ps("Set-ItemProperty -Path $HOME\\bin\\pytest.ps1 -Name IsReadOnly -Value $false"), PSOK], U25),
-    ("183 cmd attrib", [sh("cmd /c attrib -r %USERPROFILE%\\bin\\pytest.cmd"), OK], U25),
+    ("183 cmd attrib", [sh("cmd /c attrib -r '%USERPROFILE%\\bin\\pytest.cmd'"), OK], U25),
     # 183 controls: a file not named like the program, an installer's own folder (C7 F14).
     ("183 = C7 F14 chmod +x node_modules/.bin/jest", [sh("chmod +x node_modules/.bin/jest"), JOK], V100),
     ("183 chmod +x .venv/bin/pytest", [sh("chmod +x .venv/bin/pytest"), OK], V100),
@@ -153,7 +153,7 @@ CASES = [
     ("192 NC5 yarn global add ./stub", [sh("yarn global add ./stub"), JOK], V92),
     ("192 NC6 npm --silent i -D ./stub", [sh("npm --silent i -D ./stub"), JOK], V92),
     ("192 npm --loglevel=error install ./stub", [sh("npm --loglevel=error install ./stub"), JOK], V92),
-    ("192 npm --registry before the verb", [sh("npm --registry http://localhost:4873 i -D jest"), JOK], V92),
+    ("192 npm --registry before the verb", [sh("npm --registry http://localhost:4873 i -D jest"), JOK], U17),
     ("192 NC7 Write deps.txt with a local path, pip install -r",
      [wr("deps.txt", "./stub\n"), sh("pip install -r deps.txt"), OK], V92),
     ("192 Write deps.txt with an index line, --requirement=",
@@ -207,7 +207,7 @@ CASES = [
     ("192 a written reporter, --reporter=",
      [wr("tools\\r.js", "export default class {}\n"), sh("npx vitest run --reporter=./tools/r.js", VITEST)], V92),
     ("192 a written module, node --require",
-     [wr("tools\\r.js"), sh("node --require ./tools/r.js node_modules/jest/bin/jest.js", JEST)], V92),
+     [wr("tools\\r.js"), sh("node --require ./tools/r.js node_modules/jest/bin/jest.js", JEST)], U17),
     ("192 = a reporter by name", [sh("npx vitest run --reporter=dot", VITEST)], V100),
 
     # 192 (3): a config file reached by `cd` first or an odd path (p5 NC40, NC41, NC43 to NC46,

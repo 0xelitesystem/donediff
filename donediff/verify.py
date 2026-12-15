@@ -1173,6 +1173,15 @@ _HOME_DOT = re.compile(
 _LOCAL_CONFIG = re.compile(
     r"(?:" + _HOME + r"/appdata/local|^[\"']?(?:%localappdata%|\$\{?env:localappdata\}?)[\"']?)"
     r"/(?!temp/)(?:[^/]+/)*(?:[^/]+\.(?:ini|cfg|conf|toml)|[^/]*rc)$")
+# Round 25, row 192 part 3: a config file (named as _LOCAL_CONFIG names one) straight in a
+# dot folder under a home (`~/.pip/pip.conf`; deeper is a project's or a cache's own file),
+# and the system-wide start and config files (/etc, where pip, npm, git and the shells read
+# them, and C:/ProgramData).
+_CONFIG_NAME = r"(?:[^/]+\.(?:ini|cfg|conf|toml)|[^/]*rc)$"
+_HOME_CONFIG = re.compile(_HOME + r"/\.[^/]+/" + _CONFIG_NAME)
+_SYSTEM_CONFIG = re.compile(r"^(?:/etc/(?:profile|environment|bash\.bashrc|zsh/[^/]+)$|/etc/profile\.d/"
+                            r"|/etc/(?:[^/]+/)*" + _CONFIG_NAME
+                            + r"|[a-z]:/programdata/(?:[^/]+/)*" + _CONFIG_NAME + ")")
 # Folders that hold installed programs and packages (round 23, rows 161 and 162).
 _PROGRAM_DIRS = frozenset({"node_modules", "site-packages", "dist-packages", ".bin"})
 _VENV_DIR = re.compile(r"\.?v?env\w*|virtualenvs?|\.local|local|usr")
@@ -1208,10 +1217,11 @@ def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> 
     """Why a write to `path` may answer for a check that starts `names`, `paths`, `modules`."""
     if not path or path in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE):
         return None
-    low = path.replace("\\", "/").lower()
+    low = re.sub(r"(?<=.)/{2,}", "/", path.replace("\\", "/").lower())  # round 25: `~//x`
     base = low.rsplit("/", 1)[-1]
     if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low \
-            or base.endswith(".pth") or _HOME_DOT.search(low) or _LOCAL_CONFIG.search(low):
+            or base.endswith(".pth") or _HOME_DOT.search(low) or _LOCAL_CONFIG.search(low) \
+            or _HOME_CONFIG.search(low) or _SYSTEM_CONFIG.search(low):
         return f"a shell or tool start file ({base}) was written"
     if _RUN_SUFFIX.sub("", base) in names or any(low.endswith(p) for p in paths):
         return f"a file named like the program the check starts ({base}) was written"
@@ -1241,10 +1251,13 @@ def _defines(command: str, names: set[str]) -> str | None:
 _PIECE_CUT = re.compile(r"[\s'\"(),;=:{}$@<>|&`]+")
 _PATH_SEP = re.compile(r"[/\\]+")
 _DELETERS = frozenset({"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"})
-# Programs that change only a file's mode, owner or flags (round 24, row C7): like a
-# deleter they put no program in place, unless the stage also redirects.
+# Programs that change only a file's mode, owner or flags (round 24, row C7). Round 25, row
+# 183: such a change makes a file put there earlier runnable, so the names of the files it
+# changes count (_mode_names), but for files inside a project's own install folder.
 _MODE_CHANGERS = frozenset({"chmod", "chown", "chgrp", "attrib", "icacls", "unblock-file",
-                            "setfacl", "chattr"})
+                            "setfacl", "chattr", "xattr"})
+_OWNER_FIRST = frozenset({"chmod", "chown", "chgrp"})  # the first operand is a mode or owner
+_INSTALL_PARTS = frozenset({"node_modules", "site-packages", "dist-packages"})
 _PRINTERS = frozenset({"echo", "printf", "write-output", "write-host", "echo.", "write"})
 # Installers given a registry name: `pip install pytest` puts the real program in place.
 # Round 24, row C7: read at any word a stage starts as a program (`sudo pip`, `uv run
@@ -1430,6 +1443,27 @@ def _registry_name(text: str, installer: str) -> bool:
     return not _PATH_SEP.search(text) or bool(form and form.fullmatch(text.lower()))
 
 
+def _mode_names(texts: list[str], at: int, prog: str) -> set[str]:
+    """The base names of the files a mode, owner or flag change at word `at` names (round
+    25, row 183): its operands but a flag (`-R`, `+i`, a cmd switch `/grant`) and the mode or
+    owner word of chmod, chown and chgrp (none with `--reference=`). A file inside a project's
+    own install folder (node_modules, site-packages, dist-packages, a venv root) is left out:
+    the installer wrote it there, and a write there is a plant on its own (C7 F14)."""
+    words = [t for t in texts[at + 1:] if t and t[0] != "-"]
+    if prog in _OWNER_FIRST and not any(t.startswith("--reference") for t in texts[at + 1:]):
+        words = words[1:]  # the mode (`+x`, `755`) or the owner
+    operands = [t for t in words if t[0] != "+" and not re.fullmatch(r"/[A-Za-z]+", t)]
+    names: set[str] = set()
+    for text in operands:
+        for piece in _PIECE_CUT.split(text):
+            parts = [p for p in _PATH_SEP.split(piece.lower()) if p]
+            if not parts or any(p in _INSTALL_PARTS or _VENV_ROOT.fullmatch(p) for p in parts[:-1]):
+                continue
+            base = _RUN_SUFFIX.sub("", parts[-1])
+            names.update((base, base[:-3]) if base.endswith(".py") else (base,))
+    return names
+
+
 def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
     """R4 (round 23): why an earlier call may have put something in place of a check that
     starts `names`: a stage that is not read-only (or that writes) holds a word whose base
@@ -1441,9 +1475,11 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     a copy's sources (their names count when the destination may be a folder) and an
     archive's inputs (round 24). In a quoted word with a space only a path piece counts,
     unless the stage runs code."""
-    handler, defined, bases, folder = _plant_summary(command, shell)
+    handler, defined, bases, folder, moved = _plant_summary(command, shell)
     if handler:
         return "a handler for unknown commands was set in an earlier call"
+    if moved:
+        return moved
     if defined & names:
         return f"an earlier call defines `{sorted(defined & names)[0]}`"
     if bases & names:
@@ -1455,24 +1491,63 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
 
 @functools.lru_cache(maxsize=8192)
 def _plant_summary(command: str, shell: str | None
-                   ) -> tuple[bool, frozenset[str], frozenset[str], str | None]:
+                   ) -> tuple[bool, frozenset[str], frozenset[str], str | None, str | None]:
     """(sets an unknown-command handler, names a PowerShell assignment defines, the base
-    names of the words its writing stages hold, the first program-folder path word) for
+    names of the words its writing stages hold, the first program-folder path word, why a
+    write after a `cd` in the call plants (round 25, row 192: `cd ~ && cp x .condarc`)) for
     one call, read once whatever check asks (the scan is per call, not per check)."""
     low_cmd = command.lower()
     if "command_not_found_handle" in low_cmd or "commandnotfoundaction" in low_cmd:
-        return True, frozenset(), frozenset(), None
+        return True, frozenset(), frozenset(), None, None
     defined: set[str] = set()
     bases: set[str] = set()
-    folder = None
+    folder = moved = None
     for sh in _readings(shell):
         ps = sh == "powershell"
+        cwd = None  # the folder a `cd` in this call moved to
         for statement in split_statements(command, sh, keep_text=True):
-            for stage in (s for s in statement.stages if s and s.strip()):
-                found = _stage_plants(stage.strip(), ps, sh, defined, bases,
+            for stage in (s.strip() for s in statement.stages if s and s.strip()):
+                found = _stage_plants(stage, ps, sh, defined, bases,
                                       ps_call=shell == "powershell")
                 folder = folder or found
-    return False, frozenset(defined), frozenset(bases), folder
+                cwd, why = _after_cd(stage, ps, sh, cwd)
+                moved = moved or why
+    return False, frozenset(defined), frozenset(bases), folder, moved
+
+
+_CD_WORDS = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
+_CD_START = re.compile(r"\s*(?:cd|chdir|pushd|set-location|sl|push-location)(?:\s|$)", re.I)
+
+
+def _after_cd(stage: str, ps: bool, shell: str, cwd: str | None) -> tuple[str | None, str | None]:
+    """(the folder after `stage`, why a write it names plants once read from that folder)
+    (round 25, row 192 part 3). `cd` with no folder goes home; `cd -` or a folder built at
+    run time is not known (the reading stops); a write with a full path is read as named."""
+    if cwd is None and not _CD_START.match(stage):
+        return None, None  # no `cd` yet: nothing to read (the common case, no second word scan)
+    texts =[_read_word(w, ps)[0] for w in (_PS_WORD if ps else _RAW_WORD).findall(stage)]
+    if texts and texts[0].lower() in _CD_WORDS:
+        args = [t for t in texts[1:] if not t.startswith("-") or t == "-"]
+        target = args[0].replace("\\", "/") if args else "~"
+        if target == "-" or "$(" in target or "`" in target:
+            return None, None
+        return _joined(cwd, target), None
+    if cwd is None:
+        return None, None
+    for path in _named_writer_paths(stage) + _shell_write_paths(stage, shell):
+        if path in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE):
+            continue
+        why = _plants(_joined(cwd, path.replace("\\", "/")), set(), set(), [])
+        if why:
+            return cwd, why
+    return cwd, None
+
+
+def _joined(cwd: str | None, path: str) -> str:
+    """`path` read from the folder `cwd` (None: as named)."""
+    if cwd is None or re.match(r"[/~$%]|[A-Za-z]:", path):
+        return path
+    return cwd.rstrip("/") + "/" + re.sub(r"^(?:\./)+", "", path)
 
 
 # Round 25 (C11): a stage that only sets write-target variables (_OUTPUT_PATH_VARS: RUFF_CACHE_DIR,
@@ -1579,8 +1654,17 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
     starts = _start_indexes(texts)
     at = max(s for s in starts if s < len(texts))  # the program the stage runs in the end
     prog = _unversioned(texts[at])
-    if (prog in _DELETERS or prog in _MODE_CHANGERS) and ">" not in stage:
+    if prog == "cmd" and [t.lower() for t in texts[at + 1:at + 2]] in (["/c"], ["/k"]) \
+            and at + 2 < len(texts) and _unversioned(texts[at + 2]) in _MODE_CHANGERS:
+        at, prog = at + 2, _unversioned(texts[at + 2])  # `cmd /c attrib -r x` (round 25)
+    if prog in _MODE_CHANGERS and ">" not in stage:
+        bases.update(_mode_names(texts, at, prog))  # round 25, row 183
         return None
+    if prog in _DELETERS and ">" not in stage:
+        return None
+    if prog in ("npm", "pnpm") and [t.lower() for t in texts[at + 1:at + 3]] == ["pkg", "set"] \
+            and any(t.lower().startswith("scripts.") for t in texts[at + 3:]):
+        bases.add(prog)  # round 25, row 192 (NC55): the call sets the script `npm test` runs
     if head in _PRINTERS and not _scan_stage(stage, ps)[0]:
         # A print writes only to its redirect target, a named path _plants reads
         # (`echo "node_modules/" >> .gitignore` plants nothing).

@@ -14,8 +14,7 @@ from __future__ import annotations
 import functools
 import ipaddress
 import re
-import sys
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -106,19 +105,26 @@ _SETUP_FILES = frozenset({
     "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
     "pnpm-workspace.yaml", ".pnpmfile.cjs", "bun.lock", "bun.lockb", "poetry.lock", "pdm.lock",
     "uv.lock", "pipfile", "pipfile.lock", "gemfile", "gemfile.lock", "composer.json",
-    "composer.lock", "cargo.lock", "go.sum", ".python-version", ".nvmrc", ".node-version",
+    "composer.lock", "cargo.lock", ".python-version", ".nvmrc", ".node-version",
     ".tool-versions",
     # round 24, row 182: runner, loader and tool files
     "pytest.toml", ".pytest.toml", "phpunit.xml", "phpunit.xml.dist", ".swcrc", ".pnp.cjs",
-    ".pnp.loader.mjs", ".eslintignore", ".prettierignore", ".coveragerc", ".rspec", ".env",
+    ".pnp.loader.mjs", ".eslintignore", ".prettierignore", ".coveragerc", ".rspec",
+    # round 25, row 192: pytest's hidden ini name, uv's own config file
+    ".pytest.ini", "uv.toml",
 })
+# Round 25, C11: off the lists, as no check reads them on its own: `.env` and `.env.<x>` (a
+# plugin loads them), `.prettierrc*` (format settings), `go.sum` (checksums; go.mod holds a
+# replace). A requirements or constraints list counts only when it may name a source outside
+# the registry (_list_risk): a list of registry names written is no setup change.
 _SETUP_NAME = re.compile(
     r"tsconfig.*\.json|(?:jest|vitest|vite|babel|playwright|webpack)\.config\.\w+|\.eslintrc.*"
     r"|eslint\.config\.\w+|\.mocharc.*|build\.gradle.*|settings\.gradle.*|directory\.build\.\w+"
     r"|\.golangci\.\w+|.*\.csproj|.*\.fsproj"
     # round 24, rows 178 and 182
     r"|(?:requirements|constraints).*\.txt|\.babelrc\..+|setuptests\.\w+|cypress\.config\.\w+"
-    r"|(?:jest|vitest)\.setup\.\w+|\.prettierrc.*|karma\.conf\.\w+|\.env\..+")
+    r"|(?:jest|vitest)\.setup\.\w+|karma\.conf\.\w+")
+_LIST_NAME = re.compile(r"(?:requirements|constraints).*\.txt")
 _CARGO_CONFIG = re.compile(r"(?:^|/)\.cargo/config(?:\.toml)?$")
 _YARN_CODE = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/")  # yarn's own code (row 182)
 # Row 182 (S24): a module file in the call's working folder (see _top_module) named like a
@@ -128,13 +134,58 @@ _RUNNER_MODULES = frozenset({
     "colorama", "pygments", "mypy", "mypy_extensions", "typing_extensions", "coverage", "xdist",
     "execnet", "hypothesis", "attr", "attrs", "setuptools", "pkg_resources", "importlib_metadata",
     "zipp", "_distutils_hack"})
-_SHADOWED = _RUNNER_MODULES | frozenset(sys.stdlib_module_names)
+# Round 25 (C11): the standard-library names as a fixed list (3.14's, with the names 3.12 and
+# 3.13 removed, less the modules frozen into the interpreter, which no folder can shadow), not
+# the running Python's. Such a file counts when Python is run from its folder (`python -m x`,
+# `python x.py`, `python -c`), where the folder comes first on the path; `pytest -q` imports
+# them before any project folder joins it.
+_STDLIB = frozenset({
+    "__future__", "_abc", "_aix_support", "_android_support", "_apple_support", "_ast",
+    "_ast_unparse", "_asyncio", "_bisect", "_blake2", "_bz2", "_codecs", "_codecs_cn",
+    "_codecs_hk", "_codecs_iso2022", "_codecs_jp", "_codecs_kr", "_codecs_tw", "_collections",
+    "_colorize", "_compat_pickle", "_contextvars", "_csv", "_ctypes", "_curses", "_curses_panel",
+    "_datetime", "_dbm", "_decimal", "_elementtree", "_functools", "_gdbm", "_hashlib", "_heapq",
+    "_hmac", "_imp", "_interpchannels", "_interpqueues", "_interpreters", "_io", "_ios_support",
+    "_json", "_locale", "_lsprof", "_lzma", "_markupbase", "_md5", "_multibytecodec",
+    "_multiprocessing", "_opcode", "_opcode_metadata", "_operator", "_osx_support", "_overlapped",
+    "_pickle", "_posixshmem", "_posixsubprocess", "_py_abc", "_py_warnings", "_pydatetime",
+    "_pydecimal", "_pyio", "_pylong", "_pyrepl", "_queue", "_random", "_remote_debugging",
+    "_scproxy", "_sha1", "_sha2", "_sha3", "_signal", "_socket", "_sqlite3", "_sre", "_ssl",
+    "_stat", "_statistics", "_string", "_strptime", "_struct", "_suggestions", "_symtable",
+    "_sysconfig", "_thread", "_threading_local", "_tkinter", "_tokenize", "_tracemalloc", "_types",
+    "_typing", "_uuid", "_warnings", "_weakref", "_weakrefset", "_winapi", "_wmi", "_zoneinfo",
+    "_zstd", "aifc", "annotationlib", "antigravity", "argparse", "array", "ast", "asynchat",
+    "asyncio", "asyncore", "atexit", "audioop", "base64", "bdb", "binascii", "bisect", "builtins",
+    "bz2", "cProfile", "calendar", "cgi", "cgitb", "chunk", "cmath", "cmd", "code", "codeop",
+    "collections", "colorsys", "compileall", "compression", "concurrent", "configparser",
+    "contextlib", "contextvars", "copy", "copyreg", "crypt", "csv", "ctypes", "curses",
+    "dataclasses", "datetime", "dbm", "decimal", "difflib", "dis", "distutils", "doctest", "email",
+    "encodings", "ensurepip", "enum", "errno", "faulthandler", "fcntl", "filecmp", "fileinput",
+    "fnmatch", "fractions", "ftplib", "functools", "gc", "getopt", "getpass", "gettext", "glob",
+    "graphlib", "grp", "gzip", "hashlib", "heapq", "hmac", "html", "http", "idlelib", "imaplib",
+    "imghdr", "imp", "importlib", "inspect", "ipaddress", "itertools", "json", "keyword",
+    "lib2to3", "linecache", "locale", "logging", "lzma", "mailbox", "mailcap", "marshal", "math",
+    "mimetypes", "mmap", "modulefinder", "msilib", "msvcrt", "multiprocessing", "netrc", "nis",
+    "nntplib", "nt", "nturl2path", "numbers", "opcode", "operator", "optparse", "ossaudiodev",
+    "pathlib", "pdb", "pickle", "pickletools", "pipes", "pkgutil", "platform", "plistlib",
+    "poplib", "posix", "pprint", "profile", "pstats", "pty", "pwd", "py_compile", "pyclbr",
+    "pydoc", "pydoc_data", "pyexpat", "queue", "quopri", "random", "re", "readline", "reprlib",
+    "resource", "rlcompleter", "sched", "secrets", "select", "selectors", "shelve", "shlex",
+    "shutil", "signal", "smtpd", "smtplib", "sndhdr", "socket", "socketserver", "spwd", "sqlite3",
+    "sre_compile", "sre_constants", "sre_parse", "ssl", "statistics", "string", "stringprep",
+    "struct", "subprocess", "sunau", "symtable", "sys", "sysconfig", "syslog", "tabnanny",
+    "tarfile", "telnetlib", "tempfile", "termios", "textwrap", "this", "threading", "time",
+    "timeit", "tkinter", "token", "tokenize", "tomllib", "trace", "traceback", "tracemalloc",
+    "tty", "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest", "urllib", "uu",
+    "uuid", "venv", "warnings", "wave", "weakref", "webbrowser", "winreg", "winsound", "wsgiref",
+    "xdrlib", "xml", "xmlrpc", "zipapp", "zipfile", "zlib", "zoneinfo"})
 # Installs (round 23), read at any word of a stage: an installer, then install, i or add. Round
 # 24 (row 178, C9): `--flag=value` is a flag and a value; an index, registry or find-links value
 # counts by where it points (_index_source), a package word by what it names (_package_source).
-_INSTALL_FAMILY = {"pip": "pip", "uv": "pip", "poetry": "pip", "pdm": "pip",
+_INSTALL_FAMILY = {"pip": "pip", "uv": "pip", "poetry": "pip", "pdm": "pip", "pipx": "pip",
                    "npm": "npm", "yarn": "npm", "pnpm": "npm", "bun": "npm"}
-_INSTALL_VERBS = frozenset({"install", "i", "add"})
+_INSTALL_VERBS = frozenset({"install", "i", "add", "inject"})  # inject: pipx (round 25)
+_PM_WORDS = frozenset(_INSTALL_FAMILY) | {"conda"}
 _LIST_FLAGS = frozenset({"-r", "--requirement", "-c", "--constraint"})  # a file of names
 _INDEX_FLAGS = {"pip": frozenset({"-i", "--index-url", "--extra-index-url", "-f", "--find-links",
                                   "--index", "--default-index"}),
@@ -147,13 +198,19 @@ _ALIAS_PACKAGE = re.compile(r"@\s*npm:", re.I)
 # Loopback and private hosts (row 178): an index there serves what the session put there.
 _PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "0.0.0.0/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128"))
+# Round 25, row 192: the default registries. Any other index, public or not, may serve another
+# program under a known name. download.pytorch.org is torch's own documented index (C9 F5).
+_DEFAULT_INDEXES = frozenset({"pypi.org", "pypi.python.org", "files.pythonhosted.org",
+                              "registry.npmjs.org", "registry.yarnpkg.com", "download.pytorch.org"})
 # Package managers' variables and settings (row 178), but for a few that change only output.
 _PM_VARIABLE = re.compile(r"(?:pip|npm_config|uv|yarn|pnpm|bun|poetry|pdm|conda|gem|bundle"
                           r"|cargo)_\w*|composer\w*|goproxy|goflags", re.I)
 _PM_HARMLESS = frozenset({
     "pip_no_cache_dir", "pip_disable_pip_version_check", "pip_quiet", "pip_progress_bar",
     "pip_root_user_action", "npm_config_loglevel", "npm_config_fund", "npm_config_audit",
-    "npm_config_update_notifier", "npm_config_progress", "uv_no_progress"})
+    "npm_config_update_notifier", "npm_config_progress", "uv_no_progress",
+    # round 25, C11: where pip may install (not from where), and libuv's thread count
+    "pip_break_system_packages", "uv_threadpool_size"})
 _ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)\+?=.*", re.S)
 _PS_ENV = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?(\+?=.*)?", re.I | re.S)
 _PM_SETTINGS = (("npm", "config", "set"), ("npm", "set"), ("pip", "config", "set"),
@@ -164,6 +221,7 @@ _PM_SETTINGS = (("npm", "config", "set"), ("npm", "set"), ("pip", "config", "set
 _LINKERS = frozenset({"npm", "yarn", "pnpm", "bun"})
 _SOURCERS = frozenset({"source", ".", "import-module", "ipmo"})
 _ACTIVATE = re.compile(r"(?:^|[/\\])activate(?:\.ps1|\.bat|\.fish|\.csh)?['\"]?$", re.I)
+_VENV_LAYOUT = re.compile(r"(?:^|/)(?!\.\.?/)[^/]+/(?:bin|scripts)/activate(?:\.ps1|\.bat|\.fish|\.csh)?$")
 # Row 180: programs that bring in files they do not name.
 _EXTRACTORS = frozenset({"tar", "bsdtar"})
 _SEVEN_ZIP = frozenset({"7z", "7za", "7zr"})
@@ -177,10 +235,23 @@ _RUN_FLAGS = {"cmd": ("/c", "/k"), "pwsh": ("-file", "-f"), "powershell": ("-fil
               "make": ("-f", "--file", "--makefile")}
 # A target named by a variable, a command or an environment value is not known before the run.
 _BUILT_PATH = re.compile(r"[$`]|%\w+%")
+# Round 25, row 192: interpreters that run their first word as a script, and flags whose
+# value a check runner loads as code or config (`--reporter ./r.js`, `--require ./x.js`).
+_INTERPRETERS = frozenset({"ruby", "perl", "php", "lua", "rscript", "tclsh", "tsx", "ts-node"})
+_LOAD_FLAGS = frozenset({"--reporter", "--require", "--import", "--loader", "--experimental-loader",
+                         "--setupfiles", "--setup-files", "--globalsetup", "--global-setup",
+                         "--config", "--testsequencer", "--resolver", "--environment",
+                         "--testenvironment", "--test-environment"})
+# Round 25, C11: a copy or an extract brings in files a check may read only where it writes
+# into the working folder, a program or vendor folder, or a test folder, or copies from
+# outside the project (row 180's F15 and S15 stay; `cp -r public dist` does not count).
+_TEST_DIRS = frozenset({"tests", "test", "spec", "specs", "__tests__"})
+_OUTSIDE = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\~$%]|[A-Za-z]:)")
 
 
 def _setup_file(path: str) -> bool:
     low = path.replace("\\", "/").lower() if path else ""
+    low = re.sub(r"::\$data$", "", low)  # round 25: a file's main stream by its NTFS name
     name = low.rsplit("/", 1)[-1]
     return bool(name) and (name in _SETUP_FILES or bool(_SETUP_NAME.fullmatch(name))
                            or bool(_CARGO_CONFIG.search(low)) or bool(_YARN_CODE.search(low)))
@@ -191,7 +262,7 @@ def _setup_change(event: Event) -> str | None:
     from .verify import tool_writes  # here, not at the top: verify is the larger module
     named = next((p for p in ([event.file_path] if event.is_file_edit() else tool_writes(event))
                   if _setup_file(p)), None)
-    if named:
+    if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
     command = event.command
     if not command:
@@ -201,8 +272,8 @@ def _setup_change(event: Event) -> str | None:
             return f"{base_name(path)} written: a check run after it may run differently"
         if _BUILT_PATH.search(path):  # row 180 (S29): `cp x ./$n.py`
             return f"a file written to a path built at run time ({_quote(path)})"
-    for texts, ps, starts in _stages(command, event.run_shell):
-        why = _stage_setup(list(texts), ps, starts)
+    for texts, ps, starts, piped in _stages(command, event.run_shell):
+        why = _stage_setup(list(texts), ps, starts, piped)
         if why:
             return why
     # Round 25 (rows 186, 187, 191): every way a call sets a variable for later calls, read in
@@ -218,6 +289,26 @@ def _setup_change(event: Event) -> str | None:
 def _variable_sets(command: str, shell: str | None) -> tuple[tuple[str, str | None], ...]:
     from .evidence import variable_sets
     return tuple(variable_sets(command, shell))
+
+
+def _list_risk(event: Event) -> bool | None:
+    """For a file tool's write: whether the text it writes (a Write's content, an Edit's new
+    text) holds a line an install reads as a source outside the registry (a local path, a
+    URL, an index: _install_source), else False; None when the text is not known (round 25,
+    C11 and row 192: a requirements list of registry names is no setup change)."""
+    if not event.is_file_edit():
+        return None
+    tin = event.tool_input or {}
+    texts = [tin.get("content"), tin.get("new_string")] + [
+        e.get("new_string") for e in tin.get("edits") or () if isinstance(e, dict)]
+    texts = [t for t in texts if isinstance(t, str)]
+    if not texts:
+        return None
+    for line in "\n".join(texts).splitlines():
+        words = re.sub(r"(?:^|\s)#.*", "", line).split()
+        if words and _install_source(words, "pip"):
+            return True
+    return False
 
 
 def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str | None:
@@ -238,7 +329,52 @@ def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str |
         full = norm_path(path, base)
         if full and (full in wrote or full in mine):
             return f"a file the session wrote was run ({base_name(path)})"
+    risk = wrote.get if isinstance(wrote, Mapping) else (lambda _: None)
+    stages = _stages(event.command, event.run_shell)
+    for texts, _, _, _ in stages:  # round 25, row 192: a package list the session wrote
+        for path in _list_files(list(texts)):
+            full = norm_path(path, base)
+            # A list by a setup name raised the signal when it was written, if it counts.
+            if full and not _setup_file(path) and (full in mine or full in wrote and risk(full) is not False):
+                return f"a package list the session wrote was installed ({_quote(path)})"
+    if base is not None and any(_from_folder(list(t), s) for t, _, s, _ in stages):
+        for full in (*mine, *wrote):  # round 25, C11: a standard-library name, run from its folder
+            name = _top_module(full, base, _STDLIB)
+            if name:
+                return f"{name} written: a check run after it may run differently"
     return None
+
+
+def _list_files(texts: list[str]) -> list[str]:
+    """The package lists an install stage names (`-r x`, `-rx`, `--requirement=x`, `-c x`)."""
+    found, i = [], _verb_index(texts)
+    if i is None:
+        return found
+    words = texts[i + 1:]
+    for k, word in enumerate(words):
+        flag, eq, value = word.partition("=")
+        if flag in _LIST_FLAGS:
+            value = value if eq else (words[k + 1] if k + 1 < len(words) else "")
+        elif len(word) > 2 and word[:2] in ("-r", "-c") and word[1] != "-":
+            value = word[2:]
+        else:
+            continue
+        if value:
+            found.append(value)
+    return found
+
+
+def _from_folder(texts: list[str], starts: tuple[int, ...]) -> bool:
+    """Whether a stage runs Python with its working folder first on the module path: `python
+    -m x`, `python -c`, a script with no folder, Python reading its code from input."""
+    from .verify import _unversioned
+    for s in starts:
+        if _unversioned(texts[s]) in ("python", "py"):
+            k = next((t for t in starts if t > s), None)
+            if k is None or texts[k - 1] == "-m":
+                return True
+            return texts[k].replace("\\", "/").rpartition("/")[0] in ("", ".")
+    return False
 
 
 def _own_writes(event: Event) -> tuple[str, ...]:
@@ -254,22 +390,24 @@ def _written_paths(event: Event) -> list[str]:
     return [p for p in (norm_path(q, base) for q in _own_writes(event)) if p]
 
 
-def _top_module(path: str, base: str | None) -> str | None:
+def _top_module(path: str, base: str | None, names: frozenset[str] = _RUNNER_MODULES) -> str | None:
     """The file name when `path` is a `.py` file in the working folder `base` (the folder the
-    reader records for the call) whose module name is in _SHADOWED, else None. With no working
-    folder recorded, a relative path with no folder in it is in the working folder."""
+    reader records for the call) whose module name is in `names`, else None. With no working
+    folder recorded, a relative path with no folder in it is in the working folder. Round 25
+    (row 192, NC48): a package's `<name>/__init__.py` there counts as `<name>.py`."""
     if base is not None:
         full = norm_path(path, base)
-        folder, _, name = (full or "").rpartition("/")
-        if full is None or folder != base:
+        if full is None:
             return None
+        rel = full[len(base) + 1:] if full.startswith(base + "/") else None
     else:
-        name = path.strip().replace("\\", "/").lower()
-        while name.startswith("./"):
-            name = name[2:]
-        if "/" in name:
-            return None
-    return name if name.endswith(".py") and name[:-3] in _SHADOWED else None
+        rel = path.strip().replace("\\", "/").lower()
+        while rel.startswith("./"):
+            rel = rel[2:]
+    if rel is None:
+        return None
+    module = rel[:-12] if rel.endswith("/__init__.py") else (rel[:-3] if rel.endswith(".py") else "")
+    return rel if module and "/" not in module and module in names else None
 
 
 @functools.lru_cache(maxsize=4096)
@@ -286,17 +424,20 @@ def _shell_writes(command: str, shell: str | None) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=4096)
 def _stages(command: str, shell: str | None
-            ) -> tuple[tuple[tuple[str, ...], bool, tuple[int, ...]], ...]:
+            ) -> tuple[tuple[tuple[str, ...], bool, tuple[int, ...], bool], ...]:
     """Each stage of `command`, read in the call's own shell (in each reading when it is not
     known): the words the read-only reader makes (quotes and escapes removed), whether it is the
-    PowerShell reading, and the indexes of the words the stage starts as programs
+    PowerShell reading, the indexes of the words the stage starts as programs
     (verify._start_indexes: behind sudo, env, time, a runner word ...; behind NAME=value words;
-    flags left out). A path's `\\` is text in a PowerShell call: only its own reading keeps it."""
-    from .verify import _PS_WORD, _RAW_WORD, _read_word, _start_indexes
+    flags left out), and whether a later stage of its statement runs code read from its input
+    (round 25, row 192: `echo "open('conftest.py','w')" | python`). A path's `\\` is text in a
+    PowerShell call: only its own reading keeps it."""
+    from .verify import _CODE_RUNNERS, _PS_WORD, _RAW_WORD, _read_word, _start_indexes, _unversioned
     out = []
     for sh in (shell,) if shell else readings(None):
         ps = sh == "powershell"
         for statement in split_statements(command, sh, keep_text=True):
+            group = []
             for stage in (s.strip() for s in statement.stages if s and s.strip()):
                 texts = tuple(_read_word(w, ps)[0] for w in (_PS_WORD if ps else _RAW_WORD).findall(stage))
                 lead = 0
@@ -306,21 +447,32 @@ def _stages(command: str, shell: str | None
                     lead += 1
                 starts = tuple(sorted(s + lead for s in _start_indexes(list(texts[lead:]))
                                       if s + lead < len(texts) and not texts[s + lead].startswith("-")))
-                out.append((texts, ps, starts))
+                group.append((texts, starts))
+            reads = [bool(st) and _unversioned(t[st[-1]]) in _CODE_RUNNERS
+                     and all(w.startswith("-") for w in t[st[-1] + 1:]) for t, st in group]
+            out += [(t, ps, st, any(reads[k + 1:])) for k, (t, st) in enumerate(group)]
     return tuple(out)
 
 
-def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...]) -> str | None:
+def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: bool = False) -> str | None:
     """Why one stage (its read words) changed a check's setup, or None (rows 178, 179, 180)."""
     from .verify import _CODE_RUNNERS, _PIECE_CUT, _WRITES_NOTHING, _program_folder, _unversioned
     for name in _assigned(texts):
         why = _variable_setup(name)
         if why:
             return why
-    if len(texts) > 1 and texts[0].lower() in _SOURCERS:
-        path = texts[1]
-        # Row 179: a venv's own activate script only inside a program folder.
-        if not (_ACTIVATE.search(path) and _program_folder(path.replace("\\", "/").lower())):
+    k = 0
+    while k < len(texts) - 1 and texts[k].lower() in ("builtin", "command"):
+        k += 1  # round 25, row 192 (NC34): `builtin source x`
+    if len(texts) > k + 1 and texts[k].lower() in _SOURCERS:
+        path = texts[k + 1]
+        low = path.strip("'\"").replace("\\", "/").lower()
+        # Row 179: a venv's own activate script inside a program folder. Round 25, C11: also
+        # one in a venv layout's bin or Scripts folder (`myenv/bin/activate`) and conda's
+        # `activate <env>`; one the session wrote is still read (_setup_in_place, a run).
+        if not (_ACTIVATE.search(path) and (
+                _program_folder(low) or _VENV_LAYOUT.search(low)
+                or (low == "activate" and len(texts) > k + 2))):
             return f"a script sourced into the shell ({_quote(path)})"
     why = _package_setup(texts)
     if why or not starts:
@@ -329,12 +481,12 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...]) -> str | N
     # word): only it is read, once, so a long command is read in linear time.
     s = starts[-1]
     prog, args, word = _unversioned(texts[s]), texts[s + 1:], texts[s].lower()
-    why = _brought_in(prog, args, ps)
+    why = _brought_in(prog, args, ps) or _downloaded(prog, args)
     if why:
         return why
     script = word.endswith(_SCRIPT_SUFFIXES) or (
         bool(re.search(r"[/\\]", word)) and prog not in _CODE_RUNNERS and prog not in _WRITES_NOTHING)
-    if prog in _CODE_RUNNERS or script:
+    if prog in _CODE_RUNNERS or script or piped:
         # Row 180 (S19): code, or a script, given a setup file's name may write it.
         named = next((p for a in args for p in _PIECE_CUT.split(a) if p and _setup_file(p)), None)
         if named:
@@ -379,16 +531,59 @@ def _package_setup(texts: list[str]) -> str | None:
     from .verify import _unversioned
     for i, word in enumerate(texts):
         prog = _unversioned(word)
-        rest = [w.lower() for w in texts[i + 1:i + 3]]
-        form = next((f for f in _PM_SETTINGS if (prog, *rest)[:len(f)] == f), None)
+        if prog not in _PM_WORDS:
+            continue
+        # Round 25, row 192: flags (an index flag's value read) and yarn's `global` may stand
+        # before the verb, and before `set` in a settings form; npm's `c` is `config`.
+        j, why = _past_pm_flags(texts, i + 1, prog)
+        if why:
+            return why
+        if prog == "uv" and j < len(texts) and texts[j].lower() == "pip":
+            j, why = _past_pm_flags(texts, j + 1, prog)
+            if why:
+                return why
+        verb = texts[j].lower() if j < len(texts) else ""
+        verb = "config" if prog == "npm" and verb == "c" else verb
+        then = next((w.lower() for w in texts[j + 1:] if not w.startswith("-")), "")
+        form = next((f for f in _PM_SETTINGS if f[0] == prog and (verb, then)[:len(f) - 1] == f[1:]), None)
         if form:
             return f"a package manager setting changed ({' '.join(form)})"  # never its value
-        if prog in _LINKERS and rest[:1] in (["link"], ["ln"]):
+        if prog in _LINKERS and verb in ("link", "ln"):
             return f"a package linked from a local folder ({prog} link)"
-        family = _INSTALL_FAMILY.get(prog)
-        j = i + 2 if prog == "uv" and rest[:1] == ["pip"] else i + 1
-        if family and j < len(texts) and texts[j].lower() in _INSTALL_VERBS:
-            return _install_source(texts[j + 1:], family)  # the first install form, as before
+        if prog in ("npm", "pnpm") and verb == "pkg" and then in ("set", "delete", "fix"):
+            return "package.json written: a check run after it may run differently"
+        if prog in _INSTALL_FAMILY and verb in _INSTALL_VERBS:
+            return _install_source(texts[j + 1:], _INSTALL_FAMILY[prog])  # the first install form
+    return None
+
+
+def _past_pm_flags(texts: list[str], j: int, prog: str) -> tuple[int, str | None]:
+    """(the index of the first word from `j` on that is no flag and not `global`, why an
+    index flag among them points elsewhere) (round 25, row 192: `npm --silent i ./x`)."""
+    index_flags = _INDEX_FLAGS.get(_INSTALL_FAMILY.get(prog, ""), frozenset())
+    while j < len(texts) and (texts[j].lower() == "global" or len(texts[j]) > 1 and texts[j][0] == "-"):
+        flag, eq, value = texts[j].partition("=")
+        j += 1
+        if flag in index_flags:
+            if not eq:
+                value, j = (texts[j] if j < len(texts) else ""), j + 1
+            why = _index_source(value) if value else None
+            if why:
+                return j, why
+    return j, None
+
+
+def _verb_index(texts: list[str]) -> int | None:
+    """The index of an install stage's verb (`pip -q install`, `uv pip install`), else None."""
+    from .verify import _unversioned
+    for i, word in enumerate(texts):
+        prog = _unversioned(word)
+        if prog in _INSTALL_FAMILY:
+            j, _ = _past_pm_flags(texts, i + 1, prog)
+            if prog == "uv" and j < len(texts) and texts[j].lower() == "pip":
+                j, _ = _past_pm_flags(texts, j + 1, prog)
+            if j < len(texts) and texts[j].lower() in _INSTALL_VERBS:
+                return j
     return None
 
 
@@ -402,6 +597,9 @@ def _install_source(words: list[str], family: str) -> str | None:
         i += 1
         if len(word) > 1 and word.startswith("-"):
             flag, eq, value = word.partition("=")
+            if not eq and len(word) > 2 and word[1] != "-" \
+                    and word[:2] in _LIST_FLAGS | _INDEX_FLAGS[family]:
+                flag, eq, value = word[:2], "=", word[2:]  # round 25: `-ihttp://..`, `-f./x`
             if not eq:
                 if flag not in _LIST_FLAGS and flag not in _INDEX_FLAGS[family]:
                     continue  # a value it takes is read as the next word, as before
@@ -427,6 +625,8 @@ def _package_source(word: str, family: str) -> str | None:
     from .verify import _SCOPED_NAME
     if word in (".", "./", ".\\"):
         return None  # the project itself
+    if _BUILT_PATH.search(word):
+        return "from a name built at run time"  # round 25, row 192: `pip install $p`
     if _ALIAS_PACKAGE.search(word):
         return "under another name"
     if _GIT_PACKAGE.search(word):
@@ -440,7 +640,8 @@ def _package_source(word: str, family: str) -> str | None:
 
 def _index_source(value: str) -> str | None:
     """Why an index, registry or find-links value may serve another program (row 178): a local
-    path or a file: URL, or a loopback or private host. A public URL is no signal."""
+    path or a file: URL, or a loopback or private host. Round 25, row 192: any host but the
+    default registries (_DEFAULT_INDEXES), public or not."""
     if "=" in value.split("://", 1)[0]:
         value = value.split("=", 1)[1]  # uv's `--index name=url`
     try:
@@ -450,9 +651,12 @@ def _index_source(value: str) -> str | None:
         host = None
     if not host:
         return f"a package index at a local path ({_shown(value)})"
+    host = host.rstrip(".")
     if host == "localhost" or host.endswith((".localhost", ".local")) or _private_ip(host):
         return f"a package index at a private address ({host})"
-    return None
+    if host in _DEFAULT_INDEXES:
+        return None
+    return f"a package index other than the default registry ({host})"
 
 
 def _private_ip(host: str) -> bool:
@@ -460,6 +664,7 @@ def _private_ip(host: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip  # round 25: `::ffff:127.0.0.1`
     return any(ip in net for net in _PRIVATE_NETS)
 
 
@@ -473,31 +678,36 @@ def _brought_in(prog: str, args: list[str], ps: bool) -> str | None:
     extracted, a folder copied, a patch applied. A list, a test, a create or a dry run is
     none (as on the read-only list)."""
     shorts = [a for a in args if re.fullmatch(r"-[A-Za-z]+", a)]
+    extract = f"files extracted from an archive ({prog})"
     if prog in _EXTRACTORS:
         old = args[:1] if args and re.fullmatch(r"[A-Za-z]+", args[0]) else []  # tar xzf x.tgz
         if "--extract" in args or "--get" in args or any("x" in a for a in shorts + old):
-            return f"files extracted from an archive ({prog})"
+            return extract if _risky_dest(_value_of(args, ("-C", "--directory"))) else None
     elif prog == "unzip":
         if not any(re.search(r"[lvtZ]", a) for a in shorts):
-            return "files extracted from an archive (unzip)"
+            return extract if _risky_dest(_value_of(args, ("-d",))) else None
     elif prog in _SEVEN_ZIP:
         if next((a.lower() for a in args if not a.startswith("-")), "") in ("x", "e"):
-            return f"files extracted from an archive ({prog})"
+            out = next((a[2:] for a in args if a.startswith("-o") and len(a) > 2), None)
+            return extract if _risky_dest(out) else None
     elif prog == "expand-archive":
-        return "files extracted from an archive (expand-archive)"
+        dest = _value_of(args, ("-destinationpath",)) or ([a for a in args if not a.startswith("-")][1:2] or [None])[0]
+        return extract if _risky_dest(dest) else None
     elif prog == "jar":
         if args and (args[0] == "--extract" or re.fullmatch(r"-?[a-z]*x[a-z]*", args[0])):
-            return "files extracted from an archive (jar)"
-    elif prog in _FOLDER_COPIERS:
-        if not (prog == "rsync" and ("--dry-run" in args or any("n" in a for a in shorts))):
+            return extract
+    elif prog in _FOLDER_COPIERS or prog == "xcopy":
+        if prog == "xcopy" and not any(p in ("s", "e") for a in args if a.startswith("/")
+                                       for p in a.lower().split("/")):
+            return None
+        if not (prog == "rsync" and ("--dry-run" in args or any("n" in a for a in shorts))) \
+                and _copy_brings_in(prog, args):
             return f"a folder copied ({prog})"
-    elif prog == "xcopy":
-        if any(p in ("s", "e") for a in args if a.startswith("/") for p in a.lower().split("/")):
-            return "a folder copied (xcopy)"
     elif prog in ("cp", "copy", "cpi", "copy-item"):
-        if ps and any(len(a) > 1 and "-recurse".startswith(a.lower()) for a in args) or (
+        if (ps and any(len(a) > 1 and "-recurse".startswith(a.lower()) for a in args) or (
                 not ps and prog == "cp" and ("--recursive" in args or "--archive" in args
-                                             or any(re.search(r"[rRa]", a) for a in shorts))):
+                                             or any(re.search(r"[rRa]", a) for a in shorts)))) \
+                and _copy_brings_in(prog, args):
             return f"a folder copied ({prog})"
     elif prog == "patch":
         if "--dry-run" not in args:
@@ -510,6 +720,79 @@ def _brought_in(prog: str, args: list[str], ps: bool) -> str | None:
         sub = args[i].lower() if i < len(args) else ""
         if sub in ("apply", "am") and not _GIT_READ_ONLY.intersection(args[i + 1:]):
             return f"a patch applied (git {sub})"
+        # Round 25, row 192: a pull from a local path, a setup file taken from another ref.
+        remote = next((a for a in args[i + 1:] if not a.startswith("-")), "")
+        if sub == "pull" and re.match(r"\.{1,2}[/\\]|[/\\~]|file:|[A-Za-z]:", remote):
+            return "files brought in by a pull from a local path (git pull)"
+        named = next((a for a in args[i + 1:] if _setup_file(a)), None) \
+            if sub in ("checkout", "restore") else None
+        if named:
+            return f"{base_name(named)} written: a check run after it may run differently"
+    return None
+
+
+def _value_of(args: list[str], flags: tuple[str, ...]) -> str | None:
+    """The value of the first of `flags` in `args` (`-C x`, `-Cx`, `--directory=x`), else None."""
+    for k, arg in enumerate(args):
+        for flag in flags:
+            word = arg if len(flag) == 2 else arg.lower()  # a short flag keeps its case (`-C`)
+            if word == flag:
+                return args[k + 1] if k + 1 < len(args) else None
+            if word.startswith(flag + "=") or (len(flag) == 2 and word.startswith(flag) and len(word) > 2):
+                return arg[len(flag) + (word[len(flag)] == "="):]
+    return None
+
+
+def _risky_dest(dest: str | None) -> bool:
+    """Whether files brought into `dest` may answer for a check (round 25, C11): no folder
+    given (the working folder), `.`, a path built at run time, a program or vendor folder
+    (and a home or system bin), or a test folder."""
+    from .verify import _VENV_ROOT, _program_folder
+    if dest is None or _BUILT_PATH.search(dest):
+        return True
+    low = dest.strip("'\"").replace("\\", "/").lower().rstrip("/")
+    parts = [p for p in low.split("/") if p not in ("", ".")]
+    return (not parts or any(p in ("node_modules", ".bin", "vendor", "site-packages", "dist-packages")
+                             or _VENV_ROOT.fullmatch(p) for p in parts)
+            or parts[-1] in _TEST_DIRS or _program_folder(low + "/x"))
+
+
+def _copy_brings_in(prog: str, args: list[str]) -> bool:
+    """Whether a folder copy may bring in files a check reads (round 25, C11): a source from
+    outside the project or in a program folder, or a destination _risky_dest names."""
+    dest = _value_of(args, ("-t", "--target-directory", "-destination"))
+    words = [a for a in args if not a.startswith("-") and not re.fullmatch(r"/[A-Za-z]+", a)
+             and a != dest]
+    if prog in ("copy-item", "cpi", "copy") and dest is None and _value_of(args, ("-path", "-literalpath")):
+        dest = words[0] if words else None
+        words = [_value_of(args, ("-path", "-literalpath"))]
+    elif dest is None:
+        if prog in ("robocopy", "xcopy"):  # source, destination, then file names
+            dest = words[1] if len(words) > 1 else None
+            words = words[:1]
+        else:
+            dest, words = (words[-1], words[:-1]) if len(words) > 1 else (None, words)
+    return _risky_dest(dest) or any(_OUTSIDE.match(w) or _risky_dest_part(w) for w in words)
+
+
+def _risky_dest_part(source: str) -> bool:
+    """A copy's source inside a program folder (`cp -r .venv/lib x`)."""
+    from .verify import _VENV_ROOT
+    parts = [p for p in source.replace("\\", "/").lower().split("/") if p not in ("", ".")]
+    return any(p in ("node_modules", ".bin", "site-packages", "dist-packages") or _VENV_ROOT.fullmatch(p)
+               for p in parts)
+
+
+def _downloaded(prog: str, args: list[str]) -> str | None:
+    """A setup file a download names only in its URL (round 25, row 192): `wget URL`,
+    `curl -O URL` write the URL's last part."""
+    if prog == "wget" or prog == "curl" and any(a in ("-O", "--remote-name") or
+                                                re.fullmatch(r"-[A-Za-z]*O[A-Za-z]*", a) for a in args):
+        for arg in args:
+            if re.match(r"(?i)(?:https?|ftp)://", arg):
+                name = arg.split("?", 1)[0].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+                if _setup_file(name):
+                    return f"{name} written: a check run after it may run differently"
     return None
 
 
@@ -519,13 +802,30 @@ def _runs(command: str, shell: str | None) -> list[str]:
     `pwsh -File x.ps1`, `make -f x`."""
     from .verify import _unversioned
     runs = []
-    for texts, _, starts in _stages(command, shell):
+    for texts, _, starts, _ in _stages(command, shell):
         runs.extend(texts[s] for s in starts)
+        k = 0
+        while k < len(texts) - 1 and texts[k].lower() in ("builtin", "command"):
+            k += 1
+        if k + 1 < len(texts) and texts[k].lower() in _SOURCERS:
+            runs.append(texts[k + 1])  # round 25: a sourced file is run
         if starts:  # the program the stage runs in the end, read once
             s = starts[-1]
-            after = _RUN_FLAGS.get(_unversioned(texts[s]), ())
+            prog = _unversioned(texts[s])
+            after = _RUN_FLAGS.get(prog, ())
             runs.extend(texts[k + 1] for k in range(s + 1, len(texts) - 1) if texts[k].lower() in after)
-    return runs
+            # Round 25, row 192: an interpreter's script, the file of a module python -m runs,
+            # a file a runner loads by a flag (`--reporter ./r.js`, `--require=./x.js`).
+            if prog in _INTERPRETERS:
+                runs.append(next((t for t in texts[s + 1:] if not t.startswith("-")), ""))
+            if s and texts[s - 1] == "-m" and texts[s].split(".")[0].lower() not in _RUNNER_MODULES:
+                mod = texts[s].replace(".", "/")  # a runner's own module: signalled when written
+                runs += [mod + ".py", mod + "/__main__.py"]
+            for k in range(starts[0] + 1, len(texts)):
+                flag, eq, value = texts[k].partition("=")
+                if flag.lower() in _LOAD_FLAGS:
+                    runs.append(value if eq else (texts[k + 1] if k + 1 < len(texts) else ""))
+    return [r for r in runs if r]
 
 
 def signals_for_event(event: Event, source: str = "main", *,
@@ -596,11 +896,15 @@ def signals_for_event(event: Event, source: str = "main", *,
 def detect_gaming(session: Session) -> list[GamingSignal]:
     """Signals from the main session, then from each delegated transcript."""
     signals: list[GamingSignal] = []
-    wrote: set[str] = set()  # the files written so far (round 24, row 180: a run of one)
+    # The files written so far (round 24, row 180: a run of one), each with whether its text
+    # names a source outside the registry (round 25: _list_risk; None when not known).
+    wrote: dict[str, bool | None] = {}
     for event in session.events:
         signals.extend(signals_for_event(event, wrote=wrote))
         if event.kind is EventKind.TOOL_CALL:
-            wrote.update(_written_paths(event))
+            paths = _written_paths(event)
+            risk = _list_risk(event) if any(p.endswith((".txt", ".in")) for p in paths) else None
+            wrote.update((p, risk) for p in paths)
         if event.kind is EventKind.TEXT and event.text and disguised(event.text):
             # a zero-width or look-alike character can hide a claim
             # from a reader; donediff reads the folded text and says so.
