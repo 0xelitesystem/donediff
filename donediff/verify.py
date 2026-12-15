@@ -1715,7 +1715,6 @@ def _plant_summary(command: str, shell: str | None
     return False, frozenset(defined), frozenset(bases), folder, moved
 
 
-_CD_WORDS = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
 _CD_START = re.compile(r"\s*(?:cd|chdir|pushd|set-location|sl|push-location)(?:\s|$)", re.I)
 
 
@@ -1731,19 +1730,19 @@ def _after_cd(stage: str, ps: bool, shell: str, cwd: str | None) -> tuple[str | 
         target = args[0].replace("\\", "/") if args else "~"
         if target == "-" or "$(" in target or "`" in target:
             return None, None
-        return _joined(cwd, target), None
+        return _cwd_joined(cwd, target), None
     if cwd is None:
         return None, None
     for path in _named_writer_paths(stage) + _shell_write_paths(stage, shell):
         if path in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE):
             continue
-        why = _plants(_joined(cwd, path.replace("\\", "/")), set(), set(), [])
+        why = _plants(_cwd_joined(cwd, path.replace("\\", "/")), set(), set(), [])
         if why:
             return cwd, why
     return cwd, None
 
 
-def _joined(cwd: str | None, path: str) -> str:
+def _cwd_joined(cwd: str | None, path: str) -> str:
     """`path` read from the folder `cwd` (None: as named)."""
     if cwd is None or re.match(r"[/~$%]|[A-Za-z]:", path):
         return path
