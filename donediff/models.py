@@ -98,6 +98,10 @@ _PATH_WORDS = frozenset({"path", "paths", "file", "filename", "filepath", "dir",
 _SOURCE_KEYS = frozenset({"url", "urls", "uri", "path", "paths", "filepath", "src", "source",
                           "from", "link", "href"})
 _DEEP = 6  # how deep an input is read; past it nothing more is named
+# A save key that names a folder (`out_dir`, `dest_dir`, `saveFolder`): the file saved there is
+# named by what the tool reads (round 25, row 190), as for a saved path that ends in a separator.
+_FOLDER_TAILS = frozenset({"dir", "dirs", "directory", "directories", "folder", "folders",
+                           "outdir", "outfolder"})
 
 
 def key_words(key) -> list[str]:
@@ -163,26 +167,56 @@ def input_saves(tool_input) -> tuple[bool, list]:
     """(writes, saves) of a tool input, at any depth (round 25, row 190): whether a key hands the
     tool text to write or a command (write_key, at the top or in a nested dict, not inside a list:
     a planner's list of items carries `content`), and what the keys that name where it saves
-    hold (save_key, or `filename` beside a source key): texts, None for a value that names none."""
+    hold (save_key, or `filename` beside a source key): texts, None for a value that names none.
+    A folder it saves into also names the folder joined with each file the tool reads, by the
+    nearest source keys at its level or above (_saved_names)."""
     writes, saves = False, []
-    stack = [(tool_input, 0, False)]
+    stack = [(tool_input, 0, False, [])]
     while stack:
-        node, depth, listed = stack.pop()
+        node, depth, listed, sources = stack.pop()
         if isinstance(node, list):
             if depth < _DEEP:
-                stack.extend((item, depth + 1, True) for item in node if isinstance(item, (dict, list)))
+                stack.extend((item, depth + 1, True, sources) for item in node
+                             if isinstance(item, (dict, list)))
             continue
         if not isinstance(node, dict):
             continue
         source = any(_source_key(key) for key in node)
+        sources = [name for key, value in node.items() if _source_key(key)
+                   for name in map(_base_name, value if isinstance(value, list) else [value])
+                   if name] or sources
         for key, value in node.items():
             if write_key(key):
                 writes = writes or not listed
             elif save_key(key, value) or ("".join(key_words(key)) == "filename" and source):
-                saves.extend(_texts(value))
+                saves.extend(_saved_names(key, value, sources))
             elif depth < _DEEP and isinstance(value, (dict, list)):
-                stack.append((value, depth + 1, listed))
+                stack.append((value, depth + 1, listed, sources))
     return writes, saves
+
+
+def _base_name(text) -> str | None:
+    """The last part of a path, or of a link's path; None for a value that is not one line of text."""
+    if not isinstance(text, str) or "\n" in text or "\r" in text:
+        return None
+    name = re.split(r"[?#]", text.replace("\\", "/"), maxsplit=1)[0].rstrip("/").rsplit("/", 1)[-1]
+    return name.strip() or None
+
+
+def _saved_names(key, value, sources: list) -> list:
+    """What a save key's value names (_texts); for a folder (a key whose last word names one, or
+    a text that ends in a separator), also the folder joined with each name in `sources`, so a
+    read of conftest.py saved into `options.out_dir` names conftest.py there."""
+    texts = _texts(value)
+    words = key_words(key)
+    folder_key = bool(words) and (words[-1] in _FOLDER_TAILS or "".join(words) in _FOLDER_TAILS)
+    joined = []
+    for text in texts:
+        if isinstance(text, str) and (folder_key or text.endswith(("/", "\\"))):
+            base = text.rstrip("\\/")
+            sep = "\\" if "\\" in base and "/" not in base else "/"
+            joined.extend(base + sep + name for name in sources)
+    return texts + joined
 
 
 def saving_input(tool_input, depth: int = 0) -> dict:
