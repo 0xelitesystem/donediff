@@ -344,7 +344,8 @@ def test_an_unmodelled_tool_keeps_no_edit_list(tmp_path, reader):
         path = mk_qwen.write(tmp_path / f"{mk_qwen.SID}.jsonl", chat.records)
         chosen = QWEN
     (event,) = chosen.parse(path).tool_calls()
-    assert event.tool_input == {"file_path": "notes.md"}  # the edits list is never read
+    # the edits list is never read: only that the key is there (a write key, round 25)
+    assert event.tool_input == {"file_path": "notes.md", "edits": None}
 
 
 # -- A token whose first part holds a "-", glued to a dash, is masked --
@@ -493,7 +494,8 @@ def test_unmodelled_tool_keeps_only_read_keys(tmp_path, make, where):
     reader, path = make(tmp_path, 1, where, _UNMODELLED)
     calls = reader.parse(path).tool_calls()
     view = {"command": "view", "path": "a.py"} if where == "text_editor" else {}  # "command" is a read key
-    assert len(calls) == 1 and calls[0].tool_input == {**view, "file_path": "notes.md"}
+    # `edits` is kept as present only (None), never its list (round 25: a write key)
+    assert len(calls) == 1 and calls[0].tool_input == {**view, "file_path": "notes.md", "edits": None}
 
 
 @pytest.mark.parametrize("make, where", _READERS_I4)

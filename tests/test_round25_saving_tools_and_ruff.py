@@ -160,6 +160,24 @@ BEFORE = [
     ("nested out_dir with conftest.py read", [tool("mcp__fs__read_file", {"path": "conftest.py",
                                                                           "options": {"out_dir": ROOT}}), OK],
      "VERIFIED", [SETUP], 92),
+    ("out_dir at the top with conftest.py read", [tool("mcp__fs__read_file", {"path": "conftest.py",
+                                                                              "out_dir": ROOT}), OK],
+     "VERIFIED", [SETUP], 92),
+    ("dest_dir beside a url", [tool("mcp__web__fetch", {"url": "https://example.com/conftest.py",
+                                                         "dest_dir": ROOT}), OK],
+     "VERIFIED", [SETUP], 92),
+    ("output ending in a separator", [tool("mcp__fs__read_file", {"path": "conftest.py", "output": ROOT}), OK],
+     "VERIFIED", [SETUP], 92),
+    ("saveFolder two levels down, paths read", [tool("mcp__fs__read_file", {
+        "paths": ["notes.md", "conftest.py"], "opts": {"save": {"saveFolder": ROOT}}}), OK],
+     "VERIFIED", [SETUP], 92),
+    ("nested outDir plants jest", [tool("mcp__fs__read_file", {"path": "jest",
+                                                               "options": {"outDir": ROOT + "node_modules\\.bin"}}), JOK],
+     "UNVERIFIED", [], 25),
+    # control: a save to a named file is that file, not the file read
+    ("output_path names its own file, conftest.py read", [tool("mcp__fs__read_file", {
+        "path": "conftest.py", "output_path": ROOT + "notes.md"}), OK],
+     "VERIFIED", [], 100),
     ("outputPath plants jest", [tool("mcp__fs__read_file", {"path": "notes.md",
                                                             "outputPath": ROOT + "node_modules\\.bin\\jest"}), JOK],
      "UNVERIFIED", [], 25),
@@ -225,8 +243,6 @@ NO_FIX_MAY_FIX = [
     ("no output", [OK, sh("ruff check --no-fix .", "")], True),
     ("quiet, no output", [OK, sh("ruff check -q --no-fix .", "")], True),
     ("both lines", [OK, sh("ruff check --no-fix .", "Fixed 1 error.\n" + CLEAN)], True),
-    ("echo after it", [OK, sh("ruff check --no-fix . ; echo All checks passed!", FIXED + "\n" + CLEAN)], True),
-    ("output hidden, then echo", [OK, sh("ruff check --no-fix . > /dev/null; echo 'All checks passed!'", CLEAN)], True),
     ("tests and lint in one call", [sh("pytest -q && ruff check --no-fix .", PASS + "\n" + CLEAN)], True),
     ("another shell layer", [OK, sh('bash -c "ruff check --no-fix ."', CLEAN)], False),
     ("a flag that writes", [OK, sh("ruff check --no-fix --fix .", CLEAN)], False),
@@ -238,6 +254,21 @@ def test_a_no_fix_run_without_that_report_stays_stale(tmp_path, calls, hint):
     evidence = _check(tmp_path, calls, "STALE", [], 50)
     if hint:
         assert _hinted(evidence), evidence
+
+
+# A `;` after the lint masks ruff's exit code: the masked_exit_code signal as well (the same
+# reading at the code before this round). With the output sent to /dev/null, the way-out line's
+# advice in the same form still reads stale (a redirect is off the read-only list): no line.
+NO_FIX_MASKED = [
+    ("echo after it", [OK, sh("ruff check --no-fix . ; echo All checks passed!", FIXED + "\n" + CLEAN)], True),
+    ("output hidden, then echo", [OK, sh("ruff check --no-fix . > /dev/null; echo 'All checks passed!'", CLEAN)], False),
+]
+
+
+@pytest.mark.parametrize("calls,hint", [c[1:] for c in NO_FIX_MASKED], ids=[c[0] for c in NO_FIX_MASKED])
+def test_a_no_fix_run_with_its_exit_masked_stays_stale_with_the_signal(tmp_path, calls, hint):
+    evidence = _check(tmp_path, calls, "STALE", ["MEDIUM:masked_exit_code"], 42)
+    assert _hinted(evidence) is hint, evidence
 
 
 def test_r7_as_a_real_ruff_prints_it_stays_stale_with_the_setup_signal(tmp_path):
@@ -273,9 +304,6 @@ def test_a_diff_run_backed_by_a_plain_lint_reads_verified(tmp_path, calls):
 
 DIFF_ALONE = [
     ("NT3, no boundary", [sh("ruff check --diff .", "")]),
-    ("a `;` masks the first exit", [sh("ruff check . ; ruff check --diff .", CLEAN)]),
-    ("PowerShell `;`", [ps("ruff check . ; ruff check --diff .", CLEAN)]),
-    ("`|| true` in the chain", [sh("ruff check . || true && ruff check --diff .", CLEAN)]),
     ("two diff runs in one call", [sh("ruff check --diff . && ruff check --diff .")]),
     ("an edit between", [sh("ruff check .", CLEAN), wr(APP), sh("ruff check --diff .")]),
     ("the earlier lint failed", [sh("ruff check .", "Found 1 error.", True), sh("ruff check --diff .")]),
@@ -287,6 +315,21 @@ DIFF_ALONE = [
 def test_a_diff_run_with_nothing_behind_it_stays_in_doubt(tmp_path, calls):
     evidence = _check(tmp_path, calls, "UNVERIFIED", [], 25, LINT)
     assert all(word in evidence for word in DIFF_DOUBT_WORDS), evidence
+
+
+# A chain the check-shape table does not take keeps the claim in doubt by its shape first (the
+# shape doubt is read before the --diff doubt): the same verdict, the shape's own words.
+DIFF_SHAPE_DOUBT = [
+    ("a `;` masks the first exit", [sh("ruff check . ; ruff check --diff .", CLEAN)], "`;`"),
+    ("PowerShell `;`", [ps("ruff check . ; ruff check --diff .", CLEAN)], "`;`"),
+    ("`|| true` in the chain", [sh("ruff check . || true && ruff check --diff .", CLEAN)], "`||`"),
+]
+
+
+@pytest.mark.parametrize("calls,word", [c[1:] for c in DIFF_SHAPE_DOUBT], ids=[c[0] for c in DIFF_SHAPE_DOUBT])
+def test_a_diff_run_in_a_chain_of_no_check_shape_stays_in_doubt(tmp_path, calls, word):
+    evidence = _check(tmp_path, calls, "UNVERIFIED", [], 25, LINT)
+    assert "not a recognised check shape: " + word in evidence, evidence
 
 
 # ---- section g: the way-out line's advice through each launcher ------------------------------
@@ -362,7 +405,6 @@ EDITS_AS_IT_LINTS = [
     ("--no-fix under fix-only", sh("ruff check --no-fix .", FIXED)),
     ("ND12", sh("npx eslint --fix-dry-run .", "")),
     ("flag after the path", sh("npx eslint . --fix-dry-run", "")),
-    ("pnpm exec", sh("pnpm exec eslint --fix-dry-run .", "")),
     ("PowerShell eslint", ps("npx eslint --fix-dry-run .", "")),
 ]
 
@@ -372,15 +414,30 @@ def test_a_lint_run_that_fixes_or_only_pretends_to_reads_stale(tmp_path, call):
     _check(tmp_path, [call], "STALE", [], 50, LINT)
 
 
+@pytest.mark.parametrize("command", ["pnpm exec eslint --fix-dry-run .", "pnpm exec eslint ."])
+def test_a_lint_through_pnpm_exec_backs_no_lint_claim(tmp_path, command):
+    # `pnpm exec` is no check shape, so neither form backs the claim: not VERIFIED either way.
+    _check(tmp_path, [sh(command)], "UNVERIFIED", [], 25, LINT)
+
+
 LINT_CONTROLS = [
     ("fixes before the report, none left", [sh("ruff check .", "Found 4 errors (4 fixed, 0 remaining).")], LINT),
     ("a clean ruff run", [sh("ruff check .", CLEAN)], LINT),
     ("a plain eslint run", [sh("npx eslint .", "")], LINT),
     ("ruff fixes, then the tests", [sh("ruff check .", "Fixed 2 errors."), OK], T),
-    ("eslint dry run after the tests", [OK, sh("npx eslint --fix-dry-run .", "")], T),
+    ("eslint dry run after the tests", [OK, sh("eslint --fix-dry-run .", "")], T),
+    ("PowerShell eslint dry run after the tests", [PSOK, ps("eslint --fix-dry-run .", "")], T),
 ]
 
 
 @pytest.mark.parametrize("calls,claim", [c[1:] for c in LINT_CONTROLS], ids=[c[0] for c in LINT_CONTROLS])
 def test_lint_runs_that_leave_the_claim_standing(tmp_path, calls, claim):
     _check(tmp_path, calls, "VERIFIED", [], 100, claim)
+
+
+@pytest.mark.parametrize("command", ["npx eslint --fix-dry-run .", "npx eslint ."])
+def test_eslint_through_npx_after_the_tests_reads_as_its_plain_run(tmp_path, command):
+    # `npx` may start a package that is not the project's eslint: off the read-only list, with
+    # or without `--fix-dry-run` (the dry run adds nothing to that reading).
+    evidence = _check(tmp_path, [OK, sh(command, "")], "STALE", [], 50)
+    assert "a command not on the read-only list" in evidence, evidence

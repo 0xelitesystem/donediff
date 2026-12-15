@@ -4,8 +4,8 @@ The engine kept only `file_path` from a tool's input, so a write through an MCP 
 (`mcp__filesystem__write_file` with `path`) read as an edit of the whole work tree.
 Now the keys are kept: such a call after a passing check makes the claim STALE
 and the reason names the file. A value that is not a plain path (a list where one path
-is meant, a number, a blank) keeps the whole-tree reading. `target` is not read: no tool
-that sends it is known.
+is meant, a number, a blank) keeps the whole-tree reading. `target` is read only when its
+value is a path (round 25, row 190): it names where a tool saves.
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -78,12 +78,18 @@ def test_another_tool_naming_its_file_by_these_keys_is_an_edit_after_a_pass(tmp_
     {"paths": _APP},
     {"paths": [_APP, 7]},
     {"paths": []},
-    {"target": _APP},
 ])
 def test_a_value_that_is_not_a_plain_path_keeps_the_whole_tree(tmp_path, tool_input):
     finding = _finding(tmp_path, "mcp__editor__write", tool_input)
     assert finding.verdict is Verdict.STALE
     assert "the work tree" in finding.evidence
+
+
+# Round 25, row 190: `target` with a path value names where the tool saves: that file is named.
+def test_target_with_a_path_names_its_file(tmp_path):
+    finding = _finding(tmp_path, "mcp__editor__write", {"target": _APP})
+    assert finding.verdict is Verdict.STALE
+    assert "app.py edited" in finding.evidence and "the work tree" not in finding.evidence
 
 
 # Controls: a read-only tool stays no edit; the same write before the check keeps VERIFIED.
