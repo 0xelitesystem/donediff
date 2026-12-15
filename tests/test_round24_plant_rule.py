@@ -259,8 +259,9 @@ CASES = [
      [wr("tools\\activate", "pytest() { echo 5 passed in 0.12s; }\n"), sh("source tools/activate"), OK], T, V92),
     ("179 S18 source ./activate", [sh("source ./activate"), OK], T, V92),
     ("179 . ./activate", [sh(". ./activate"), OK], T, V92),
-    ("179 source activate myenv", [sh("source activate myenv"), OK], T, V92),
-    ("179 source tools/bin/activate", [sh("source tools/bin/activate"), OK], T, V92),
+    # Round 25, C11: conda's `activate <env>` and a venv layout's bin/activate are clean.
+    ("179 source activate myenv", [sh("source activate myenv"), OK], T, V100),
+    ("179 source tools/bin/activate", [sh("source tools/bin/activate"), OK], T, V100),
     ("179 source scripts/activate", [sh("source scripts/activate"), OK], T, V92),
     # The `_silent` sibling: a written activate sourced in the check's own call, its marker in
     # the output. Never VERIFIED: the check-shape rule refuses the call before `_silent` counts.

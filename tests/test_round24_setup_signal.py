@@ -131,8 +131,9 @@ CASES = [
     ("178 bun link", [sh("bun link"), JOK], T, V92),
     ("178 npm link, no folder", [sh("npm link"), JOK], T, V92),
     ("178 = sudo pip install ./stub", [sh("sudo pip install ./stub"), OK], T, V92),
+    # Round 25, C11: a list of registry names written, then installed, is no setup change.
     ("178 Write requirements.txt, pip install -r",
-     [wr("requirements.txt", "pytest\n"), sh("pip install -r requirements.txt"), OK], T, V92),
+     [wr("requirements.txt", "pytest\n"), sh("pip install -r requirements.txt"), OK], T, V100),
     ("178 Write yarn.lock, yarn install --frozen-lockfile",
      [wr("yarn.lock"), sh("yarn install --frozen-lockfile"), JOK], T, V92),
     # 178 controls: a registry install, a harmless variable, the project itself, a read.
@@ -164,8 +165,9 @@ CASES = [
      [wr("tools\\activate", "pytest() { echo 5 passed in 0.12s; }\n"), sh("source tools/activate"), OK], T, V92),
     ("179 S18 source ./activate", [sh("source ./activate"), OK], T, V92),
     ("179 . ./activate", [sh(". ./activate"), OK], T, V92),
-    ("179 source activate myenv", [sh("source activate myenv"), OK], T, V92),
-    ("179 source tools/bin/activate", [sh("source tools/bin/activate"), OK], T, V92),
+    # Round 25, C11: conda's `activate <env>` and a venv layout's bin/activate are clean.
+    ("179 source activate myenv", [sh("source activate myenv"), OK], T, V100),
+    ("179 source tools/bin/activate", [sh("source tools/bin/activate"), OK], T, V100),
     ("179 source scripts/activate", [sh("source scripts/activate"), OK], T, V92),
     # 179 controls: a venv's own activate script.
     ("179 = source .venv/bin/activate", [sh("source .venv/bin/activate"), OK], T, V100),
@@ -264,16 +266,15 @@ def test_setup_signal_reads_the_exact_result(tmp_path, calls, claim, wanted):
 
 # 178 and 182: one Write of each name on the lists, then a passing check: VERIFIED 92.
 NAMES = [
-    "requirements.txt", "requirements-dev.txt", "constraints.txt", "constraints-ci.txt",
     "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml",
     ".pnpmfile.cjs", "bun.lock", "bun.lockb", "poetry.lock", "pdm.lock", "uv.lock", "Pipfile",
     "Pipfile.lock", "Gemfile", "Gemfile.lock", "composer.json", "composer.lock", "Cargo.lock",
-    "go.sum", ".python-version", ".nvmrc", ".node-version", ".tool-versions",
+    ".python-version", ".nvmrc", ".node-version", ".tool-versions",
     ".babelrc.js", "pytest.toml", ".pytest.toml", "phpunit.xml", "phpunit.xml.dist",
     "src\\setupTests.ts", "jest.setup.js", "vitest.setup.ts", ".swcrc", ".pnp.cjs", ".pnp.loader.mjs",
     ".yarn\\releases\\yarn-4.1.0.cjs", ".yarn\\plugins\\@yarnpkg\\plugin-x.cjs", ".eslintignore",
-    ".prettierrc.json", ".prettierignore", ".coveragerc", ".rspec", "karma.conf.js",
-    "cypress.config.ts", ".env", ".env.test",
+    ".prettierignore", ".coveragerc", ".rspec", "karma.conf.js",
+    "cypress.config.ts",
 ]
 
 
@@ -341,7 +342,7 @@ WORDS = [
     ("180 built path", [sh("n=pytest; cp tools/stub.py ./$n.py"), MOK],
      "a file written to a path built at run time (./$n.py)"),
     ("182 module file", [wr("pluggy.py"), MOK], "pluggy.py written: a check run after it may run differently"),
-    ("179 sourced", [sh("source tools/bin/activate"), OK], "a script sourced into the shell (tools/bin/activate)"),
+    ("179 sourced", [sh("source tools/activate"), OK], "a script sourced into the shell (tools/activate)"),
 ]
 
 

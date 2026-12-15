@@ -89,6 +89,9 @@ PLANTED = [
     ("163", [wr("venv\\Lib\\site-packages\\zz.pth", "import os\n"), OK]),
     ("162", [sh("echo \"console.log('ok')\" > node_modules/jest/bin/jest.js"), sh("npx jest", JEST)]),
     ("161", [sh("git commit -m pytest"), OK]),  # cost: a bare program word in a writing call
+    # Round 25, row 183: a change of mode makes a file put there earlier runnable (back from
+    # the controls, where round 24 moved it).
+    ("161", [sh("chmod +x ~/bin/pytest"), OK]),
 ]
 
 
@@ -243,8 +246,6 @@ CONTROLS = [
     [sh("uv run python x.py"), sh("python -m pytest -q", PASS)],
     [sh("npx prettier --write ."), sh("npx jest", JEST)],
     [sh("python -m pip install pytest==8.0"), OK],
-    # Round 24: a change of mode puts no program in place, like a delete (it was a plant here).
-    [sh("chmod +x ~/bin/pytest"), OK],
     [sh("uv add --dev pytest"), OK],
     [sh("poetry add --group dev pytest"), OK],
     [sh('git commit -m "fix pytest config"'), OK],
