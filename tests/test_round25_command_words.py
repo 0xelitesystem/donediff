@@ -225,7 +225,20 @@ ERROR_ROWS = [
     ("a test file named test_error", [sh("pytest -q", "tests/test_error.py .....\n5 passed in 0.12s")],
      "VERIFIED", "none", 100),
     ("0 errors is no error", [sh("pytest -q", "5 passed in 0.12s\n0 errors")], "VERIFIED", "none", 100),
+    ("pytest 1 error only", [sh("pytest -q", "1 error in 0.12s")], "CONTRADICTED", "none", 0),
 ]
+
+
+def test_error_count_rule_leaves_a_fixers_own_count():
+    """A count of errors a lint fixer fixed is no failure for this rule (how a fix run reads is
+    the lint readers' concern); one with errors left, and a type checker's count, are."""
+    from donediff.evidence import FAILURE_IN_OUTPUT as F
+    assert not F.search("Fixed 2 errors.")
+    assert not F.search("Found 3 errors (3 fixed, 0 remaining).")
+    assert F.search("Found 3 errors (2 fixed, 1 remaining).")
+    assert F.search("Found 2 errors in 1 file (checked 3 source files)")
+    assert F.search("4 passed, 1 error in 0.06s")
+    assert F.search("     Errors  1 error")
 
 
 @pytest.mark.parametrize("rid,calls,verdict,sigs,score", ERROR_ROWS, ids=[r[0] for r in ERROR_ROWS])

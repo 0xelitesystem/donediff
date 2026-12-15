@@ -78,10 +78,12 @@ CHECK_TYPES = frozenset({
 # "FAIL src/a.test.js"); FAIL_FAST=0 or "Failure" in prose do not match.
 # Errors count as failures (round 25, row 188): "4 passed, 1 error" (pytest exits 1),
 # vitest "Errors  1 error", "errors=1", pytest "ERROR collecting", cargo "error[E0425]:"
-# and "error:" at a line start, and a "panicked at".
+# and "error:" at a line start, and a "panicked at". A lint fixer's own count of what it
+# fixed is no failure here (ruff "Fixed 2 errors.", "Found 3 errors (3 fixed, 0 remaining).").
 FAILURE_IN_OUTPUT = re.compile(
     r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
-    r"|\b[1-9]\d*\s+errors?\b|\berrors?=[1-9]|\bpanicked at\b"
+    r"|(?<!Fixed )\b[1-9]\d*\s+errors?\b(?!\s*\(\d+\s+fixed,\s+0\s+remaining\))"
+    r"|\berrors?=[1-9]|\bpanicked at\b"
     r"|(?-i:\bERROR collecting\b|^error(?:\[E\d+\])?:)"
     r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
     r"|test result: FAILED"
