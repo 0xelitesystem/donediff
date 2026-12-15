@@ -346,17 +346,33 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
             # A last part of `&` alone names no program to cut after; without the cut
             # it reads "`&`", so it reads the same here (round 24: it raised IndexError).
             raise Refused("`&`")
-        if not _runners(parts[-1]) & _SUMMARY_LAST:
+        if not _runners(parts[-1], sh) & _SUMMARY_LAST:
             raise Refused("a line cut after a runner that does not end with one summary line")
     return parts
 
 
-def _runners(part: list) -> set[str]:
-    """The program names a part starts: its program and the tool or module a runner starts."""
+def _runners(part: list, sh: str) -> set[str]:
+    """The program names a part starts: its program and the tool or module a runner starts.
+    Round 25, section g: in bash, past the settings and `timeout N` before it, as programs()
+    reads them (`CI=1 python -m pytest -q | tail -n 5` cuts after pytest); _check_part still
+    reads each of them."""
     started: list[str] = []
     modules: list[str] = []
-    _program_words([t.text for t in part if isinstance(t, _Word)], started, modules)
+    words = [t.text for t in part if isinstance(t, _Word)]
+    if sh == "bash":
+        words = words[_past_settings(words):]
+    if words:
+        _program_words(words, started, modules)
     return {program_name(w) for w in started + modules}
+
+
+def _past_settings(words: list[str]) -> int:
+    """The index of the first word past the settings (`NAME=value`) and `timeout N` that
+    start a part: walked by index, the list cut once (round 24)."""
+    lead = 0
+    while lead < len(words) and ("=" in words[lead] or words[lead] == "timeout"):
+        lead += 2 if words[lead] == "timeout" else 1
+    return lead
 
 
 def _lines_ok(tail: list, sh: str) -> bool:
@@ -583,7 +599,7 @@ def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | Non
             continue
         if "|" not in tokens:
             continue
-        for runner in sorted(_runners(parts[-1]) & _SUITES_LINE.keys()):
+        for runner in sorted(_runners(parts[-1], sh) & _SUITES_LINE.keys()):
             line = _SUITES_LINE[runner]
             if re.search(r"\s+".join(map(re.escape, line.split())), printed_text(command), re.I):
                 return f"`{line}` is in the command itself, so the kept output may only echo it"
@@ -611,10 +627,7 @@ def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:
             continue
         for part in parts:
             words = [t.text for t in part if isinstance(t, _Word)]
-            lead = 0  # settings and `timeout N`: skipped by index, the list cut once (round 24)
-            while lead < len(words) and ("=" in words[lead] or words[lead] == "timeout"):
-                lead += 2 if words[lead] == "timeout" else 1
-            words = words[lead:]
+            words = words[_past_settings(words):]  # settings and `timeout N` (round 24)
             if not words or (words[0].lower() in ("cd", "set-location", "sl") and len(words) == 2):
                 continue
             _program_words(words, words_out, modules)

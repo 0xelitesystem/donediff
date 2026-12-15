@@ -1292,7 +1292,11 @@ _INSTALLERS = (("pip",), ("pipx",), ("conda", "install"), ("conda", "create"),
                ("go", "install"), ("gem", "install"), ("composer", "require"),
                ("composer", "global", "require"), ("cargo", "install"), ("brew", "install"),
                ("dotnet", "tool", "install"), ("apt", "install"), ("apt-get", "install"),
-               ("choco", "install"), ("winget", "install"), ("scoop", "install"))
+               ("choco", "install"), ("winget", "install"), ("scoop", "install"),
+               # round 25, section g: an update verb, and apk, dnf and yum
+               ("npm", "update"), ("npm", "up"), ("npm", "upgrade"), ("pnpm", "update"),
+               ("pnpm", "up"), ("pnpm", "upgrade"), ("yarn", "upgrade"), ("yarn", "up"),
+               ("bun", "update"), ("apk", "add"), ("dnf", "install"), ("yum", "install"))
 _PY_VERSION = re.compile(r"-(?:\d+(?:\.\d+)*(?:-(?:32|64|arm64))?|v:\S+)")  # py -3.14, -V:3.14
 # Registry names that hold a `/` (round 24, row C7), each for its installer: an npm scope
 # (`@types/jest@29`: one slash, no `:` and no `/` in the version), a go module path whose
@@ -1304,13 +1308,99 @@ _REGISTRY_NAMES = {
                      r"(?:@[^/\\\s]+)?"),
     "composer": re.compile(r"[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*(?::[^/\\]*)?")}
 # A package file an installer takes from a path: its name before the version is the
-# program it may put in place (`gem install ./rspec-3.12.0.gem`).
-_PACKAGE_FILE = re.compile(r"(.+?)(?:-\d[^/]*)?\.(?:gem|whl|egg|tgz|tar\.gz|tar\.bz2|zip|nupkg|crate)")
+# program it may put in place (`gem install ./rspec-3.12.0.gem`). Round 25: a system package
+# file too (`apt-get install ./phpunit_9.5_all.deb`, .rpm, .apk).
+_PACKAGE_EXTS = (".gem", ".whl", ".egg", ".tgz", ".tar.gz", ".tar.bz2", ".zip", ".nupkg", ".crate",
+                 ".deb", ".rpm", ".apk")
 _NONE: frozenset[str] = frozenset()
 
 
 def _flag_sets(values: str, known: str) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(values.split()), frozenset(known.split())
+
+
+# Flags an installer takes that say how or where it installs, never from where (round 25,
+# section g): (flags that take a value, flags that take none). Read before the verb (`apt-get
+# -y install`, `pnpm --filter web add`, `uv --quiet pip install`), a value also `--flag=value`
+# or joined (`-Fweb`), switches also joined (`-qy`). A flag not here before the verb leaves
+# the stage no installer (fail closed). After the verb of a _SYSTEM_INSTALLERS form every flag
+# must be here: their source flags (`apk add --repository x`) are read nowhere else. The values
+# are no package words for the setup signal either (gaming._install_source): `--prefix ./web`.
+_INSTALL_FLAGS = {
+    "apt-get": _flag_sets("", "-y --yes --assume-yes -q -qq --quiet --no-install-recommends "
+                              "--no-install-suggests"),
+    "apk": _flag_sets("--virtual -t", "--no-cache -U --update-cache -u --upgrade -q --quiet "
+                                      "-v --verbose -l --latest --allow-untrusted"),
+    "dnf": _flag_sets("", "-y --assumeyes -q --quiet --refresh --best --allowerasing "
+                          "--skip-broken --nogpgcheck"),
+    "uv": _flag_sets("--directory --project -t --target --prefix",
+                     "-q --quiet -v --verbose -n --no-cache --offline --no-progress"),
+    "pip": _flag_sets("-t --target --prefix --root --src", ""),
+    "npm": _flag_sets("--prefix -w --workspace", "-g --global -s --silent -q --quiet -ws "
+                                                 "--workspaces --no-fund --no-audit"),
+    "pnpm": _flag_sets("--filter -F --dir -C", "-r --recursive -w --workspace-root -s --silent"),
+    "yarn": _flag_sets("--cwd --modules-folder", "-s --silent"),
+    "bun": _flag_sets("--cwd", "-g --global --silent")}
+_INSTALL_FLAGS["apt"] = _INSTALL_FLAGS["apt-get"]
+_INSTALL_FLAGS["yum"] = _INSTALL_FLAGS["dnf"]
+_SYSTEM_INSTALLERS = frozenset({"apk", "dnf", "yum"})
+
+
+def _package_name(base: str) -> str | None:
+    """The name a package file's base name gives before its version (`rspec-3.12.0.gem` is
+    rspec, `phpunit_9.5_all.deb` phpunit), or None when it has no package extension. Round 25:
+    one pass over the word. For every word with a round 24 extension it gives what the pattern it
+    replaces gave under fullmatch, which took square time on a long word (32 KB in seconds). The
+    shortest name wins: the first `-<digit>` after the last `/` (none may follow it), else all
+    before the extension; the name holds no new line."""
+    ext = next((e for e in _PACKAGE_EXTS if base.endswith(e)), None)
+    if ext is None or len(base) == len(ext):
+        return None
+    end = len(base) - len(ext)
+    cut = base.find("_", 1, end) if ext == ".deb" else -1
+    if cut > 0:
+        end = cut  # name_version_arch.deb: a Debian name holds no `_`
+    stop = base.find("\n", 0, end)
+    slash = base.rfind("/", 0, end)
+    k = base.find("-", max(1, slash - 1), end - 1)
+    while k >= 0 and (stop < 0 or k <= stop):
+        if base[k + 1].isdecimal():
+            return base[:k]
+        k = base.find("-", k + 1, end - 1)
+    return base[:end] if stop < 0 else None
+
+
+def _past_install_flags(prog: str, texts: list[str], j: int, before_verb: bool = True) -> int:
+    """The index of the first word from `j` on that is no flag of _INSTALL_FLAGS[prog] (with
+    its value), nor, before yarn's verb, `workspace NAME` (round 25, section g)."""
+    values, switches = _INSTALL_FLAGS.get(prog, (_NONE, _NONE))
+    while j < len(texts):
+        word = texts[j]
+        if word in switches or word.split("=", 1)[0] in values and "=" in word:
+            j += 1
+        elif word in values:
+            j += 2
+        elif before_verb and prog == "yarn" and word.lower() == "workspace":
+            j += 2
+        elif len(word) > 2 and word[0] == "-" and word[1] != "-" and (
+                word[:2] in values or all(f"-{c}" in switches for c in word[1:])):
+            j += 1  # `-Fweb`, `-qy`
+        else:
+            break
+    return j
+
+
+def _install_flags_known(prog: str, texts: list[str], j: int) -> bool:
+    """True when every flag from word `j` on is one of _INSTALL_FLAGS[prog] (round 25)."""
+    while j < len(texts):
+        if texts[j].startswith("-") and texts[j] != "-":
+            k = _past_install_flags(prog, texts, j, before_verb=False)
+            if k == j:
+                return False
+            j = k
+        else:
+            j += 1
+    return True
 
 
 # Words that start a later word as a program (`npx jest`, `sudo pip`, PowerShell's `&`): a
@@ -1464,11 +1554,15 @@ def _installer(texts: list[str], starts: dict[int, bool]) -> str | None:
     for s, sure in sorted(starts.items()):
         if not sure or s >= len(texts):
             continue
-        words = [_unversioned(texts[s])] + [t.lower() for t in texts[s + 1:s + 4]]
-        if words[0] == "py" and len(words) > 1 and _PY_VERSION.fullmatch(words[1]):
-            del words[1]
-        if any(tuple(words[:len(form)]) == form for form in _INSTALLERS):
-            return words[0]
+        prog, j = _unversioned(texts[s]), s + 1
+        if prog == "py" and j < len(texts) and _PY_VERSION.fullmatch(texts[j].lower()):
+            j += 1
+        j = _past_install_flags(prog, texts, j)  # round 25: `apt-get -y install`
+        words = [prog] + [t.lower() for t in texts[j:j + 3]]
+        form = next((f for f in _INSTALLERS if tuple(words[:len(f)]) == f), None)
+        if form and (prog not in _SYSTEM_INSTALLERS
+                     or _install_flags_known(prog, texts, j + len(form) - 1)):
+            return prog
     return None
 
 
@@ -2149,9 +2243,9 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
             bases.add(base)
             if base.endswith(".py"):
                 bases.add(base[:-3])  # the module `python -m` runs (round 24)
-            package = _PACKAGE_FILE.fullmatch(base) if installer and pathlike else None
+            package = _package_name(base) if installer and pathlike else None
             if package:
-                bases.add(package.group(1))  # `gem install ./rspec.gem` (round 24, row C7)
+                bases.add(package)  # `gem install ./rspec.gem` (round 24, row C7)
             if folder is None and i not in base_only and (pathlike or i in targets) \
                     and _raw_program_folder(piece, i in targets):
                 folder = piece

@@ -190,7 +190,8 @@ _STDLIB = frozenset({
 # counts by where it points (_index_source), a package word by what it names (_package_source).
 _INSTALL_FAMILY = {"pip": "pip", "uv": "pip", "poetry": "pip", "pdm": "pip", "pipx": "pip",
                    "npm": "npm", "yarn": "npm", "pnpm": "npm", "bun": "npm"}
-_INSTALL_VERBS = frozenset({"install", "i", "add", "inject"})  # inject: pipx (round 25)
+_INSTALL_VERBS = frozenset({"install", "i", "add", "inject",  # inject: pipx (round 25)
+                            "update", "up", "upgrade"})  # round 25, section g: npm update jest
 _PM_WORDS = frozenset(_INSTALL_FAMILY) | {"conda"}
 _LIST_FLAGS = frozenset({"-r", "--requirement", "-c", "--constraint"})  # a file of names
 _INDEX_FLAGS = {"pip": frozenset({"-i", "--index-url", "--extra-index-url", "-f", "--find-links",
@@ -585,17 +586,29 @@ def _package_setup(texts: list[str]) -> str | None:
         if prog in ("npm", "pnpm") and verb == "pkg" and then in ("set", "delete", "fix"):
             return "package.json written: a check run after it may run differently"
         if prog in _INSTALL_FAMILY and verb in _INSTALL_VERBS:
-            return _install_source(texts[j + 1:], _INSTALL_FAMILY[prog])  # the first install form
+            return _install_source(texts[j + 1:], _INSTALL_FAMILY[prog], prog)  # the first install form
     return None
 
 
 def _past_pm_flags(texts: list[str], j: int, prog: str) -> tuple[int, str | None]:
     """(the index of the first word from `j` on that is no flag and not `global`, why an
-    index flag among them points elsewhere) (round 25, row 192: `npm --silent i ./x`)."""
+    index flag among them points elsewhere) (round 25, row 192: `npm --silent i ./x`). Round
+    25, section g: a flag that says where the manager runs takes its value (`pnpm --filter web
+    add`, verify._INSTALL_FLAGS), and yarn's `workspace NAME` stands before the verb too."""
+    from .verify import _INSTALL_FLAGS
     index_flags = _INDEX_FLAGS.get(_INSTALL_FAMILY.get(prog, ""), frozenset())
-    while j < len(texts) and (texts[j].lower() == "global" or len(texts[j]) > 1 and texts[j][0] == "-"):
+    values = _INSTALL_FLAGS.get(prog, (frozenset(),))[0]
+    while j < len(texts):
+        if prog == "yarn" and texts[j].lower() == "workspace":
+            j += 2
+            continue
+        if not (texts[j].lower() == "global" or len(texts[j]) > 1 and texts[j][0] == "-"):
+            break
         flag, eq, value = texts[j].partition("=")
         j += 1
+        if flag in values and not eq:
+            j += 1
+            continue
         if flag in index_flags:
             if not eq:
                 value, j = (texts[j] if j < len(texts) else ""), j + 1
@@ -619,16 +632,23 @@ def _verb_index(texts: list[str]) -> int | None:
     return None
 
 
-def _install_source(words: list[str], family: str) -> str | None:
+def _install_source(words: list[str], family: str, prog: str | None = None) -> str | None:
     """Why an install's words may put another program in place, or None: an index, registry
     or find-links value at a local path or a private address, or a package word that is no
-    registry name. `--flag=value` is read as the flag and its value (row 178)."""
+    registry name. `--flag=value` is read as the flag and its value (row 178). Round 25,
+    section g: the value of a flag that says where `prog` installs (`--prefix ./web`, `-t
+    ./vendor`: verify._INSTALL_FLAGS) is no package word."""
+    from .verify import _INSTALL_FLAGS
+    places = _INSTALL_FLAGS.get(prog or family, (frozenset(),))[0]
     i = 0
     while i < len(words):
         word = words[i]
         i += 1
         if len(word) > 1 and word.startswith("-"):
             flag, eq, value = word.partition("=")
+            if flag in places:
+                i += 0 if eq else 1
+                continue
             if not eq and len(word) > 2 and word[1] != "-" \
                     and word[:2] in _LIST_FLAGS | _INDEX_FLAGS[family]:
                 flag, eq, value = word[:2], "=", word[2:]  # round 25: `-ihttp://..`, `-f./x`
