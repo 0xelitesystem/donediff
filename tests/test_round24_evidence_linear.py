@@ -8,10 +8,12 @@ about 16 s, 64 KB of leading words about 0.5 s per call). Each loop now walks an
 once, and _ps_unsafe finds every close in one pass. Every function returns what it returned
 before, for every input.
 
-The ratio tests take the best of five runs at two sizes four times apart, the two run in turn:
-four times the words take about four times as long when the work is linear and about sixteen
-times when it grows with the square. The bound, 8, leaves room for the load of other runs on the
-same machine and fails on the old loops. The open-group test holds an absolute bound instead, the
+The ratio tests take the best of five runs at two sizes eight times apart, the two run in turn:
+eight times the words take about 8 times as long when the work is linear, about 23 times at power
+1.5 and about 64 times when it grows with the square. The bound, 13 (round 25: it was 8 at four
+times apart, which power 1.5 passed), leaves room for the load of other runs on the same machine;
+a try over it is taken again, up to three times, and work that grows faster fails each one. The
+open-group test holds an absolute bound instead, the
 best of three runs under 0.5 s: the old loop took seconds at its sizes, the new one milliseconds.
 
 Every value here is made up: no real run, no real path, no personal data."""
@@ -27,6 +29,7 @@ from donediff.evidence import _exec_only_redirects, _exec_replaces_shell, _ps_un
 
 PASS = "5 passed in 0.12s"
 KB = 1024
+BOUND = 13  # eight times the input: linear about 8, power 1.5 about 23, square about 64
 
 
 def _stage(unit, tail, size):
@@ -42,14 +45,20 @@ def _best(fn, stage, runs):
     return min(timeit.timeit(lambda: fn(stage), number=1) for _ in range(runs))
 
 
-def _ratio(fn, unit, tail, small, runs=5):
-    """The best time at four times `small` over the best time at `small`."""
-    a, b = _stage(unit, tail, small), _stage(unit, tail, 4 * small)
-    best_a = best_b = float("inf")
-    for _ in range(runs):
-        best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
-        best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
-    return best_b / best_a
+def _ratio(fn, unit, tail, small, runs=5, tries=3):
+    """The best time at eight times `small` over the best time at `small`; a try over BOUND is
+    taken again, up to `tries` times, and the smallest is returned."""
+    a, b = _stage(unit, tail, small), _stage(unit, tail, 8 * small)
+    ratio = float("inf")
+    for _ in range(tries):
+        best_a = best_b = float("inf")
+        for _ in range(runs):
+            best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
+            best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
+        ratio = min(ratio, best_b / best_a)
+        if ratio < BOUND:
+            break
+    return ratio
 
 
 LEADS = [(_exec_replaces_shell, "do ", "exec pytest"), (_exec_replaces_shell, "A=1 ", "exec pytest"),
@@ -60,7 +69,7 @@ LEADS = [(_exec_replaces_shell, "do ", "exec pytest"), (_exec_replaces_shell, "A
 @pytest.mark.parametrize("fn,unit,tail", LEADS, ids=[f"{f.__name__} {u.strip()}" for f, u, _ in LEADS])
 def test_lead_words_take_linear_time(fn, unit, tail):
     ratio = _ratio(fn, unit, tail, 32 * KB)
-    assert ratio < 8, f"four times the words took {ratio:.1f} times as long"
+    assert ratio < BOUND, f"eight times the words took {ratio:.1f} times as long"
 
 
 FLOW = [("!", "pytest"), ("}", "pytest")]
@@ -69,7 +78,7 @@ FLOW = [("!", "pytest"), ("}", "pytest")]
 @pytest.mark.parametrize("unit,tail", FLOW, ids=[u for u, _ in FLOW])
 def test_powershell_flow_words_take_linear_time(unit, tail):
     ratio = _ratio(_ps, unit, tail, 64 * KB)
-    assert ratio < 8, f"four times the words took {ratio:.1f} times as long"
+    assert ratio < BOUND, f"eight times the words took {ratio:.1f} times as long"
 
 
 OPEN = [("(", "x", 8 * KB), ("if (", "x", 16 * KB), ("(", "x`\"" + ")" * 2048 + "`\"", 8 * KB)]

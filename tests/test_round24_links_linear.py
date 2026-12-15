@@ -10,10 +10,11 @@ the same paths in the same order as before, with `junctions` False and True.
 
 The timing test runs links_spliced on a made-up disk: islink and is_junction read the path's text,
 as a real disk call does, and find no link, so the disk's own time is left out. It takes the best
-of seven runs at 1 KB and at 4 KB, the two sizes in turn: four times the parts take about four
-times as long when each step joins one part, and sixteen times or more when each step joins every
-part before it (about 21 on the old walk). The bound, 8, leaves room for the load of other runs on
-the same machine and fails on the old walk.
+of seven runs at 1 KB and at 8 KB, the two sizes in turn: eight times the parts take about 8
+times as long when each step joins one part, about 23 times at power 1.5, and 64 times or more
+when each step joins every part before it. The bound, 13 (round 25: it was 8 at four times apart,
+which power 1.5 passed), leaves room for the load of other runs on the same machine; a try over
+it is taken again, up to three times, and a walk that grows faster fails each one.
 
 Every value here is made up: no real run, no personal data."""
 from __future__ import annotations
@@ -27,6 +28,7 @@ import pytest
 from donediff import shell
 
 KB = 1024
+BOUND = 13  # eight times the input: linear about 8, power 1.5 about 23, square about 64
 JUNCTIONS = [False, True]
 windows_only = pytest.mark.skipif(os.name != "nt", reason="junctions and \\\\?\\ paths are Windows features")
 
@@ -187,12 +189,16 @@ def _no_link(path):
 def test_a_long_path_takes_linear_time(tmp_path, monkeypatch, junctions):
     monkeypatch.setattr(shell.os.path, "islink", _no_link)
     monkeypatch.setattr(shell, "is_junction", _no_link)
-    small, large = (str(tmp_path / os.sep.join(["a"] * (size // 2))) for size in (KB, 4 * KB))
-    best_small = best_large = float("inf")
-    for _ in range(7):
-        best_small = min(best_small, timeit.timeit(
-            lambda: shell.links_spliced(small, junctions=junctions), number=1))
-        best_large = min(best_large, timeit.timeit(
-            lambda: shell.links_spliced(large, junctions=junctions), number=1))
-    ratio = best_large / best_small
-    assert ratio < 8, f"four times the parts took {ratio:.1f} times as long"
+    small, large = (str(tmp_path / os.sep.join(["a"] * (size // 2))) for size in (KB, 8 * KB))
+    ratio = float("inf")
+    for _ in range(3):  # a try over the bound is taken again, up to three times
+        best_small = best_large = float("inf")
+        for _ in range(7):
+            best_small = min(best_small, timeit.timeit(
+                lambda: shell.links_spliced(small, junctions=junctions), number=1))
+            best_large = min(best_large, timeit.timeit(
+                lambda: shell.links_spliced(large, junctions=junctions), number=1))
+        ratio = min(ratio, best_large / best_small)
+        if ratio < BOUND:
+            break
+    assert ratio < BOUND, f"eight times the parts took {ratio:.1f} times as long"

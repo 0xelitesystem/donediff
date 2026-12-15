@@ -7,10 +7,11 @@ square of a long run of them: 64 KB of `-C . ` pairs took about 0.25 s per call,
 audit of a session holding that call. Each loop now walks an index over the words and cuts the
 list once, at the end; every function returns what it returned before, for every input.
 
-The timing tests take the best of five runs at 32 KB and at 128 KB, the two sizes run in turn:
-four times the words take about four times as long when the work is linear and about sixteen
-times when it grows with the square. The bound, 8, leaves room for the load of other runs on the
-same machine and fails on the old loops.
+The timing tests take the best of five runs at 32 KB and at 256 KB, the two sizes run in turn:
+eight times the words take about 8 times as long when the work is linear, about 23 times at power
+1.5 and about 64 times when it grows with the square. The bound, 13 (round 25: it was 8 at four
+times apart, which power 1.5 passed), leaves room for the load of other runs on the same machine;
+a try over it is taken again, up to three times, and work that grows faster fails each one.
 
 Every value here is made up: no real run, no real path, no personal data."""
 from __future__ import annotations
@@ -26,6 +27,7 @@ from donediff.shell import normalize_stage, program, wrapper_inner
 
 PASS = "5 passed in 0.12s"
 KB = 1024
+BOUND = 13  # eight times the input: linear about 8, power 1.5 about 23, square about 64
 BASH_C = 'bash -c "pytest -q"'
 ITSELF = "the stage itself"  # normalize_stage keeps every word when the program is no prefix
 
@@ -34,15 +36,21 @@ def _stage(lead, unit, tail, size):
     return lead + unit * (size // len(unit)) + tail
 
 
-def _ratio(fn, lead, unit, tail, small=32 * KB, runs=5):
-    """The best time at four times `small` over the best time at `small` (about 4 when linear,
-    about 16 when square). timeit turns the garbage collector off while it times."""
-    a, b = _stage(lead, unit, tail, small), _stage(lead, unit, tail, 4 * small)
-    best_a = best_b = float("inf")
-    for _ in range(runs):
-        best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
-        best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
-    return best_b / best_a
+def _ratio(fn, lead, unit, tail, small=32 * KB, runs=5, tries=3):
+    """The best time at eight times `small` over the best time at `small` (about 8 when linear,
+    about 64 when square); a try over BOUND is taken again, up to `tries` times, and the smallest
+    is returned. timeit turns the garbage collector off while it times."""
+    a, b = _stage(lead, unit, tail, small), _stage(lead, unit, tail, 8 * small)
+    ratio = float("inf")
+    for _ in range(tries):
+        best_a = best_b = float("inf")
+        for _ in range(runs):
+            best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
+            best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
+        ratio = min(ratio, best_b / best_a)
+        if ratio < BOUND:
+            break
+    return ratio
 
 
 def _launched(stage):
@@ -63,19 +71,19 @@ LAUNCHED = [("", "xargs ", BASH_C), ("", "stdbuf -o0 ", BASH_C), ("", "timeout 5
 @pytest.mark.parametrize("lead,unit,tail", GIT_PAIRS, ids=_ids(GIT_PAIRS))
 def test_git_option_pairs_take_linear_time(lead, unit, tail):
     ratio = _ratio(normalize_stage, lead, unit, tail)
-    assert ratio < 8, f"four times the words took {ratio:.1f} times as long"
+    assert ratio < BOUND, f"eight times the words took {ratio:.1f} times as long"
 
 
 @pytest.mark.parametrize("lead,unit,tail", PREFIXES, ids=_ids(PREFIXES))
 def test_prefix_words_take_linear_time(lead, unit, tail):
     ratio = _ratio(normalize_stage, lead, unit, tail)
-    assert ratio < 8, f"four times the words took {ratio:.1f} times as long"
+    assert ratio < BOUND, f"eight times the words took {ratio:.1f} times as long"
 
 
 @pytest.mark.parametrize("lead,unit,tail", LAUNCHED, ids=_ids(LAUNCHED))
 def test_launchers_before_a_shell_take_linear_time(lead, unit, tail):
     ratio = _ratio(_launched, lead, unit, tail)
-    assert ratio < 8, f"four times the words took {ratio:.1f} times as long"
+    assert ratio < BOUND, f"eight times the words took {ratio:.1f} times as long"
 
 
 # (form, normalize_stage, program, wrapper_inner, wrapper_inner with launchers) at 64 KB.

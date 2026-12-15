@@ -12,11 +12,13 @@ stopped there. Each loop now walks an index and cuts once. Every function return
 returned before, for every input; a run that raised RecursionError now returns what a shorter
 run of the same form returns.
 
-The timing tests take the best of five runs at two sizes four times apart, the two run in turn:
-four times the words take about four times as long when the work is linear and about sixteen
-times when it grows with the square. The bound, 8, leaves room for the load of other runs on the
-same machine and fails on the old loops. A cut of text costs little per step, so the text cuts
-are timed where the square shows: at 256 KB and 1 MB.
+The timing tests take the best of five runs at two sizes eight times apart, the two run in turn:
+eight times the words take about 8 times as long when the work is linear, about 23 times at power
+1.5 and about 64 times when it grows with the square. The bound, 13 (round 25: it was 8 at four
+times apart, which power 1.5 passed), leaves room for the load of other runs on the same machine;
+a try over it is taken again, up to three times, and work that grows faster fails each one. A
+cut of text costs little per step, so the text cuts are timed where the square shows: at 256 KB
+and 2 MB.
 
 Every value here is made up: no real run, no real path, no personal data."""
 from __future__ import annotations
@@ -30,6 +32,7 @@ from donediff import checkshape, cli, verify
 
 PASS = "5 passed in 0.12s"
 KB = 1024
+BOUND = 13  # eight times the input: linear about 8, power 1.5 about 23, square about 64
 JEST_CUT = "its line cut kept no `Test Suites:` line (the jest summary line that shows a test file that failed to load)"
 UV_TABLE = "`uv run uv run` is not a check in the table"
 
@@ -38,15 +41,25 @@ def _stage(unit, tail, size):
     return unit * (size // len(unit)) + tail
 
 
-def _ratio(fn, unit, tail, small, runs=5):
-    """The best time at four times `small` over the best time at `small` (about 4 when linear,
-    about 16 when square). timeit turns the garbage collector off while it times."""
-    a, b = _stage(unit, tail, small), _stage(unit, tail, 4 * small)
-    best_a = best_b = float("inf")
-    for _ in range(runs):
-        best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
-        best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
-    return best_b / best_a
+def _best_ratio(fn, a, b, runs=5, tries=3):
+    """The best time on `b` over the best time on `a`, the two run in turn; a try over BOUND is
+    taken again, up to `tries` times, and the smallest is returned. timeit turns the garbage
+    collector off while it times."""
+    ratio = float("inf")
+    for _ in range(tries):
+        best_a = best_b = float("inf")
+        for _ in range(runs):
+            best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
+            best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
+        ratio = min(ratio, best_b / best_a)
+        if ratio < BOUND:
+            break
+    return ratio
+
+
+def _ratio(fn, unit, tail, small):
+    """The ratio at eight times `small` over `small` (about 8 when linear, 64 when square)."""
+    return _best_ratio(fn, _stage(unit, tail, small), _stage(unit, tail, 8 * small))
 
 
 def _piece(text):
@@ -117,18 +130,15 @@ LINEAR = [
                          ids=[f"{f.__name__} {u.strip()}" for f, u, _, _ in LINEAR])
 def test_a_long_run_of_words_takes_linear_time(fn, unit, tail, small):
     ratio = _ratio(fn, unit, tail, small)
-    assert ratio < 8, f"four times the words took {ratio:.1f} times as long"
+    assert ratio < BOUND, f"eight times the words took {ratio:.1f} times as long"
 
 
 def test_a_long_run_of_runner_pairs_takes_linear_time():
     # The old tail call raised RecursionError past about a thousand pairs: these sizes hold
-    # about 2,000 and 8,000.
-    a, b = ["uv", "run"] * 2048 + ["pytest"], ["uv", "run"] * 8192 + ["pytest"]
-    best_a = best_b = float("inf")
-    for _ in range(5):
-        best_a = min(best_a, timeit.timeit(lambda: _words(a), number=1))
-        best_b = min(best_b, timeit.timeit(lambda: _words(b), number=1))
-    assert best_b / best_a < 8, f"four times the pairs took {best_b / best_a:.1f} times as long"
+    # about 2,000 and 16,000.
+    a, b = ["uv", "run"] * 2048 + ["pytest"], ["uv", "run"] * 16384 + ["pytest"]
+    ratio = _best_ratio(_words, a, b)
+    assert ratio < BOUND, f"eight times the pairs took {ratio:.1f} times as long"
 
 
 # (function, repeated word, tail, value at 64 KB)
