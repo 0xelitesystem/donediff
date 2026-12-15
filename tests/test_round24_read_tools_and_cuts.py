@@ -72,7 +72,6 @@ READ = {"action": "read", "url": URL}
 # After a pass, the saved file is an edit: STALE 50, no signal.
 SAVES_AFTER_PASS = [
     ("T1", "Artifact", {**READ, "path": "app.py", "out_dir": ROOT + "src"}),
-    ("path, no out_dir", "Artifact", {**READ, "path": "app.py"}),
     ("paths with out_dir", "Artifact", {**READ, "paths": ["app.py", "util.py"], "out_dir": ROOT + "src"}),
     ("out_dir alone", "Artifact", {**READ, "out_dir": ROOT + "src"}),
     ("keys in other case", "Artifact", {**READ, "PATH": "app.py", "Out_Dir": ROOT + "src"}),
@@ -121,6 +120,8 @@ def test_an_artifact_read_saving_into_a_program_folder_plants_the_program(tmp_pa
 # Controls after a pass: no file saved, VERIFIED 100, no signal.
 READS = [
     ("artifact read, url only", "Artifact", dict(READ)),
+    # round 25 (C11): with no `out_dir` the tool saves into its own scratchpad folder
+    ("path, no out_dir", "Artifact", {**READ, "path": "app.py"}),
     ("T3 publish, file_path", "Artifact", {"file_path": ROOT + "report.html"}),
     ("publish action, file_path", "Artifact", {"action": "publish", "file_path": ROOT + "report.html"}),
     ("publish asset", "Artifact", {"asset": True, "url": URL, "file_path": ROOT + "logo.png"}),

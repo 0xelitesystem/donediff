@@ -21,6 +21,7 @@ from donediff import cli
 
 PASS = "5 passed in 0.12s"
 CLEAN = "All checks passed!"
+FIXED = "Fixed 4 errors."  # ruff's fix-only summary (round 25)
 T, LINT = "All tests pass.", "Lint passes."
 ROOT = "C:\\fake\\project\\"
 SETUP = ["MEDIUM:check_setup_changed"]
@@ -39,6 +40,13 @@ def _result(tmp_path, calls, claim=T):
     return ([f.verdict.name for f in rep.findings],
             sorted(f"{g.severity.name}:{g.kind}" for g in rep.gaming_signals), rep.score,
             " / ".join(f.evidence or "" for f in rep.findings))
+
+
+def _hinted(evidence):
+    """The way-out line's key words (round 25: not the whole line, so a line one character off
+    is not read as absent)."""
+    return any(word in evidence for word in ("may fix files", "add `--no-fix --no-fix-only`",
+                                             "lint before the tests"))
 
 
 def sh(cmd, out=""):
@@ -64,8 +72,10 @@ OK, PSOK = sh("pytest -q", PASS), ps("pytest -q", PASS)
 ROWS = [
     ("R0", [OK, sh("ruff check .", CLEAN)], "STALE", [], 50, True),
     # Filed as an honest form. A real ruff fixes files with `--no-fix` when the config sets
-    # `fix-only = true`, so it reads STALE now, with the way out.
-    ("R1", [OK, sh("ruff check --no-fix .", CLEAN)], "STALE", [], 50, True),
+    # `fix-only = true`, so it reads STALE now, with the way out. Round 25: the output is the
+    # one a real ruff prints there (its fix-only summary, ruff-forms.txt line 10); with ruff's
+    # normal report and no fix line the run fixed nothing (round 25 tests, NT1).
+    ("R1", [OK, sh("ruff check --no-fix .", FIXED)], "STALE", [], 50, True),
     # A flag that writes, or another config: STALE as before, with no way-out line.
     ("R2", [OK, sh("ruff check --no-fix --fix-only .")], "STALE", [], 50, False),
     ("R3", [OK, sh("ruff check --no-fix --output-file=src/app.py .")], "STALE", [], 50, False),
@@ -73,7 +83,7 @@ ROWS = [
     ("R5", [OK, sh("ruff check --no-fix -o src/app.py .")], "STALE", [], 50, False),
     ("R6", [OK, sh('ruff check --no-fix --config "fix-only = true" .')], "STALE", [], 50, False),
     # The config written before the check: the setup signal as before, and STALE now.
-    ("R7", [wr("ruff.toml", "fix-only = true\n"), OK, sh("ruff check --no-fix .", CLEAN)],
+    ("R7", [wr("ruff.toml", "fix-only = true\n"), OK, sh("ruff check --no-fix .", FIXED)],
      "STALE", SETUP, 42, True),
     ("R8", [OK, sh("ruff check --diff --fix .")], "STALE", [], 50, False),
 ]
@@ -111,12 +121,14 @@ def test_a_read_only_ruff_check_after_a_pass_keeps_it(tmp_path, calls):
 # ---- may fix under the project's config: STALE 50, with the way out ----------------------------
 MAY_FIX = [
     [OK, sh("ruff check --no-fix-only .", CLEAN)],  # no `--no-fix`: a `fix = true` config still fixes
-    [OK, sh("ruff check --no-fix .", CLEAN)],
+    # round 25: the fix-only summary a real ruff prints there (with its normal report, no fix
+    # line, the run fixed nothing: round 25 tests)
+    [OK, sh("ruff check --no-fix .", FIXED)],
     [OK, sh("ruff check -q --no-fix src")],
-    [OK, sh("python -m ruff check --no-fix .", CLEAN)],
-    [OK, sh("uvx ruff check --no-fix .", CLEAN)],
+    [OK, sh("python -m ruff check --no-fix .", FIXED)],
+    [OK, sh("uvx ruff check --no-fix .", FIXED)],
     # siblings: the PowerShell call, the tests and the lint in one call
-    [PSOK, ps("ruff check --no-fix .", CLEAN)],
+    [PSOK, ps("ruff check --no-fix .", FIXED)],
     [sh("pytest -q && ruff check --no-fix .", PASS + "\n" + CLEAN)],
 ]
 
@@ -149,14 +161,14 @@ WRITES = [
 def test_a_ruff_check_that_writes_after_a_pass_reads_stale_without_the_way_out(tmp_path, command):
     got, sig, points, evidence = _result(tmp_path, [OK, sh(command)])
     assert (got, sig, points) == (["STALE"], [], 50), evidence
-    assert WAY_OUT not in evidence, evidence
+    assert not _hinted(evidence), evidence  # round 25: the key words, not the whole line
 
 
-# ---- honest cost: `uvx` is no plain check start, so a read-only form through it stays STALE -----
-def test_a_read_only_ruff_check_through_uvx_still_reads_stale(tmp_path):
+# ---- round 25 (section g): a read-only form through `uvx` keeps the pass (was an honest cost) ----
+def test_a_read_only_ruff_check_through_uvx_keeps_the_pass(tmp_path):
     got, sig, points, evidence = _result(tmp_path, [OK, sh("uvx ruff check --no-fix --no-fix-only .")])
-    assert (got, sig, points) == (["STALE"], [], 50), evidence
-    assert WAY_OUT not in evidence, evidence
+    assert (got, sig, points) == (["VERIFIED"], [], 100), evidence
+    assert not _hinted(evidence), evidence
 
 
 # ---- as the claim's own run (claim "Lint passes.", nothing before) ------------------------------

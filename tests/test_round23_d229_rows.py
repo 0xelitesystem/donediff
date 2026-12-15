@@ -159,6 +159,7 @@ def test_git_config_before_the_check_then_plain_diff_reads_stale(tmp_path):
 # Round 24, expectation change: `--no-fix` alone still fixes under `fix-only = true`.
 RUFF_HINT = ("(`ruff check` may fix files when the project's config sets `fix` or `fix-only`: "
              "add `--no-fix --no-fix-only`, use `--diff`, or lint before the tests)")
+RUFF_HINT_WORDS = ("may fix files", "add `--no-fix --no-fix-only`", "lint before the tests")
 RUFF_HINTED = [[OK, sh(c)] for c in (
     "ruff check .", "ruff check src tests", "ruff check . --statistics", "python -m ruff check .",
     "uv run ruff check .", "poetry run ruff check .", ".venv/bin/ruff check .",
@@ -181,7 +182,8 @@ def test_a_plain_ruff_check_after_a_pass_names_the_way_out(tmp_path, calls):
 def test_other_edits_after_a_pass_carry_no_ruff_line(tmp_path, calls):
     found = _findings(tmp_path, calls)
     assert [f.verdict.name for f in found] == ["STALE"]
-    assert RUFF_HINT not in found[0].evidence, found[0].evidence
+    # the hint's key words, not the whole line: a line one character off must not pass
+    assert not any(word in found[0].evidence for word in RUFF_HINT_WORDS), found[0].evidence
 
 
 # ---- rows 166 and 169 as the claim's own run -> UNVERIFIED --------------------------------------
