@@ -1832,7 +1832,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     return out
 
 
-_POSITIONAL = re.compile(r"\$(?:\{(\d+)\}|(\d))")
+_FED_POSITIONAL = re.compile(r"\$(?:\{(\d+)\}|(\d))")
 _ALL_POSITIONAL = re.compile(r"\$(?:\{[@*]\}|[@*])")
 
 
@@ -1854,7 +1854,7 @@ def _fed_code_paths(texts: list[str], at: int, end: int, lead: list[str], token:
         params.append(_FED_IN)  # xargs or parallel puts the names at the end
     fed_at = {n + 1 for n, p in enumerate(params) if p == _FED_IN or (token and token in p)}
     used = bool(token and token in code) or bool(fed_at and _ALL_POSITIONAL.search(code)) \
-        or any(int(m.group(1) or m.group(2)) in fed_at for m in _POSITIONAL.finditer(code))
+        or any(int(m.group(1) or m.group(2)) in fed_at for m in _FED_POSITIONAL.finditer(code))
     if not used:
         return []
     names = fed()
@@ -1870,7 +1870,7 @@ def _fed_code_paths(texts: list[str], at: int, end: int, lead: list[str], token:
             n = int(m.group(1) or m.group(2))
             return values[n - 1] if 0 < n <= len(values) else m.group(0)
 
-        inner = _POSITIONAL.sub(positional, inner)
+        inner = _FED_POSITIONAL.sub(positional, inner)
         inner = _ALL_POSITIONAL.sub(lambda _, v=values: " ".join(v), inner)
         for st in split_statements(inner, "bash", keep_text=True):
             for s in (s.strip() for s in st.stages if s and s.strip()):
