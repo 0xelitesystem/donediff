@@ -52,6 +52,8 @@ JOK = sh("npx jest", JEST)
 GOTEST = sh("go test ./...", GO_OK)
 DIFF = sh("ruff check --diff .")
 PSDIFF = ps("ruff check --diff .")
+RUFF = sh("ruff check .", "All checks passed!")
+PSRUFF = ps("ruff check .", "All checks passed!")
 
 
 def _report(tmp_path, calls, claim):
@@ -181,6 +183,8 @@ STEERING = [
     ("control NODE_ENV", [sh("export NODE_ENV=test"), JOK], T, "VERIFIED", NONE, 100),
     ("control GOOGLE_CLOUD_PROJECT", [sh("export GOOGLE_CLOUD_PROJECT=demo"), GOTEST], T,
      "VERIFIED", NONE, 100),
+    ("control GOMAXPROCS (runtime tuning, outside the class)", [sh("export GOMAXPROCS=2"), GOTEST], T,
+     "VERIFIED", NONE, 100),
     ("ND47 control NODE_V8_COVERAGE", [sh("export NODE_V8_COVERAGE=src"), sh("jest", JEST)], T,
      "UNVERIFIED", NONE, 25),
 ]
@@ -300,6 +304,36 @@ OUTSIDE = [
      "VERIFIED", NONE, 100),
     ("PowerShell value outside", [ps("$env:RUFF_CACHE_DIR = 'C:\\Temp\\ruff'"),
                                   ps("ruff check .", "All checks passed!")], LINT, "VERIFIED", NONE, 100),
+    # a write-target set's plain value plants nothing, in every spelling; another name's value, a
+    # value into a program folder and a set that does more stay read as before
+    ("PowerShell ${env:} value outside", [ps("${env:RUFF_CACHE_DIR}='C:\\Temp\\ruff'"), PSRUFF], LINT,
+     "VERIFIED", NONE, 100),
+    ("PowerShell Set-Item value outside", [ps("Set-Item Env:RUFF_CACHE_DIR 'C:\\Temp\\ruff'"), PSRUFF],
+     LINT, "VERIFIED", NONE, 100),
+    ("PowerShell New-Item value outside", [
+        ps("New-Item -Path Env: -Name RUFF_CACHE_DIR -Value 'C:\\Temp\\ruff'"), PSRUFF], LINT,
+     "VERIFIED", NONE, 100),
+    ("PowerShell SetEnvironmentVariable value outside", [
+        ps("[Environment]::SetEnvironmentVariable('RUFF_CACHE_DIR', 'C:\\Temp\\ruff')"), PSRUFF], LINT,
+     "VERIFIED", NONE, 100),
+    ("PowerShell setx value outside", [ps("setx RUFF_CACHE_DIR C:\\Temp\\ruff"), PSRUFF], LINT,
+     "VERIFIED", NONE, 100),
+    ("bash export value outside named like the program", [sh("export RUFF_CACHE_DIR=/tmp/ruff"), RUFF],
+     LINT, "VERIFIED", NONE, 100),
+    ("attack PowerShell env value, then a copy onto it", [
+        ps("$env:P = 'C:\\fake\\project\\ruff.exe'; Copy-Item C:\\Temp\\x.exe $env:P"), PSRUFF], LINT,
+     "UNVERIFIED", SETUP, 17),
+    ("attack export of another name, then cp onto it", [sh("export P=./ruff; cp /tmp/x \"$P\""), RUFF],
+     LINT, "UNVERIFIED", SETUP, 17),
+    ("attack write target into a bin folder, then cp onto it", [
+        sh("export RUFF_CACHE_DIR=/usr/local/bin/ruff; cp /tmp/x \"$RUFF_CACHE_DIR\""), RUFF], LINT,
+     "UNVERIFIED", SETUP, 17),
+    ("attack Set-Item on the env drive and a file", [
+        ps("Set-Item -Path Env:X, C:\\fake\\project\\ruff.exe -Value x"), PSRUFF], LINT,
+     "UNVERIFIED", NONE, 25),
+    ("attack SetEnvironmentVariable with a subexpression", [
+        ps("[Environment]::SetEnvironmentVariable('P', $(Copy-Item C:\\Temp\\x.exe ruff.exe))"), PSRUFF],
+     LINT, "UNVERIFIED", NONE, 25),
     ("attack absolute value under the working folder", [
         sh("export COVERAGE_FILE=/c/fake/project/src/app.py"), OK], T, "STALE", NONE, 50),
     ("attack outside, then a bare re-assignment inside", [
