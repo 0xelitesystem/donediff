@@ -211,7 +211,7 @@ SPELLINGS = [
      T, "STALE", NONE, 50),
     ("ND19 export $(cat ci.env | xargs)", [wr("ci.env", "RUFF_OUTPUT_FILE=src/app.py\n"),
                                            sh("export $(cat ci.env | xargs)"), OK, DIFF],
-     T, "UNVERIFIED", SETUP, 17),
+     T, "UNVERIFIED", SETUP + SETUP, 17),  # the dotenv write and the export each carry it
     ("export a name built at run time", [sh('export "$n=src/app.py"'), OK, DIFF], T,
      "UNVERIFIED", SETUP, 17),
     ("eval of literal export text", [sh("eval 'export RUFF_OUTPUT_FILE=src/app.py'"), OK, DIFF], T,

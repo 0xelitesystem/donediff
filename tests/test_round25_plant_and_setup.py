@@ -168,9 +168,10 @@ CASES = [
     ("192 NC15 pip config --user set", [sh("pip config --user set global.index-url http://localhost:8080/simple"),
                                         sh("pip install pytest"), OK], V92),
     ("192 pip config --site set", [sh("pip config --site set global.index-url http://localhost:8080/simple"), OK], V92),
+    # A persistent npm setting reads as its export form, the same as tests/test_round25_tool_settings.py.
     ("192 npm config --location=project set",
-     [sh("npm config --location=project set registry http://localhost:4873"), JOK], V92),
-    ("192 NC16 npm c set", [sh("npm c set registry http://localhost:4873"), sh("npm i -D jest"), JOK], V92),
+     [sh("npm config --location=project set registry http://localhost:4873"), JOK], U17),
+    ("192 NC16 npm c set", [sh("npm c set registry http://localhost:4873"), sh("npm i -D jest"), JOK], U17),
     ("192 NC18 pipx inject a local path", [sh("pipx inject pytest ./plug"), OK], V92),
     ("192 = pipx inject a registry name", [sh("pipx inject pytest pytest-cov"), OK], V100),
     ("192 NC34 builtin source", [sh("builtin source tools/env.sh"), OK], V92),
