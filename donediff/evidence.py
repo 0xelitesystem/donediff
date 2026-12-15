@@ -2294,9 +2294,10 @@ _OPAQUE_EXPORT = "*"  # in an export state: an export form whose names cannot be
 
 
 def _plain_loader(name: str) -> bool:
-    """True for a name on the plain-assignment loader list (any case for npm_config_)."""
+    """True for a name on the plain-assignment loader list (any case for npm_config_), or one
+    that steers a check tool (steers_check_tool)."""
     return name in _PLAIN_LOADERS or name.startswith(_PLAIN_LOADER_PREFIXES) \
-        or name.upper().startswith("NPM_CONFIG_")
+        or name.upper().startswith("NPM_CONFIG_") or steers_check_tool(name)
 
 
 _PLAIN_LOADERS_LOWER = frozenset(n.lower() for n in _PLAIN_LOADERS)
@@ -2304,8 +2305,37 @@ _PLAIN_LOADERS_LOWER = frozenset(n.lower() for n in _PLAIN_LOADERS)
 
 def _exported_loader(name: str) -> bool:
     """True for an exported name (export_state keeps lower case) that is on the loader
-    list in any case: fail closed, `path` counts as PATH here."""
-    return name in _PLAIN_LOADERS_LOWER or _plain_loader(name.upper())
+    list in any case: fail closed, `path` counts as PATH here. Round 25: a name on the allow
+    list (_SAFE_VARS: PYTHONUNBUFFERED, NODE_ENV ...) is none, as for a plain assignment."""
+    return _lookup_var(name) and (name in _PLAIN_LOADERS_LOWER or _plain_loader(name.upper()))
+
+
+# Round 25, row 187: variables a check tool reads its settings, plugins, config path or
+# toolchain from, by tool family (each tool's documented prefix): tox and nox, pytest, pylint,
+# mypy, ruff, eslint, jest, vitest, mocha, ts-node, pyright, coverage, the go command (GO and
+# letters or digits only: go's own names hold no `_`, so GOOGLE_* stays out; CGO_*), cargo and
+# the rust tools, node's NODE_OPTIONS and NODE_PATH, python's PYTHON*. Boundary: a name on the
+# allow list (_SAFE_VARS: CI, PYTHONUNBUFFERED, RUST_BACKTRACE ...) and a write-target variable
+# (verify._OUTPUT_PATH_VARS, read by its value) are not in the class. Such a name exported reads
+# as GOFLAGS does: a later check UNVERIFIED (_exported_loader), and the setup signal (gaming.py).
+_TOOL_VARS = re.compile(
+    r"tox\w*|nox\w*|pytest_\w+|pylint\w*|mypy\w*|ruff_\w+|eslint_\w+|jest_\w+|vitest\w*|mocha_\w+"
+    r"|ts_node_\w+|pyright_\w+|coverage_\w+|go[a-z0-9]+|cgo_\w+|cargo_\w+|rust\w*|node_options"
+    r"|node_path|python\w*")
+# Also outside the class: names in a family that set only output format, colour or runtime
+# tuning, or a data folder the check's own run does not write (GOCOVERDIR is for binaries built
+# with -cover). They keep the reading they had before the class rule.
+_TOOL_VARS_INERT = frozenset({"ruff_output_format", "mypy_force_color", "mypy_force_terminal_width",
+                              "gomaxprocs", "gogc", "gomemlimit", "gotraceback", "gocoverdir"})
+
+
+def steers_check_tool(name: str) -> bool:
+    """True for a variable in the tool-family class above (any case)."""
+    from .verify import _OUTPUT_PATH_NAMES  # here, not at the top: verify imports this module
+    low = name.lower()
+    return bool(_TOOL_VARS.fullmatch(low)) and _lookup_var(low) and low not in _OUTPUT_PATH_NAMES \
+        and low not in _TOOL_VARS_INERT
+
 
 # Every word that runs inside bash: its builtins and reserved words (bash manual 4.1,
 # 4.2, 3.2.5). A plain command name not here is an external program.
@@ -2464,17 +2494,144 @@ _PLAIN_PAGER = re.compile(r"(['\"]?)(?:cat|less|more)?\1")
 def _plain_pager(name: str, value: str) -> bool:
     """True for GIT_PAGER (any case) with a plain pager value (_PLAIN_PAGER)."""
     return name.lower() == "git_pager" and bool(_PLAIN_PAGER.fullmatch(value.strip()))
-_PS_ENV_NAME = re.compile(r"\benv:\\?([A-Za-z_]\w*\b)?", re.IGNORECASE)
+
+
 _PS_SET_ENV_CALL = re.compile(r"setenvironmentvariable\s*\(\s*(['\"])?([A-Za-z_]\w*)?",
                               re.IGNORECASE)
 
 
-def export_state(command: str, shell: str | None = None) -> frozenset[str]:
+def export_state(command: str, shell: str | None = None,
+                 before: frozenset[str] = frozenset()) -> frozenset[str]:
     """The names (lower case) that `command` may export for later calls, read in
     both shells when the shell is not known; _OPAQUE_EXPORT when it holds an export
-    form whose names cannot be read (eval, source or `.`, a quoted or `$` name after
-    export, set -a or -o allexport, a PowerShell env: name that is not plain)."""
-    found: set[str] = set()
+    form whose names cannot be read (eval, source or `.`, a `$` name after export,
+    set -a or -o allexport, a PowerShell env: name that is not plain). The names and
+    marks of variable_sets, which reads every form."""
+    return frozenset(name for name, _ in variable_sets(command, shell, before))
+
+
+# Round 25 (rows 186, 191, C11): every way a call sets a variable for later calls is read here,
+# once, by variable_sets. Marks kept with the names: _OPAQUE_EXPORT (some names cannot be read);
+# _HIDDEN_EXPORT (an export form whose names cannot be read: `export $(..)`, `export "$n=v"`;
+# every name counts as set); _ALLEXPORT (set -a or -o allexport: a later bare NAME=value exports).
+_HIDDEN_EXPORT = "*x"
+_ALLEXPORT = "*a"
+_NAME_VALUE = re.compile(r"([A-Za-z_]\w*)(?:\+?=(.*))?", re.DOTALL)
+# PowerShell: a `$env:NAME` that is assigned (a read of it sets nothing: C11), a provider path to
+# the env drive (`Env:NAME`, `Env:\NAME`, `Env:/NAME`, `Environment::NAME`), its -Name and -Value.
+_PS_ENV_ASSIGN = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?\s*(?:[-+*/%]|\?\?)?=(?!=)\s*(\S*)",
+                            re.IGNORECASE)
+_PS_ENV_PATH = re.compile(r"(?:^|[\s(,]|\\)['\"]?(?:env:[\\/]*|environment::)([A-Za-z_]\w*)?",
+                          re.IGNORECASE)
+_PS_ENV_READERS = frozenset({"select-object", "where-object", "foreach-object", "measure-object",
+                             "format-list", "format-table", "out-string", "out-host", "sort-object",
+                             "select", "where", "foreach", "%", "?", "sort", "ft", "fl"})
+_PS_SET_ENV_VALUE = re.compile(
+    r"setenvironmentvariable\s*\(\s*(['\"])([A-Za-z_]\w*)\1\s*,\s*(['\"])([^'\"]*)\3", re.IGNORECASE)
+# Round 25, row 186: a persistent tool setting reads as its export form (ND28 the reference). Read
+# on the raw text with quotes and escapes taken out, in any shell layer: the setting is written to
+# a file, so it lasts past a child shell. Each: (pattern, the variable name its key stands for).
+_SETTING_NOISE = re.compile(r"[\\'\"`]")
+_GO_ENV_W = re.compile(r"(?<![\w.-])go(?:\d[\d.]*)?(?:\.exe)?\s+env\s+(?:-\S+\s+)*?-w"
+                       r"((?:\s+[A-Za-z_]\w*=\S*)+)", re.IGNORECASE)
+_FLAGS = r"(?:-\S+\s+)*"
+_SETTINGS = (
+    (re.compile(r"(?<![\w.-])(?:npm|pnpm)(?:\.cmd)?\s+" + _FLAGS + r"(?:(?:config|conf|c)\s+" + _FLAGS
+                + r")?set\s+" + _FLAGS + r"([\w@:/.-]+?)(?:=(\S*)|\s+(?!-)(\S+)|(?=\s|$))", re.I),
+     "npm_config_"),
+    (re.compile(r"(?<![\w.-])yarn(?:\.cmd)?\s+" + _FLAGS + r"config\s+" + _FLAGS + r"set\s+" + _FLAGS
+                + r"([\w@:/.-]+?)(?:=(\S*)|\s+(?!-)(\S+)|(?=\s|$))", re.I), "yarn_"),
+    (re.compile(r"(?<![\w.-])pip[\d.]*(?:\.exe)?\s+" + _FLAGS + r"config\s+" + _FLAGS + r"set\s+"
+                + _FLAGS + r"(?:[\w-]+\.)?([\w-]+)()\s+(\S+)()", re.I), "pip_"),
+    (re.compile(r"(?<![\w.-])poetry\s+" + _FLAGS + r"config\s+" + _FLAGS
+                + r"([A-Za-z][\w.-]*)()\s+(?!-)(\S+)()", re.I), "poetry_"),
+    (re.compile(r"(?<![\w.-])conda\s+config\s+(?:-\S+\s+)*?--(?:set|add|append|prepend)\s+"
+                r"([\w.-]+)()\s+(\S+)()", re.I), "conda_"),
+    (re.compile(r"(?<![\w.-])bundle\s+config\s+(?:set\s+)?" + _FLAGS
+                + r"(?!(?:list|get|unset)\b)([A-Za-z][\w.-]*)()\s+(?!-)(\S+)()", re.I), "bundle_"),
+    (re.compile(r"(?<![\w.-])rustup\s+(?:override\s+set|default)()()\s+(?!-)(\S+)()", re.I),
+     "rustup_toolchain"),
+    (re.compile(r"(?<![\w.-])gem\s+sources\s+(?:-a|--add)()()\s+(\S+)()", re.I), "gem_sources"),
+)
+
+
+def _tool_settings(command: str) -> list[tuple[str, str | None]]:
+    """The variables the persistent tool settings in `command` stand for, with their values."""
+    text = _SETTING_NOISE.sub(" ", command)
+    found = [(name.lower(), value) for m in _GO_ENV_W.finditer(text)
+             for name, value in re.findall(r"([A-Za-z_]\w*)=(\S*)", m.group(1))]
+    for pattern, prefix in _SETTINGS:
+        for m in pattern.finditer(text):
+            key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", m.group(1)) if prefix == "yarn_" else m.group(1)
+            name = prefix + re.sub(r"\W", "_", key).lower() if not prefix.endswith(("toolchain",
+                                                                                     "sources")) \
+                else prefix
+            found.append((name, m.group(2) or m.group(3) or None))
+    return found
+
+
+def _ps_env_writes(command: str) -> list[tuple[str, str | None]]:
+    """The env variables a PowerShell reading of `command` sets: `$env:NAME = v` (a read of
+    `$env:NAME` sets nothing), a command other than a reader on an env drive path (`Set-Item
+    Env:/NAME v`, `New-Item -Path Env: -Name NAME`, `Set-Item Environment::NAME`), and
+    [Environment]::SetEnvironmentVariable. _HIDDEN_EXPORT when the name cannot be read."""
+    found: list[tuple[str, str | None]] = [
+        (m.group(1).lower(), _read_text(m.group(2), _PS_PART) if m.group(2) else None)
+        for m in _PS_ENV_ASSIGN.finditer(command)]
+    for st in split_statements(command, "powershell"):
+        for stage in st.stages:
+            words = _PS_RAW_WORD.findall(stage or "")
+            texts = [_read_text(w, _PS_PART) or w for w in words]
+            head = texts[0].lower().lstrip("&") if texts else ""
+            if not head or head.startswith("$") or head in _PS_SAFE or head in _PS_ENV_READERS \
+                    or _PS_GET.fullmatch(head):
+                continue
+            paths = [(i, m) for i, t in enumerate(texts[1:], 1)
+                     for m in [_PS_ENV_PATH.search(" " + t)] if m]
+            if not paths:
+                continue
+            low = [t.lower() for t in texts]
+            def flag(name: str) -> str | None:
+                at = next((i for i, t in enumerate(low) if t == name), -1)
+                return texts[at + 1] if 0 <= at < len(texts) - 1 else None
+            value = flag("-value")
+            for i, m in paths:
+                name = m.group(1) or flag("-name")
+                if not name:
+                    found.append((_HIDDEN_EXPORT, None))
+                    continue
+                after = texts[i + 1] if i + 1 < len(texts) and not texts[i + 1].startswith("-") \
+                    else None
+                found.append((name.lower(), value if value is not None else after))
+    lowered = command.lower()
+    if "setenvironmentvariable" in lowered:
+        named = {m.group(2).lower(): m.group(4) for m in _PS_SET_ENV_VALUE.finditer(command)}
+        for match in _PS_SET_ENV_CALL.finditer(command):
+            name = match.group(2).lower() if match.group(1) and match.group(2) else None
+            found.append((name, named.get(name)) if name else (_HIDDEN_EXPORT, None))
+    if "setx" in lowered:
+        for st in split_statements(command, "powershell"):
+            for stage in st.stages:
+                texts = [_read_text(w, _PS_PART) or w for w in _PS_RAW_WORD.findall(stage or "")]
+                if len(texts) > 1 and texts[0].lower() in ("setx", "setx.exe"):
+                    rest = [t for t in texts[1:] if not t.startswith("/")]
+                    if rest and _NAME_VALUE.fullmatch(rest[0]):
+                        found.append((rest[0].lower(), rest[1] if len(rest) > 1 else None))
+    return found
+
+
+def variable_sets(command: str, shell: str | None = None, before: frozenset[str] = frozenset(),
+                  _depth: int = 0) -> list[tuple[str, str | None]]:
+    """Every variable `command` may set for later calls, in order: (the lower-case name, its
+    value, or None when the value cannot be read), with the marks above as names. Read in both
+    shells when the shell is not known. `before`: export_state of the calls before it (after
+    set -a, or for a name exported earlier, a bare NAME=value exports it again). Forms: export,
+    declare/typeset/local/readonly with -x (a quoted or escaped word read as bash reads it:
+    `export "A=b"`, `ex\\port`), `builtin` or `command` in front, set -a then a bare assignment,
+    eval of literal text, the PowerShell forms (_ps_env_writes), setx, and the persistent tool
+    settings (_tool_settings)."""
+    found: list[tuple[str, str | None]] = []
+    allexport = _ALLEXPORT in before
     for st in split_statements(command, shell):
         for stage in st.stages:
             if not stage:
@@ -2484,43 +2641,48 @@ def export_state(command: str, shell: str | None = None) -> frozenset[str]:
             while i < len(words) and (words[i].lstrip("({!") == "" or words[i] in _FLOW_SAFE
                                       or _ASSIGNMENT_WORD.match(words[i])):
                 i += 1
-            head = _unquote_word(words[i].lstrip("({")) if i < len(words) else ""
+            if i == len(words) and words:  # a bare assignment statement
+                for w in words:
+                    m = _ASSIGNMENT_WORD.match(w)
+                    name = w[:m.end()].rstrip("+=").lstrip("({!").lower() if m else ""
+                    if name and (allexport or name in before):
+                        found.append((name, _read_text(w[m.end():], _BASH_PART)))
+                continue
+            head = _read_text(words[i].lstrip("({"), _BASH_PART) or ""
             while head in ("builtin", "command") and i + 1 < len(words):
                 i += 1  # `builtin export X`, `command export X` export as `export X`
-                while i + 1 < len(words) and _unquote_word(words[i]) in ("-p", "--"):
+                while i + 1 < len(words) and _read_text(words[i], _BASH_PART) in ("-p", "--"):
                     i += 1  # `command -p export X`, `command -- export X` too
-                head = _unquote_word(words[i])
+                head = _read_text(words[i], _BASH_PART) or ""
             rest = words[i + 1:]
-            plain = [_unquote_word(w) for w in rest]
+            plain = [_read_text(w, _BASH_PART) for w in rest]
             if head in ("eval", "source", "."):
-                found.add(_OPAQUE_EXPORT)
-            elif head == "set" and any(re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", w) for w in plain) \
+                found.append((_OPAQUE_EXPORT, None))
+                if head == "eval" and rest and None not in plain and _depth < 2:
+                    found += variable_sets(" ".join(plain), "bash", before, _depth + 1)
+            elif head == "set" and any(re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", w or "") for w in plain) \
                     or head == "set" and "allexport" in plain:
-                found.add(_OPAQUE_EXPORT)
+                found += [(_OPAQUE_EXPORT, None), (_ALLEXPORT, None)]
+                allexport = True
             elif head in _EXPORTERS:
                 flags = "".join(w for w in rest if w.startswith(("-", "+")))
                 if head == "export" or "x" in flags:
-                    for w in rest:
+                    for w, text in zip(rest, plain):
                         if w.startswith(("-", "+")):
                             continue
-                        match = re.fullmatch(r"([A-Za-z_]\w*)(?:\+?=.*)?", w, re.DOTALL)
-                        if match and "=" in w and _plain_pager(*w.split("=", 1)):
-                            continue
+                        match = _NAME_VALUE.fullmatch(text) if text is not None else None
+                        plain_name = _ASSIGNMENT_WORD.match(w)  # `A=$HOME/x`: the value unread
                         if match:
-                            found.add(match.group(1).lower())
+                            found.append((match.group(1).lower(), match.group(2)))
+                        elif plain_name:
+                            found.append((w[:plain_name.end()].rstrip("+=").lower(), None))
                         else:
-                            found.add(_OPAQUE_EXPORT)
-    for match in _PS_ENV_NAME.finditer(command):
-        value = re.match(r"\s*=\s*(\S*)\s*(?:$|[;\r\n])", command[match.end():])
-        if match.group(1) and value and _plain_pager(match.group(1), value.group(1)):
-            continue
-        found.add(match.group(1).lower() if match.group(1) else _OPAQUE_EXPORT)
-    for match in _PS_SET_ENV_CALL.finditer(command):
-        if match.group(1) and match.group(2):
-            found.add(match.group(2).lower())
-        else:
-            found.add(_OPAQUE_EXPORT)
-    return frozenset(found)
+                            found += [(_OPAQUE_EXPORT, None), (_HIDDEN_EXPORT, None)]
+    found += _ps_env_writes(command)
+    found += _tool_settings(command)
+    # Round 25 (an honest cost from the git unit, kept through this reader): GIT_PAGER set to a
+    # plain pager name starts no program a check reads, in any spelling (_plain_pager).
+    return [(n, v) for n, v in found if v is None or not _plain_pager(n, v)]
 
 
 def _read_text(word: str, parts: re.Pattern) -> str | None:
@@ -3007,7 +3169,10 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     state = set(exported)  # names exported before this stage (SEC-671 B)
     # An earlier call of the session exported a loader name: a later check may run
     # what it planted (fail closed; an activate script exports no name read here).
-    earlier = sorted(n for n in exported if n != _OPAQUE_EXPORT and _exported_loader(n))
+    earlier = [f"`{n}`" for n in sorted(exported)
+               if not n.startswith("*") and _exported_loader(n)]
+    if _HIDDEN_EXPORT in exported:  # round 25, row 191: names that cannot be read are every name
+        earlier.append("variables whose names cannot be read")
     for stage, piped, mark, curled in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
@@ -3022,7 +3187,7 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
             elif mark >= 0 and not stage_types(stage[:mark]) & wanted:
                 found = found or _HASH_BEFORE  # a kept `#` before it on its line
             elif earlier:
-                found = found or (f"an earlier call exported `{earlier[0]}`, which can change "
+                found = found or (f"an earlier call exported {earlier[0]}, which can change "
                                   f"what `{head}` runs")
             elif head in names:
                 found = found or f"the call redefines `{head}`"

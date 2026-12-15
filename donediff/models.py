@@ -199,6 +199,9 @@ class Event:
     # with "*" for an export form whose names cannot be read (evidence.export_state).
     # Set by verify.Timeline; a plain bash assignment before a check reads by it.
     exported_before: frozenset = frozenset()
+    # Round 25, C11: of those, the write-target variables (verify._OUTPUT_PATH_VARS) whose last
+    # value surely points outside the call's working folder (verify._outside_tree).
+    outside_before: frozenset = frozenset()
     # A delegating call (Agent, Task, Workflow): the ("agent", id) or ("run", id) of the
     # transcript it started, when its result names one (parser._note_launch).
     delegate_key: tuple | None = None

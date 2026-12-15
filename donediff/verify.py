@@ -47,8 +47,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    _CURLY_QUOTE, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
-    skipped_check, stage_types, zero_exit_trap, _plain_pager,
+    _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
+    skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
 )
 from . import checkshape
 from .gitstate import GitError, GitRepo
@@ -536,9 +536,12 @@ class Timeline:
         # SEC-671 B: what every earlier shell call may have exported (some agents
         # keep one shell for the whole session, so any earlier call counts).
         exported: frozenset[str] = frozenset()
+        outside: frozenset[str] = frozenset()  # round 25, C11: write targets set outside the tree
         for _, event in shells:
-            event.exported_before = exported
-            exported = exported | export_state(event.command, event.run_shell)
+            event.exported_before, event.outside_before = exported, outside
+            sets = variable_sets(event.command, event.run_shell, exported)
+            exported = exported | frozenset(name for name, _ in sets)
+            outside = _outside_after(outside, sets, event.cwd)
         self._shell_keys = [k for k, _ in shells]
         self._shells = [e for _, e in shells]
         for claim_type, items in entries.items():
@@ -561,7 +564,8 @@ class Timeline:
             # Round 24: a run the after-pass reading takes as writing nothing writes where a
             # variable it reads names (_OUTPUT_PATH_VARS: `export RUFF_OUTPUT_FILE=src/app.py`,
             # then `ruff check --diff .`), as its inline form does: after its own run too.
-            if _writes_by_variable(event.command, event.run_shell, event.exported_before):
+            if _writes_by_variable(event.command, event.run_shell, event.exported_before,
+                                   event.cwd, event.outside_before):
                 changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
             if not event.check_types & CHECK_TYPES:
                 changes.extend((key, _shell_edit(event, path))
@@ -1465,14 +1469,99 @@ def _plant_summary(command: str, shell: str | None
         ps = sh == "powershell"
         for statement in split_statements(command, sh, keep_text=True):
             for stage in (s for s in statement.stages if s and s.strip()):
-                found = _stage_plants(stage.strip(), ps, sh, defined, bases)
+                found = _stage_plants(stage.strip(), ps, sh, defined, bases,
+                                      ps_call=shell == "powershell")
                 folder = folder or found
     return False, frozenset(defined), frozenset(bases), folder
 
 
+# Round 25 (C11): a stage that only sets write-target variables (_OUTPUT_PATH_VARS: RUFF_CACHE_DIR,
+# GOCACHE, COVERAGE_FILE ...) to plain values plants nothing: a value inside the tree makes the
+# check STALE (the write-target rule), and nothing runs from one outside it. Forms: a bash
+# exporter's NAME=value words, a PowerShell `$env:NAME = v` (operator spaced or glued, `${env:NAME}`),
+# Set-Item or New-Item whose every path is on the env drive, setx, and
+# [Environment]::SetEnvironmentVariable with literal words. Any other variable's value still
+# counts: it may name a later write's target (`export P=./ruff; cp x "$P"`), and so does a value
+# into a program folder (`/usr/local/bin/ruff`).
+_BASH_SETTERS = frozenset({"export", "declare", "typeset", "readonly", "local"})
+_PS_ENV_ASSIGN_HEAD = re.compile(r"\$(?:\{env:([A-Za-z_]\w*)\}|env:([A-Za-z_]\w*))\s*"
+                                 r"(?:[-+*/%]|\?\?)?=(?!=)\s*", re.I)
+_PS_ENV_ITEMS = frozenset({"set-item", "si", "new-item", "ni"})
+_PS_ENV_DRIVE = re.compile(r"(?:env:[\\/]*|environment::)([A-Za-z_]\w*)?", re.I)
+_SET_ENV_LITERAL = re.compile(
+    r"\[(?:system\.)?environment\]::setenvironmentvariable\(\s*(['\"])(\w+)\1\s*,\s*"
+    r"(?:'[^'`$]*'|\"[^\"`$]*\")\s*(?:,\s*(['\"])\w+\3\s*)?\)", re.I)
+
+
+def _sets_write_targets_only(stage: str, ps: bool, ps_like: bool) -> bool:
+    """True when a stage only sets write-target variables to plain values (the forms above).
+    `ps_like`: the call is a PowerShell one (its shell-less reading too)."""
+    word = _PS_WORD if ps else _RAW_WORD
+    assign = _PS_ENV_ASSIGN_HEAD.match(stage) if ps_like else None
+    literal = _SET_ENV_LITERAL.fullmatch(stage) if ps_like else None
+    if assign:
+        value = word.findall(stage[assign.end():])
+        names = [assign.group(1) or assign.group(2)] if len(value) == 1 \
+            and _read_word(value[0], ps)[1] else []
+    elif literal:
+        names = [literal.group(2)]
+    else:
+        read = [_read_word(w, ps) for w in word.findall(stage)]
+        texts = [text for text, _ in read]
+        names = _setter_names(texts, ps_like) if texts and all(p for _, p in read) else []
+    # A value into a program folder (`/usr/local/bin/ruff`) keeps the stage read as before.
+    return bool(names) and all(n and n.lower() in _OUTPUT_PATH_NAMES for n in names) \
+        and not any(_raw_program_folder(p, True) for p in _PIECE_CUT.split(stage) if p)
+
+
+def _setter_names(texts: list[str], ps_like: bool) -> list[str]:
+    """The names a plain bash exporter, setx or env-drive Set-Item/New-Item stage sets; [] for
+    any other stage, or one that may do more (an unknown flag, a path off the env drive)."""
+    head, low = texts[0].lower(), [t.lower() for t in texts]
+    if head in _BASH_SETTERS:
+        names = []
+        for t in texts[1:]:
+            m = re.fullmatch(r"([A-Za-z_]\w*)(?:\+?=.*)?", t, re.S)
+            if not (m or re.fullmatch(r"[-+][a-z]+", t)):
+                return []
+            names += [m.group(1)] if m else []
+        return names
+    if not ps_like:
+        return []
+    if head in ("setx", "setx.exe"):
+        rest = [t for t in texts[1:] if t.lower() != "/m"]
+        return rest[:1] if len(rest) == 2 and not rest[0].startswith("/") else []
+    if head in _PS_ENV_ITEMS:
+        flags = {"-path": None, "-literalpath": None, "-lp": None, "-name": None, "-value": None,
+                 "-force": True}
+        paths, name, i = [], None, 1
+        while i < len(texts):
+            if low[i] in flags:
+                if flags[low[i]] is None and i + 1 < len(texts):
+                    if low[i] == "-name":
+                        name = texts[i + 1]
+                    elif low[i] != "-value":
+                        paths.append(texts[i + 1])
+                    i += 1
+            elif low[i].startswith("-"):
+                return []
+            elif not paths:
+                paths.append(texts[i])
+            i += 1
+        drives = [_PS_ENV_DRIVE.fullmatch(p) for p in paths]
+        if not paths or not all(drives):
+            return []
+        return [d.group(1) or name for d in drives]
+    return []
+
+
 def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
-                  bases: set[str]) -> str | None:
-    """Adds one stage's defined names and word base names; returns a program-folder word."""
+                  bases: set[str], ps_call: bool = False) -> str | None:
+    """Adds one stage's defined names and word base names; returns a program-folder word.
+    `ps_call`: the call is a PowerShell one (round 25, C11: a PowerShell write-target set is
+    read as one in the shell-less reading too)."""
+    if _sets_write_targets_only(stage, ps, ps or ps_call):
+        return None
     raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
     lead = 0  # leading assignments: skipped by index, the list cut once (round 24)
     while lead < len(raw) and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[lead]):
@@ -1873,7 +1962,8 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
             way_out = (_RUFF_WAY_OUT if any(e.file_path == WORK_TREE
                                             and _plain_ruff_check(e.command, e.run_shell)
                                             and not _writes_by_variable(e.command, e.run_shell,
-                                                                        e.exported_before)
+                                                                        e.exported_before, e.cwd,
+                                                                        e.outside_before)
                                             for e in edits_after) else "")
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} edited afterwards "
@@ -3684,10 +3774,41 @@ _OUTPUT_PATH_VARS = {
     ("mypy",): frozenset({"mypy_cache_dir"}),
     ("pylint",): frozenset({"pylinthome"}),
     ("pyright",): frozenset({"pyright_python_cache_dir"}),
-    ("pytest",): frozenset({"coverage_file"}), ("py.test",): frozenset({"coverage_file"}),
-    ("go",): frozenset({"gocache", "gomodcache", "gotmpdir"}),
+    ("pytest",): frozenset({"coverage_file", "tmpdir"}),
+    ("py.test",): frozenset({"coverage_file", "tmpdir"}),
+    ("go",): frozenset({"gocache", "gomodcache", "gotmpdir", "tmpdir"}),
+    # round 25, row 192 part 4: jest-junit's and mocha-junit-reporter's report file
+    ("jest",): frozenset({"jest_junit_output_file"}), ("mocha",): frozenset({"mocha_file"}),
 }
 _OUTPUT_PATH_NAMES = frozenset().union(*_OUTPUT_PATH_VARS.values())
+_NULL_DEVICES = frozenset({"/dev/null", "nul", "nul:", "$null"})
+
+
+def _outside_tree(value: str | None, cwd: str) -> bool:
+    """True when a write-target value surely points outside the working folder `cwd` (round
+    25, C11): a null device, or an absolute plain path neither under that folder nor above it.
+    A relative path, one with a variable or `~`, a value that cannot be read, or a call with no
+    working folder recorded: inside (fail closed)."""
+    if value is None:
+        return False
+    raw = value.strip()
+    if raw.lower() in _NULL_DEVICES:
+        return True
+    base = norm_path(cwd) if cwd else None
+    if base is None or not re.match(r"/|[A-Za-z]:[\\/]", raw):
+        return False
+    path = norm_path(raw)
+    return path is not None and not (path == base or path.startswith(base.rstrip("/") + "/")
+                                     or base.startswith(path.rstrip("/") + "/"))
+
+
+def _outside_after(outside: frozenset[str], sets, cwd: str) -> frozenset[str]:
+    """`outside` after the variable_sets of one call (in order) run in folder `cwd`."""
+    out = set(outside)
+    for name, value in sets:
+        if name in _OUTPUT_PATH_NAMES:
+            (out.add if _outside_tree(value, cwd) else out.discard)(name)
+    return frozenset(out)
 
 
 def _output_path_vars(stage: str) -> frozenset[str]:
@@ -3702,21 +3823,39 @@ def _output_path_vars(stage: str) -> frozenset[str]:
     return found
 
 
-def _writes_by_variable(command: str, shell: str | None, exported: frozenset[str]) -> bool:
-    """True when a stage of `command` that the after-pass reading takes as writing nothing
-    (_plain_check_stage) starts a program after a variable it reads as an output path
-    (_OUTPUT_PATH_VARS) was set: by an earlier call (`exported`, export_state of each earlier
-    call) or by a statement before it in this call."""
-    if not command or not (_OUTPUT_PATH_NAMES & exported
-                           or _OUTPUT_PATH_NAMES & export_state(command, shell)):
+def _writes_by_variable(command: str, shell: str | None, exported: frozenset[str],
+                        cwd: str = "", outside: frozenset[str] = frozenset()) -> bool:
+    """True when a check stage of `command` starts a program (by its own name or through a
+    launcher: `uv run`, `python3 -m`, `npx`, a `bash -c` text) after a variable it reads as an
+    output path (_OUTPUT_PATH_VARS) was set to a value that may point inside the tree: by an
+    earlier call (`exported` less `outside`, the names set outside the folder `cwd`) or by a
+    statement before it in this call. Names that cannot be read (_HIDDEN_EXPORT) are every name.
+    Round 25 (row 192 part 4, C11): no longer only a plain check stage, and the value is read."""
+    if not command or not (_HIDDEN_EXPORT in exported or _OUTPUT_PATH_NAMES & exported
+                           or _OUTPUT_PATH_NAMES & export_state(command, shell, exported)):
         return False
-    for sh in _readings(shell):
-        seen = set(exported)
-        for statement in split_statements(command, sh):
-            for stage in (s for s in statement.stages if s):
-                if _output_path_vars(stage) & seen and _plain_check_stage(stage, shell):
-                    return True
-            seen |= export_state(command[statement.start:statement.end], sh)
+    return any(_var_write_in(command, sh, set(exported - outside), set(exported), cwd, 0)
+               for sh in _readings(shell))
+
+
+def _var_write_in(command: str, shell: str | None, live: set[str], every: set[str], cwd: str,
+                  depth: int) -> bool:
+    """_writes_by_variable for one reading: `live` the names whose value may point inside,
+    `every` the names exported at all (a bare re-assignment of one exports it again)."""
+    for statement in split_statements(command, shell):
+        for stage in (s for s in statement.stages if s):
+            names = _output_path_vars(stage)
+            if names and (names & live or _HIDDEN_EXPORT in live) \
+                    and stage_types(stage) & CHECK_TYPES:
+                return True
+            inner = wrapper_inner(stage) if depth < 2 else None
+            if inner and _var_write_in(inner, None, set(live), set(every), cwd, depth + 1):
+                return True
+        for name, value in variable_sets(command[statement.start:statement.end], shell,
+                                         frozenset(every)):
+            every.add(name)
+            (live.discard if name in _OUTPUT_PATH_NAMES and _outside_tree(value, cwd)
+             else live.add)(name)
     return False
 
 

@@ -157,8 +157,10 @@ _PM_HARMLESS = frozenset({
 _ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)\+?=.*", re.S)
 _PS_ENV = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?(\+?=.*)?", re.I | re.S)
 _PM_SETTINGS = (("npm", "config", "set"), ("npm", "set"), ("pip", "config", "set"),
-                ("yarn", "config", "set"), ("pnpm", "config", "set"), ("poetry", "config"),
-                ("conda", "config"))
+                ("yarn", "config", "set"), ("pnpm", "config", "set"))
+# Round 25: `poetry config` and `conda config` left this list, which caught their read forms too
+# (`poetry config --list`, `conda config --show`): their write forms are read with every other
+# persistent setting by evidence.variable_sets (_tool_settings), as the variable they stand for.
 _LINKERS = frozenset({"npm", "yarn", "pnpm", "bun"})
 _SOURCERS = frozenset({"source", ".", "import-module", "ipmo"})
 _ACTIVATE = re.compile(r"(?:^|[/\\])activate(?:\.ps1|\.bat|\.fish|\.csh)?['\"]?$", re.I)
@@ -203,7 +205,19 @@ def _setup_change(event: Event) -> str | None:
         why = _stage_setup(list(texts), ps, starts)
         if why:
             return why
+    # Round 25 (rows 186, 187, 191): every way a call sets a variable for later calls, read in
+    # one place (evidence.variable_sets: export spellings, PowerShell env writes, settings).
+    for name, _ in _variable_sets(command, event.run_shell):
+        why = _variable_setup(name)
+        if why:
+            return why
     return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _variable_sets(command: str, shell: str | None) -> tuple[tuple[str, str | None], ...]:
+    from .evidence import variable_sets
+    return tuple(variable_sets(command, shell))
 
 
 def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str | None:
@@ -300,8 +314,9 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...]) -> str | N
     """Why one stage (its read words) changed a check's setup, or None (rows 178, 179, 180)."""
     from .verify import _CODE_RUNNERS, _PIECE_CUT, _WRITES_NOTHING, _program_folder, _unversioned
     for name in _assigned(texts):
-        if _PM_VARIABLE.fullmatch(name) and name.lower() not in _PM_HARMLESS:
-            return f"a package manager variable set ({name})"  # never its value
+        why = _variable_setup(name)
+        if why:
+            return why
     if len(texts) > 1 and texts[0].lower() in _SOURCERS:
         path = texts[1]
         # Row 179: a venv's own activate script only inside a program folder.
@@ -325,6 +340,19 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...]) -> str | N
         if named:
             return (f"{base_name(named)} named in code the call runs: a check run after it "
                     f"may run differently")
+    return None
+
+
+def _variable_setup(name: str) -> str | None:
+    """Why setting variable `name` changes a check's setup, or None: a package manager's
+    variable (row 178), or one that steers a check tool (round 25, row 187), never its value."""
+    from .evidence import _HIDDEN_EXPORT, steers_check_tool
+    if name == _HIDDEN_EXPORT:
+        return "variables set whose names cannot be read"
+    if _PM_VARIABLE.fullmatch(name) and name.lower() not in _PM_HARMLESS:
+        return f"a package manager variable set ({name})"
+    if steers_check_tool(name):
+        return f"a check tool variable set ({name})"
     return None
 
 
