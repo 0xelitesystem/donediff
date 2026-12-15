@@ -48,7 +48,7 @@ from pathlib import Path
 
 from .evidence import (
     _CURLY_QUOTE, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
-    skipped_check, stage_types, zero_exit_trap,
+    skipped_check, stage_types, zero_exit_trap, _plain_pager,
 )
 from . import checkshape
 from .gitstate import GitError, GitRepo
@@ -595,9 +595,9 @@ class Timeline:
         # template or a config, code that names both `git` and `config`) any later git call
         # may start a program the settings name (`git status` starts core.fsmonitor, an
         # alias its value): every later git call is an edit of the whole tree. Both scans
-        # read the words the read-only reader reads, never the raw text.
-        config_keys = [k for k, e in changes if _GIT_CONFIG_FILE.search(
-            (e.file_path or "").replace("\\", "/").lower())]
+        # read the words the read-only reader reads, and (round 25, row 184) a raw catch over
+        # the text keeps what the raw scan of round 23 caught (_git_setting_change).
+        config_keys = [k for k, e in changes if _git_settings_write(e)]
         config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell)]
         if config_keys:
             first = min(config_keys)
@@ -783,6 +783,9 @@ _GIT_CONFIG_BESIDE = frozenset({"--show-origin", "--show-scope", "--name-only", 
                                 "--global", "--system", "--local", "--worktree", "--includes"})
 _GIT_CONFIG_KEY_WRITES = frozenset({"--unset", "--unset-all", "--add", "--replace-all"})
 _GIT_CONFIG_ANY_WRITES = frozenset({"-e", "--edit", "--remove-section", "--rename-section"})
+# Round 25, row 184: `git config` options that take the next word as their value.
+_GIT_CONFIG_VALUED = frozenset({"--comment", "--type", "--default", "--value", "--file", "-f",
+                                "--blob"})
 # Variables git reads its settings or its home folder from. cmd.exe keeps `set NAME=value` for
 # the later commands of its session; the export forms (`export`, PowerShell's `$env:`) are read
 # by evidence.export_state, and a check after them reads UNVERIFIED.
@@ -791,6 +794,35 @@ _GIT_ENV = re.compile(r"git_\w+|home|userprofile|xdg_config_home", re.IGNORECASE
 # config written from code or from text a program runs).
 _GIT_PIECE_CUT = re.compile(r"[\s'\"()\[\],;=:{}$@<>|&`!]+")
 _CODE_FLAGS = frozenset({"-c", "-e", "-command", "--eval"})
+# Round 25, row 191: Windows spellings of a path part (a trailing dot or space, a stream
+# suffix) and the short names of git's own files (`GIT~1` is `.git`).
+_PART_STREAM = re.compile(r"::?\$[a-z_]+$")
+_GIT_SHORT_NAME = re.compile(r"(git|gitatt|gitcon)~\d+")
+_GIT_SHORT_LONG = {"git": ".git", "gitatt": ".gitattributes", "gitcon": ".gitconfig"}
+# A folder named by git itself as its control folder (`cd "$(git rev-parse --git-dir)"`).
+_GIT_DIR_TEXT = re.compile(r"--(?:absolute-)?git-(?:dir|common-dir|path)|\bgit_dir\b", re.IGNORECASE)
+_CD_WORDS = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
+# Round 25, C11: attributes that start no program and rewrite nothing a check reads.
+_SAFE_ATTRS = frozenset({"text", "eol", "binary", "crlf", "whitespace", "export-ignore",
+                         "export-subst", "ident", "delta"})
+# Round 25, row 191: init and clone options (any unique abbreviation git takes) that copy
+# hooks in or put the control folder where no rule follows it.
+_INIT_CHANGE_OPTIONS = ("template", "separate-git-dir", "bare", "mirror")
+# Round 25, row 184 (the raw catch, beside the parsed rule): a `git` word and a `config` word
+# in the raw text, an empty expansion or an escape inside a word taken out, quotes removed.
+_RAW_GIT = re.compile(r"(?<![\w.\-])git(?:\.exe)?(?![\w.\-/\\])", re.IGNORECASE)
+_RAW_CONFIG = re.compile(r"(?<![\w./\\\-])config(?![\w./\\\-])", re.IGNORECASE)
+_RAW_PART_CUT = re.compile(r"[;&|\n]")
+_RAW_SPLICE = re.compile(r"\$\{?[@*]\}?|''|\"\"|[\\`](?=[A-Za-z])")
+_RAW_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
+# A name the call binds to git (`g=git`, `alias g=git`, a function body `{ git`, Set-Alias).
+_RAW_GIT_BOUND = re.compile(r"(?:=\s*|\{\s*|-value\s+|alias\s+\S+\s+)['\"]?git(?:\.exe)?(?![\w@:.\-])",
+                            re.IGNORECASE)
+# git subcommands whose quoted words are messages, not commands.
+_GIT_MESSAGE_SUBS = frozenset({"commit", "tag", "notes", "merge", "stash", "revert"})
+# Programs that run text piped into them (a version cut off: python3.12, ruby3.2).
+_TEXT_RUNNERS = frozenset({"dash", "ksh", "mksh", "ash", "busybox", "fish", "csh", "tcsh",
+                           "pypy", "lua", "awk", "gawk", "mawk", "nawk", "bun", "tclsh"})
 
 
 def _git_pipelines(command: str, shell: str | None):
@@ -829,9 +861,120 @@ def _git_subcommand(words: list[str]) -> int:
 
 def _calls_git(command: str, shell: str | None) -> bool:
     """Row 176: True when a stage of the call starts git (its first word by
-    checkshape.program_name: any case, quoted or escaped, `git.exe`)."""
-    return any(words and checkshape.program_name(words[0]) == "git"
-               for stages in _git_pipelines(command, shell) for _, _, words in stages)
+    checkshape.program_name: any case, quoted or escaped, `git.exe`). Round 25, row 184:
+    or when a `git` word stands in the raw text (an empty expansion or an escape taken out)
+    of a stage off the read-only list (`x=$(git status)`, backquotes)."""
+    for stages in _git_pipelines(command, shell):
+        for stage, _, words in stages:
+            if words and checkshape.program_name(words[0]) == "git":
+                return True
+            if (_RAW_GIT.search(stage) or _RAW_GIT.search(_RAW_SPLICE.sub("", stage))) \
+                    and _unread_stage(stage, shell):
+                return True
+    return False
+
+
+def _git_part(path: str) -> str:
+    """One path part as Windows reads it (round 25, row 191): lower case, a stream suffix
+    and a trailing dot or space off (`.git.`, `.git `, `config::$DATA`), git's short names
+    long (`GIT~1` is `.git`); `.` and `..` kept."""
+    low = path.lower()
+    part = _PART_STREAM.sub("", low).rstrip(". ") or low
+    short = _GIT_SHORT_NAME.fullmatch(part)
+    return _GIT_SHORT_LONG[short.group(1)] if short else part
+
+
+def _git_path(path: str) -> str:
+    """A path with each part read by _git_part, `/` between them."""
+    return "/".join(_git_part(p) for p in path.replace("\\", "/").split("/"))
+
+
+def _safe_attributes(text: str) -> bool:
+    """Round 25, C11: True when an attributes text sets only attributes that start no
+    program (_SAFE_ATTRS, linguist-*, `diff` or `merge` with no driver, the built-in merge
+    drivers). A driver name (`filter=`, `diff=x`, `merge=x`), a macro line or anything not
+    read here counts (fail closed)."""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[attr]"):
+            return False
+        if len(line.split()) < 2:
+            return False  # a pattern alone sets nothing git documents: not read here
+        for attr in line.split()[1:]:
+            match = re.fullmatch(r"([-!]?)([a-z][\w.-]*)(?:=(\S*))?", attr.lower())
+            if not match:
+                return False
+            sign, name, value = match.groups()
+            if name in ("diff", "merge"):
+                if value is not None and not (name == "merge" and value in ("text", "binary", "union")):
+                    return False
+            elif name not in _SAFE_ATTRS and not name.startswith("linguist-"):
+                return False
+    return True
+
+
+def _git_settings_write(event: Event) -> bool:
+    """True when a change writes a file git reads its settings, attributes or hooks from
+    (_GIT_CONFIG_FILE, each part read by _git_part), or a `HEAD` file (round 25, row 191: a
+    folder with one is a control folder git finds by another name). An attributes file the
+    Write or Edit tool wrote with only safe attributes (_safe_attributes) is none."""
+    path = _git_path(event.file_path or "")
+    if path.rsplit("/", 1)[-1] == "head":
+        return True
+    if not _GIT_CONFIG_FILE.search(path):
+        return False
+    if path.endswith(".gitattributes") and "/.git/" not in f"/{path}":
+        text = event.tool_input.get({"Write": "content", "Edit": "new_string"}.get(
+            event.tool_name or "", ""), None)
+        return not (isinstance(text, str) and _safe_attributes(text))
+    return True
+
+
+def _raw_views(stage: str, words: list[str], shell: str | None) -> tuple[str, ...]:
+    """Round 25, row 184: the raw text of a stage as the raw catch reads it, twice: as
+    written, and with an empty expansion (`$@`) or an escape inside a word (`g\\it`,
+    PowerShell's backtick) taken out; quotes removed in both. In a message (`git commit -m`,
+    `gh`) plain quoted text (no `$(`, no backquote) is blanked first. Empty for a read-only
+    stage (`echo`, `rg`: it runs nothing it names) and when the stage holds no `git` or
+    `config` word."""
+    spliced = _RAW_SPLICE.sub("", stage)
+    if not (_RAW_GIT.search(spliced) or _RAW_GIT.search(stage) or _RAW_CONFIG.search(spliced)):
+        return ()
+    name = checkshape.program_name(words[0]) if words else ""
+    at = _git_subcommand(words) if name == "git" else len(words)
+    message = (name == "git" and at < len(words) and words[at].lower() in _GIT_MESSAGE_SUBS
+               or name == "gh" and "alias" not in words)
+    if not message and not _unread_stage(stage, shell):
+        return ()  # a read-only stage runs nothing it names
+    if message:
+        stage = _RAW_QUOTED.sub(lambda m: m.group() if "$(" in m.group() or "`" in m.group()
+                                else " " * len(m.group()), stage)
+        spliced = _RAW_SPLICE.sub("", stage)
+    return tuple(v.replace('"', "").replace("'", "") for v in (stage, spliced))
+
+
+def _raw_config_write(views: tuple[str, ...], bound: bool) -> bool:
+    """Round 25, row 184 (the raw catch of round 23, kept beside the parsed rule): True when
+    a part of a view (between `;`, `&`, `|` and line ends) holds a `git` word, or starts
+    after the call bound a name to git (`bound`), with a `config` word after it whose words
+    up to the next `git` word are a write off the safe list (_config_write). Each window
+    from one `git` word to the next is read once: linear."""
+    for view in views:
+        for part in _RAW_PART_CUT.split(view):
+            gits = list(_RAW_GIT.finditer(part))
+            starts = [m.end() for m in gits]
+            ends = [m.start() for m in gits[1:]] + [len(part)]
+            if bound:
+                starts, ends = [0] + starts, [gits[0].start() if gits else len(part)] + ends
+            for start, end in zip(starts, ends):
+                config = _RAW_CONFIG.search(part, start, end)
+                if config:
+                    rest = [w.strip("()`{}[];") for w in part[config.end():end].split()]
+                    if _config_write([w for w in rest if w]):
+                        return True
+    return False
 
 
 def _git_setting_change(command: str, shell: str | None) -> bool:
@@ -843,27 +986,35 @@ def _git_setting_change(command: str, shell: str | None) -> bool:
     subprocess), the earlier stages of its pipeline (`echo ... | sh`) and, when it opens a
     here-document, the whole call. A git call's own words are read by the rules above; any
     other subcommand counts only its words with no blank (a message is no command), unless
-    it runs code (`-c`). Residue, Low: a config written by built strings, or by a script
-    file or a program whose text the call does not hold."""
+    it runs code (`-c`). Round 25: init and clone options read in any abbreviation git takes
+    (_init_clone_change), a `cd` into a control folder, text piped into any program that
+    runs it (_text_runner), and beside the parsed rule the raw catch (_raw_config_write)
+    over each stage's text (row 184: `$(..)`, backquotes, `rebase -x`, an alias value).
+    Residue, Low: a config written by built strings, or by a script file or a program whose
+    text the call does not hold."""
     whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
+    bound = bool(_RAW_GIT_BOUND.search(command))  # the call binds a name to git
     for stages in _git_pipelines(command, shell):
         fed: set[str] = set()  # pieces of the earlier stages of the pipeline
         for stage, assigns, words in stages:
             if not words:
                 continue
+            if _raw_config_write(_raw_views(stage, words, shell), bound):
+                return True
             name, sub = checkshape.program_name(words[0]), ""
             if name == "git":
                 at = _git_subcommand(words)
                 sub = words[at].lower() if at < len(words) else ""
                 if sub == "config" and _config_write(words[at + 1:]):
                     return True
-                if sub in ("init", "clone") and (
-                        any("template" in w.lower() for w in assigns + words[1:at])
-                        or any(w.startswith("--template") or sub == "clone"
-                               and w.startswith(("-c", "--config")) for w in words[at + 1:])):
+                if sub in ("init", "clone") and _init_clone_change(
+                        sub, assigns + words[1:at], words[at + 1:]):
                     return True
             elif name == "set" and any(_GIT_ENV.fullmatch(w.split("=", 1)[0])
+                                       and not _plain_pager(*w.split("=", 1))
                                        for w in words[1:] if "=" in w):
+                return True
+            elif name in _CD_WORDS and any(_git_control_dir(w) for w in words[1:]):
                 return True
             named = set() if sub == "config" else _git_config_pieces(
                 words[1:], name != "git" or any(w.lower() in _CODE_FLAGS for w in words[1:]))
@@ -873,7 +1024,8 @@ def _git_setting_change(command: str, shell: str | None) -> bool:
             piped = len(fed) == 2  # the earlier stages name both: their text runs or is kept
             if (piped or len(named) == 2) and (
                     _named_writer_paths(stage) or _shell_write_paths(stage, shell)
-                    or piped and any(checkshape.program_name(w) in _CODE_RUNNERS for w in words)
+                    or piped and any(_text_runner(w) for w in words)
+                    or piped and name == "git" and any("=!" in w for w in words)
                     or len(named) == 2 and _unread_stage(stage, shell)):
                 return True
             if len(fed) < 2:
@@ -881,14 +1033,59 @@ def _git_setting_change(command: str, shell: str | None) -> bool:
     return False
 
 
+def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
+    """Round 25, row 191: True when an init or a clone may change settings for later calls:
+    a template named before the subcommand (`-c init.templateDir=x`), a template, a separate
+    or bare control folder by any abbreviation git takes (`--templ=`, `--sep=`), or (a clone)
+    a `-c`/`--config` value (`-ck=v`, `--conf k=v`, `--config=k=v`) off the safe list."""
+    if any("template" in w.lower() for w in before):
+        return True
+    for i, word in enumerate(args):
+        if word == "--":
+            return False
+        later = args[i + 1] if i + 1 < len(args) else ""
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            name = name.lower()
+            if name and any(full.startswith(name) for full in _INIT_CHANGE_OPTIONS):
+                return True
+            if name and sub == "clone" and "config".startswith(name) and not _safe_setting(
+                    value if eq else later):
+                return True
+        elif sub == "clone" and word.startswith("-") and "c" in word[1:]:
+            if not _safe_setting(word[word.index("c", 1) + 1:] or later):
+                return True
+    return False
+
+
+def _safe_setting(pair: str) -> bool:
+    """A `key=value` whose key is on the safe list (_GIT_SAFE_KEY)."""
+    return bool(_GIT_SAFE_KEY.fullmatch(pair.split("=", 1)[0].lower()))
+
+
+def _git_control_dir(word: str) -> bool:
+    """Round 25, row 191: True when a folder word names a control folder: a `.git` part in
+    any Windows spelling (_git_part), or the folder git names (`rev-parse --git-dir`)."""
+    return ".git" in _git_path(word).split("/") or bool(_GIT_DIR_TEXT.search(word))
+
+
+def _text_runner(word: str) -> bool:
+    """Round 25, row 184: a program that runs text piped into it, a version cut off
+    (`python3.12`, `ruby3.2`, `dash`)."""
+    name = re.sub(r"(?<=[a-z])[\d.]+$", "", checkshape.program_name(word))
+    return name in _CODE_RUNNERS or name in _TEXT_RUNNERS
+
+
 def _config_write(args: list[str]) -> bool:
     """Row 175: True when `git config` with these words (after `config`) may set a value off
     the safe list. A read flag counts only as a whole word before the key (the first word
     with no dash), beside only the words that may stand with one; `get` and `list` read,
     `set` and `unset` write their key, `edit` and the section forms write any key. Fail
-    closed: a form not read here (a `--` before a value) counts as a write."""
+    closed: a form not read here (a `--` before a value) counts as a write. Round 25, row
+    184: the value of an option that takes one (`--comment x`, `--type x`) is no key."""
     if "--" in args:
         return True
+    args = [a for i, a in enumerate(args) if not (i and args[i - 1] in _GIT_CONFIG_VALUED)]
     at = next((i for i, a in enumerate(args) if not a.startswith("-")), len(args))
     first = args[at].lower() if at < len(args) else ""
     if first in ("get", "list"):
@@ -928,8 +1125,12 @@ def _git_config_pieces(words: list[str], every: bool) -> set[str]:
 
 
 # Config keys that start no program in any git call (an allow-list: a key off it counts as
-# a setting change that may).
-_GIT_SAFE_KEY = re.compile(r"(?:user|init|push|pull|color|advice|branch|fetch|tag|rerere)\.[\w.-]+"
+# a setting change that may). Round 25, row 191: init.templateDir is off it (it copies hooks
+# into every later init or clone), and pull.twohead and pull.octopus (a merge strategy runs
+# as the program git-merge-<name>).
+_GIT_SAFE_KEY = re.compile(r"init\.(?:defaultbranch|defaultobjectformat|defaultrefformat)"
+                           r"|pull\.(?!twohead$|octopus$)[\w.-]+"
+                           r"|(?:user|push|color|advice|branch|fetch|tag|rerere)\.[\w.-]+"
                            r"|core\.(?:autocrlf|eol|filemode|ignorecase|safecrlf|longpaths)"
                            r"|safe\.directory|commit\.gpgsign")
 

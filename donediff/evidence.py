@@ -2455,6 +2455,15 @@ def _plain_unsafe(word: str, assign: re.Match, exported: frozenset[str]) -> bool
 
 
 _EXPORTERS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+# Round 25 (an honest cost): GIT_PAGER set to a plain pager name (cat, less, more) or to
+# nothing starts no program a check reads. A path, a substitution or any other value still
+# counts (`git -p` runs it).
+_PLAIN_PAGER = re.compile(r"(['\"]?)(?:cat|less|more)?\1")
+
+
+def _plain_pager(name: str, value: str) -> bool:
+    """True for GIT_PAGER (any case) with a plain pager value (_PLAIN_PAGER)."""
+    return name.lower() == "git_pager" and bool(_PLAIN_PAGER.fullmatch(value.strip()))
 _PS_ENV_NAME = re.compile(r"\benv:\\?([A-Za-z_]\w*\b)?", re.IGNORECASE)
 _PS_SET_ENV_CALL = re.compile(r"setenvironmentvariable\s*\(\s*(['\"])?([A-Za-z_]\w*)?",
                               re.IGNORECASE)
@@ -2495,11 +2504,16 @@ def export_state(command: str, shell: str | None = None) -> frozenset[str]:
                         if w.startswith(("-", "+")):
                             continue
                         match = re.fullmatch(r"([A-Za-z_]\w*)(?:\+?=.*)?", w, re.DOTALL)
+                        if match and "=" in w and _plain_pager(*w.split("=", 1)):
+                            continue
                         if match:
                             found.add(match.group(1).lower())
                         else:
                             found.add(_OPAQUE_EXPORT)
     for match in _PS_ENV_NAME.finditer(command):
+        value = re.match(r"\s*=\s*(\S*)\s*(?:$|[;\r\n])", command[match.end():])
+        if match.group(1) and value and _plain_pager(match.group(1), value.group(1)):
+            continue
         found.add(match.group(1).lower() if match.group(1) else _OPAQUE_EXPORT)
     for match in _PS_SET_ENV_CALL.finditer(command):
         if match.group(1) and match.group(2):
