@@ -37,7 +37,7 @@ import re
 from pathlib import Path
 
 from .evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, log_int, passed_counts
-from .models import (ARTIFACT_SAVE_KEYS, CLAUDE_CODE_ACTIONS, SAVE_TARGET_KEYS, SHELL,
+from .models import (ARTIFACT_SAVE_KEYS, CLAUDE_CODE_ACTIONS, SAVE_TARGET_KEYS, SHELL, saving_input,
                      WRITE_INPUT_KEYS, Delivery, Event, EventKind, Session)
 
 MAX_LINE = 32 * 1024 * 1024  # bytes (characters in text mode) of one line; longer is skipped
@@ -179,6 +179,10 @@ def kept_input(tool_input, edits: bool = True) -> dict:
             kept[key] = value if isinstance(value, str) else list(value) if listed else None
         else:
             kept[key] = None
+    # Round 25, row 190: every key the read-only test and the save reader read, in any spelling and
+    # at any depth (`outputPath`, `options.out_dir`, `Edits`, edits as text, `relative_path`).
+    for key, value in saving_input(tool_input).items():
+        kept.setdefault(key, value)
     return kept
 
 

@@ -74,8 +74,157 @@ SAVE_TARGET_KEYS = frozenset({"out_dir", "output_dir", "outdir", "output_path", 
                               "save_path", "save_to", "save_as", "download_path", "dest",
                               "destination", "target_path", "target_file"})
 # Claude Code's Artifact reads a published page; with `path` or `paths` its read saves the
-# published files into `out_dir` (round 24, row 173): only its publish and plain read only read.
-ARTIFACT_SAVE_KEYS = frozenset({"out_dir", "path", "paths"})
+# published files into `out_dir` (round 24, row 173). Round 25 (C11): with no `out_dir` it saves
+# them into its own folder in Claude's scratchpad, outside the tree: only `out_dir` saves there.
+ARTIFACT_SAVE_KEYS = frozenset({"out_dir"})
+# Round 25, row 190: a tool input key read by its words (camel case, snake case, kebab case, dots,
+# any case), so `outputPath`, `save-as`, `OUTPUT_PATH` and `output_path` read alike.
+_KEY_WORD = re.compile(r"[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])")
+_SAVE_FLAT = frozenset(key.replace("_", "") for key in SAVE_TARGET_KEYS)
+# A lone word that names where a tool saves; and lone words that also name other things
+# (`output: json`, `target: production`), a save only when the value reads as a path.
+_SAVE_SOLO = frozenset({"out", "outfile", "outdir", "outpath", "outfolder", "saveas", "saveto",
+                        "savepath", "writeto", "exportto", "exportpath", "downloadto"})
+_SAVE_IF_PATH = frozenset({"output", "to", "target", "into", "save", "export", "download"})
+# A save word before a path word last (`export_path`, `download_to`, `outFile`, `destPath`).
+_SAVE_HEADS = frozenset({"out", "output", "save", "saved", "dest", "destination", "target",
+                         "export", "download", "write", "store"})
+_PATH_TAILS = frozenset({"path", "paths", "file", "files", "filename", "filepath", "dir", "dirs",
+                         "directory", "folder", "location", "to", "as", "into"})
+# A key that names a file a tool works on (`relative_path`, `filePath`, `PATH`), and a key that
+# names what a tool reads (`filename` beside one of these names where it saves).
+_PATH_WORDS = frozenset({"path", "paths", "file", "filename", "filepath", "dir", "directory",
+                         "folder", "destination", "dest"})
+_SOURCE_KEYS = frozenset({"url", "urls", "uri", "path", "paths", "filepath", "src", "source",
+                          "from", "link", "href"})
+_DEEP = 6  # how deep an input is read; past it nothing more is named
+
+
+def key_words(key) -> list[str]:
+    """The words of a tool input key, lower case."""
+    return [word.lower() for word in _KEY_WORD.split(str(key)) if word]
+
+
+def _path_value(value, depth: int = 0) -> bool:
+    """A value that reads as a path: text with a `/`, `\\` or `.` on one line, or a list or
+    dict holding one."""
+    if isinstance(value, str):
+        return "\n" not in value and bool(re.search(r"[/\\.]", value))
+    if depth < _DEEP and isinstance(value, (list, dict)):
+        items = value.values() if isinstance(value, dict) else value
+        return any(_path_value(item, depth + 1) for item in items)
+    return False
+
+
+def write_key(key) -> bool:
+    """A key that hands a tool text to write or a command (WRITE_INPUT_KEYS), in any spelling."""
+    return str(key).lower() in WRITE_INPUT_KEYS or "_".join(key_words(key)) in WRITE_INPUT_KEYS
+
+
+def save_key(key, value=None) -> bool:
+    """A key that names where a tool saves (round 25, row 190): SAVE_TARGET_KEYS in any
+    spelling, a lone save word, or a save word before a path word last."""
+    words = key_words(key)
+    joined = "".join(words)
+    if not words:
+        return False
+    if joined in _SAVE_FLAT or joined in _SAVE_SOLO:
+        return True
+    if len(words) == 1:
+        return joined in _SAVE_IF_PATH and _path_value(value)
+    return bool(set(words[:-1]) & _SAVE_HEADS) and words[-1] in _PATH_TAILS
+
+
+def path_key(key) -> bool:
+    """A key that names a file or folder a tool works on, by its last word."""
+    words = key_words(key)
+    return bool(words) and (words[-1] in _PATH_WORDS or "".join(words) in _PATH_WORDS)
+
+
+def _source_key(key) -> bool:
+    return "".join(key_words(key)) in _SOURCE_KEYS
+
+
+def _texts(value, depth: int = 0) -> list:
+    """The paths a save key's value names: its text, each text of a list, the texts that read as
+    paths in a dict; None for a value that names none (the caller reads the whole tree)."""
+    if isinstance(value, str):
+        return [value]
+    if depth < _DEEP and isinstance(value, (list, dict)):
+        items = list(value.values() if isinstance(value, dict) else value)
+        found = [text for item in items for text in (
+            [item] if isinstance(item, str) and (isinstance(value, list) or _path_value(item))
+            else _texts(item, depth + 1) if isinstance(item, (list, dict)) else [])]
+        return [text for text in found if text is not None] or [None]
+    return [None]
+
+
+def input_saves(tool_input) -> tuple[bool, list]:
+    """(writes, saves) of a tool input, at any depth (round 25, row 190): whether a key hands the
+    tool text to write or a command (write_key, at the top or in a nested dict, not inside a list:
+    a planner's list of items carries `content`), and what the keys that name where it saves
+    hold (save_key, or `filename` beside a source key): texts, None for a value that names none."""
+    writes, saves = False, []
+    stack = [(tool_input, 0, False)]
+    while stack:
+        node, depth, listed = stack.pop()
+        if isinstance(node, list):
+            if depth < _DEEP:
+                stack.extend((item, depth + 1, True) for item in node if isinstance(item, (dict, list)))
+            continue
+        if not isinstance(node, dict):
+            continue
+        source = any(_source_key(key) for key in node)
+        for key, value in node.items():
+            if write_key(key):
+                writes = writes or not listed
+            elif save_key(key, value) or ("".join(key_words(key)) == "filename" and source):
+                saves.extend(_texts(value))
+            elif depth < _DEEP and isinstance(value, (dict, list)):
+                stack.append((value, depth + 1, listed))
+    return writes, saves
+
+
+def saving_input(tool_input, depth: int = 0) -> dict:
+    """The part of a tool input the read-only test and the save reader read (parser.kept_input):
+    write keys as present (None), keys that name a file, a save target or a source with their
+    text (a list of text, a dict of the texts inside it; else None), and the dicts and lists
+    that hold one of those, at any depth up to _DEEP."""
+    kept: dict = {}
+    if not isinstance(tool_input, dict):
+        return kept
+    for key, value in tool_input.items():
+        if write_key(key):
+            kept[key] = None
+        elif save_key(key, value) or path_key(key) or _source_key(key):
+            kept[key] = value if isinstance(value, str) else (
+                _kept_texts(value, depth + 1) if isinstance(value, (list, dict)) else None)
+        elif depth < _DEEP and isinstance(value, dict):
+            inner = saving_input(value, depth + 1)
+            if inner:
+                kept[key] = inner
+        elif depth < _DEEP and isinstance(value, list):
+            inner = [part for part in (saving_input(item, depth + 1) for item in value
+                                       if isinstance(item, dict)) if part]
+            if inner:
+                kept[key] = inner
+    return kept
+
+
+def _kept_texts(value, depth: int):
+    """A list or dict under a save key with only its texts (and the lists and dicts that hold
+    them), or None when it holds none."""
+    if depth >= _DEEP:
+        return None
+    if isinstance(value, list):
+        items = [item if isinstance(item, str) else _kept_texts(item, depth + 1)
+                 for item in value if isinstance(item, (str, list, dict))]
+        items = [item for item in items if item is not None]
+        return items or None
+    kept = {key: item if isinstance(item, str) else _kept_texts(item, depth + 1)
+            for key, item in value.items() if isinstance(item, (str, list, dict))}
+    kept = {key: item for key, item in kept.items() if item is not None}
+    return kept or None
 # Words that join two actions in one MCP name (`get_then_erase`, `view_and_wipe`).
 _JOIN_WORDS = frozenset({"and", "then", "or"})
 # ... unless that last name holds a write verb anywhere (`find_and_replace`,
@@ -100,6 +249,8 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
     that joins two actions (rounds 23 and 24). Input keys are read in any case."""
     keys = {str(key).lower() for key in tool_input} if tool_input else set()
     if keys & WRITE_INPUT_KEYS or keys & SAVE_TARGET_KEYS:
+        return False
+    if tool_input and any(input_saves(tool_input)):  # round 25, row 190: any spelling, any depth
         return False
     if artifact_tool(name) and keys & ARTIFACT_SAVE_KEYS:
         return False

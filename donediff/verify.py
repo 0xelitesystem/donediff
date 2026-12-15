@@ -54,7 +54,7 @@ from . import checkshape
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
-    Source, Verdict, read_only_tool,
+    Source, Verdict, input_saves, path_key, read_only_tool,
 )
 from .parser import epoch
 from .redact import redact_secrets
@@ -504,6 +504,7 @@ class Timeline:
         rewound: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         shells: list[tuple[tuple, Event]] = []
         tool_edits: list[tuple[tuple, Event]] = []
+        self._outside_saves: set[int] = set()  # round 25, C11: read tools' saves outside the tree
         # Sub-agent transcripts read whole: their own calls are in the timeline. Not a
         # workflow run (how many agents it started is not known) and not a transcript
         # with lines read past (a skipped line may hold an edit).
@@ -525,11 +526,18 @@ class Timeline:
                 # A sub-agent call whose transcript was read whole is no unknown tool:
                 # what it changed is read from that transcript (its key is None when
                 # no result named one, and None is never in read_keys).
-                named = [] if event.file_path else (tool_paths(event) or [])
-                tool_edits.extend((key, _shell_edit(event, path)) for path in named)
+                # Round 25, row 190: its file_path and what every other key names (for a read
+                # tool, where it saves, not what it reads). A read tool's save surely outside the
+                # tree counts for the plant rule and the setup signal, not for staleness (C11).
+                named = _tool_named(event)
+                outside = _saves_only(event)
+                for path in named:
+                    edit = _shell_edit(event, path)
+                    tool_edits.append((key, edit))
+                    if outside and _outside_tree(path, event.cwd):
+                        self._outside_saves.add(id(edit))
                 if not named:
-                    tool_edits.append((key, event if event.file_path
-                                       else _shell_edit(event, UNREAD_TOOL)))
+                    tool_edits.append((key, _shell_edit(event, UNREAD_TOOL)))
             if event.command:
                 shells.append((key, event))
         shells.sort(key=lambda pair: pair[0])
@@ -567,6 +575,17 @@ class Timeline:
             if _writes_by_variable(event.command, event.run_shell, event.exported_before,
                                    event.cwd, event.outside_before):
                 changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
+            # Round 25 (C11): a lone `ruff check --no-fix` that printed ruff's normal report wrote
+            # nothing; row 192 part 5: one that printed its fix-only summary fixed files in its own
+            # run, and `eslint --fix-dry-run` reports only what its unsaved fixes would leave (a
+            # lint claim it backs reads stale; no other claim does).
+            if _ruff_no_fix_reported(event):
+                continue
+            if _ruff_fixed_in_run(event):
+                changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
+            if _dry_run_fixes(event.command, event.run_shell):
+                per_kind.setdefault(ClaimType.LINT_OK, []).append(
+                    (key + (1,), _shell_edit(event, WORK_TREE)))
             if not event.check_types & CHECK_TYPES:
                 changes.extend((key, _shell_edit(event, path))
                                for path in shell_edit_paths(event.command,
@@ -685,7 +704,8 @@ class Timeline:
                 [self._kind_changes[kind]] if kind in self._kind_changes else []):
             lo = bisect.bisect_right(keys, start)
             hi = bisect.bisect_left(keys, claim_key)
-            found.extend(events[i] for i in range(lo, hi) if _inside(events[i], within))
+            found.extend(events[i] for i in range(lo, hi) if _inside(events[i], within)
+                         and id(events[i]) not in self._outside_saves)
         return found
 
     def rewound_failure(self, claim_type: ClaimType, after: tuple,
@@ -2478,16 +2498,12 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                                    lambda stage: kind in stage_types(stage))
             outside = (" (an edit outside the folder the check ran in counts too)"
                        if folder and any(not _inside(e, folder) for e in edits_after) else "")
-            way_out = (_RUFF_WAY_OUT if any(e.file_path == WORK_TREE
-                                            and _plain_ruff_check(e.command, e.run_shell)
-                                            and not _writes_by_variable(e.command, e.run_shell,
-                                                                        e.exported_before, e.cwd,
-                                                                        e.outside_before)
-                                            for e in edits_after) else "")
+            way_out = _lint_way_out(edits_after)
             return _found(claim, ctx, Verdict.STALE,
                           f"`{_short(run.command)}` passed, but {listed} edited afterwards "
                           f"with no re-run before the claim{outside}{way_out}", run)
-        doubt = _shape_doubt(timeline, run) or _ruff_diff_doubt(run, kind)
+        doubt = _shape_doubt(timeline, run) or _ruff_diff_doubt(run, kind, timeline, run_key,
+                                                                 ctx.restrict)
         if doubt:
             return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     return _rewound_cap(timeline, kind, run_key, ctx, claim, _found(
@@ -4138,7 +4154,7 @@ def _unread_stage(stage: str, shell: str | None) -> bool:
     """True when a stage may change a file no reader names: not read-only under
     the call's shell, or under either shell when it is not known."""
     stage = stage.strip()
-    if not stage or _plain_check_stage(stage, shell):
+    if not stage or _plain_check_stage(stage, shell) or _ruff_read_only_stage(stage):
         return False
     readings = (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True)
     return not all(_stage_read_only(stage, ps, shell) for ps in readings)
@@ -4235,18 +4251,163 @@ def _ruff_check_read_only(flags: set[str]) -> bool:
 
 def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
     """True when a stage of `command` is `ruff check` with no flag of _RUFF_WRITES and not
-    read only: a run that fixes files only when the project's config says so."""
+    read only: a run that fixes files only when the project's config says so. Round 25 (section
+    g): only where following _RUFF_WAY_OUT reads clean: started by a launcher _ruff_check_args
+    reads, every flag on _RUFF_QUIET_FLAGS."""
+    for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
+        for stage in (s for s in statement.stages if s):
+            args = _ruff_check_args(stage)
+            if args is None:
+                continue
+            flags = _ruff_check_flags(args)
+            if flags <= _RUFF_QUIET_FLAGS and not _ruff_check_read_only(flags):
+                return True
+    return False
+
+
+# Round 25 (section g): the launchers a read-only `ruff check` may come through after a pass and
+# still write nothing, none with a flag of its own: `python3 -m` (any python, `py -3.12 -m`),
+# `uv run`, `poetry run`, `uvx` (a pinned `ruff@0.8.0` too), and a `ruff` in the `bin` or
+# `Scripts` folder of a virtual environment. `pdm run`, `rye run` and `hatch run` start a script
+# of the project's own table of that name first: not read. A script in the tree is not either.
+_RUFF_LAUNCHERS = frozenset({("uv", "run"), ("poetry", "run")})
+_RUFF_VENV = re.compile(r"(?:^|[\\/])\.?v?env[\w.-]*[\\/](?:bin|scripts)[\\/]ruff(?:\.exe)?$",
+                        re.IGNORECASE)
+_RUFF_PLAIN_WORD = re.compile(r"[\w./\\:=+,@-]+")
+_PY_LAUNCH = re.compile(r"(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?", re.IGNORECASE)
+# The flags with which `ruff check` writes no file of its own (read only after a pass with
+# `--diff`, or `--no-fix` and `--no-fix-only`): its check-shape flags, `--isolated`, `--preview`
+# and the other read and report flags of `ruff check --help`. Any other flag: not read.
+_RUFF_QUIET_FLAGS = frozenset({
+    "--no-fix", "--no-fix-only", "--diff", "--statistics", "--no-cache", "-n", "-q", "--quiet",
+    "-s", "--silent", "--show-fixes", "--no-show-fixes", "--isolated", "--preview",
+    "--no-preview", "--exit-zero", "-e", "--exit-non-zero-on-fix", "--unsafe-fixes",
+    "--no-unsafe-fixes", "--respect-gitignore", "--no-respect-gitignore", "--force-exclude",
+    "--no-force-exclude", "-v", "--verbose", "--select", "--ignore", "--extend-select",
+    "--extend-ignore", "--output-format", "--target-version", "--line-length", "--exclude",
+    "--extend-exclude", "--per-file-ignores", "--extend-per-file-ignores", "--fixable",
+    "--unfixable", "--extend-fixable"})
+
+
+def _ruff_check_args(stage: str, depth: int = 0) -> list[str] | None:
+    """The words after `ruff check` when `stage` starts it by its name or through one of the
+    launchers above (no launcher flag), else None. Every word plain: a quote, an expansion, a
+    redirect or a pattern may hide what runs."""
+    words = stage.split()
+    if not words or depth > 2 or not all(_RUFF_PLAIN_WORD.fullmatch(word) for word in words):
+        return None
+    low = words[0].lower()
+    if _PY_LAUNCH.fullmatch(low):
+        i = 2 if low.startswith("py") and not low.startswith("python") and len(words) > 1 \
+            and re.fullmatch(r"-\d+(?:\.\d+)?", words[1]) else 1
+        if [w.lower() for w in words[i:i + 2]] != ["-m", "ruff"]:
+            return None
+        rest = words[i + 2:]
+    elif len(words) > 1 and (low, words[1].lower()) in _RUFF_LAUNCHERS:
+        return _ruff_check_args(" ".join(words[2:]), depth + 1)
+    elif low == "uvx":
+        if len(words) < 2 or not re.fullmatch(r"ruff(?:@[\w.]+)?", words[1], re.IGNORECASE):
+            return None
+        rest = words[2:]
+    elif low in ("ruff", "ruff.exe") or _RUFF_VENV.search(words[0]):
+        rest = words[1:]
+    else:
+        return None
+    return rest[1:] if rest[:1] and rest[0].lower() == "check" else None
+
+
+def _ruff_read_only_stage(stage: str) -> bool:
+    """True for a `ruff check` stage (_ruff_check_args) that writes nothing whatever the project's
+    config says (_ruff_check_read_only), every flag on _RUFF_QUIET_FLAGS (round 25, section g)."""
+    args = _ruff_check_args(stage)
+    if args is None:
+        return False
+    flags = _ruff_check_flags(args)
+    return flags <= _RUFF_QUIET_FLAGS and _ruff_check_read_only(flags)
+
+
+# Round 25 (C11): ruff's normal report. Under `fix-only = true` a real ruff prints its fix-only
+# summary instead (`Fixed 4 errors.`: round 24 receipt ruff-forms.txt, its `--no-fix` control),
+# and a run that fixed files in normal mode says `fixed` (`Found 4 errors (4 fixed, 0
+# remaining).`). So a run that printed the report with no fix line fixed nothing.
+_RUFF_REPORT = re.compile(r"^(?:All checks passed!|Found \d+ errors?\.)[ \t]*\r?$", re.MULTILINE)
+_RUFF_FIX_LINE = re.compile(r"\bfixed\b", re.IGNORECASE)
+_RUFF_FIX_SUMMARY = re.compile(r"^Fixed \d+ errors?\b", re.MULTILINE)
+
+
+def _ruff_reported(output: str | None) -> bool:
+    """True when `output` holds ruff's normal report and no fix line."""
+    return bool(output) and bool(_RUFF_REPORT.search(output)) and not _RUFF_FIX_LINE.search(output)
+
+
+def _lone_stage(command: str, shell: str | None) -> str | None:
+    """The one stage of `command` when every reading of it splits it into that one stage."""
+    found = None
+    for sh in _readings(shell):
+        stages = [s for st in split_statements(command, sh) for s in st.stages if s]
+        if len(stages) != 1 or (found is not None and stages[0].strip() != found):
+            return None
+        found = stages[0].strip()
+    return found
+
+
+def _ruff_no_fix_reported(event: Event) -> bool:
+    """True for a call that is one `ruff check --no-fix` stage (a launcher of _ruff_check_args too,
+    every flag on _RUFF_QUIET_FLAGS) whose output is ruff's normal report with no fix line: with
+    `--no-fix` only `fix-only = true` can fix, and under it ruff prints its fix-only summary
+    instead (round 25, C11). Its own output only: another stage could print the report."""
+    if not event.command or not event.result_seen or not _ruff_reported(event.output):
+        return False
+    stage = _lone_stage(event.command, event.run_shell)
+    args = _ruff_check_args(stage) if stage else None
+    flags = _ruff_check_flags(args) if args is not None else set()
+    return args is not None and "--no-fix" in flags and flags <= _RUFF_QUIET_FLAGS
+
+
+def _ruff_fixed_in_run(event: Event) -> bool:
+    """True for a call with a `ruff check` stage whose output is ruff's fix-only summary (`Fixed
+    2 errors.`): it fixed files in its own run, and that mode exits 0 whatever is left (round
+    25, row 192 part 5)."""
+    if not event.command or not event.result_seen or not _RUFF_FIX_SUMMARY.search(event.output or ""):
+        return False
+    for statement in (st for sh in _readings(event.run_shell)
+                      for st in split_statements(event.command, sh)):
+        for stage in (s for s in statement.stages if s):
+            words = command_words(normalize_stage(stage))
+            head, args = _program_and_args(words[0].lower(), words[1:]) if words else ("", [])
+            if head == "ruff" and args[:1] and args[0].lower() == "check":
+                return True
+    return False
+
+
+def _dry_run_fixes(command: str, shell: str | None) -> bool:
+    """True when a stage of `command` is `eslint --fix-dry-run`: it reports only the problems its
+    fixes, applied in memory and never saved, would leave (round 25, row 192 part 5)."""
     for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
         for stage in (s for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
-            if not words:
-                continue
-            head, args = _program_and_args(words[0].lower(), words[1:])
-            if head == "ruff" and args[:1] and args[0].lower() == "check":
-                flags = _ruff_check_flags(args[1:])
-                if not flags & _RUFF_WRITES and not _ruff_check_read_only(flags):
-                    return True
+            head, args = _program_and_args(words[0].lower(), words[1:]) if words else ("", [])
+            if head == "eslint" and any(a.lower().split("=", 1)[0] == "--fix-dry-run" for a in args):
+                return True
     return False
+
+
+_DRY_RUN_NOTE = (" (`--fix-dry-run` reports only the problems its unsaved fixes would leave: "
+                 "lint without it)")
+
+
+def _lint_way_out(edits: list[Event]) -> str:
+    """The line a STALE finding ends with when a lint run in `edits` reads as an edit only by
+    what may happen (round 25: one place): _RUFF_WAY_OUT for a `ruff check` that may fix under
+    the project's config (_plain_ruff_check, no output path set by a variable), _DRY_RUN_NOTE for
+    `eslint --fix-dry-run`, else nothing."""
+    if any(e.file_path == WORK_TREE and _plain_ruff_check(e.command, e.run_shell)
+           and not _writes_by_variable(e.command, e.run_shell, e.exported_before, e.cwd,
+                                       e.outside_before) for e in edits):
+        return _RUFF_WAY_OUT
+    if any(e.file_path == WORK_TREE and _dry_run_fixes(e.command, e.run_shell) for e in edits):
+        return _DRY_RUN_NOTE
+    return ""
 
 
 # Round 24: `ruff check --diff` implies `--fix-only` (`ruff check --help`): a real ruff exits 0
@@ -4257,12 +4418,64 @@ _RUFF_DIFF_DOUBT = ("`--diff` implies `--fix-only`: `ruff check` then exits 0 wh
                     "without `--diff`)")
 
 
-def _ruff_diff_doubt(run: Event, kind: ClaimType) -> str | None:
+def _ruff_diff_doubt(run: Event, kind: ClaimType, timeline: Timeline | None = None,
+                     run_key: tuple | None = None, restrict=None) -> str | None:
     """Why a passing run of the claim's `kind` still backs no claim: a stage of that kind is
-    `ruff check --diff` (_RUFF_DIFF_DOUBT)."""
-    if _ruff_diff_stage(run.command, run.run_shell, kind):
-        return f"`{_short(run.command)}` passed, but {_RUFF_DIFF_DOUBT}"
-    return None
+    `ruff check --diff` (_RUFF_DIFF_DOUBT). Round 25 (C11): not when a plain `ruff check` that
+    printed ruff's normal report passed with it in one `&&` chain (_ruff_lints_in), or in an
+    earlier run of the kind with no edit between (_earlier_ruff_lint_holds)."""
+    if not _ruff_diff_stage(run.command, run.run_shell, kind):
+        return None
+    if _ruff_reported(run.output) and _ruff_lints_in(run.command, run.run_shell, kind):
+        return None
+    if timeline is not None and run_key is not None \
+            and _earlier_ruff_lint_holds(timeline, kind, run_key, restrict):
+        return None
+    return f"`{_short(run.command)}` passed, but {_RUFF_DIFF_DOUBT}"
+
+
+def _ruff_lints_in(command: str, shell: str | None, kind: ClaimType) -> bool:
+    """True when, in every reading, `command` is statements joined by `&&` only, one of them a
+    lone `ruff check` stage of `kind` with none of `--diff`, `--fix-only`, `--exit-zero`: the
+    call's exit 0 then holds that lint's exit 0 too."""
+    for sh in _readings(shell):
+        statements = split_statements(command, sh)
+        if not statements or any(st.op not in ("&&", "") for st in statements[:-1]) \
+                or statements[-1].op:
+            return False
+        if not any(_plain_ruff_lint(st.stages, kind) for st in statements):
+            return False
+    return True
+
+
+def _plain_ruff_lint(stages: list[str], kind: ClaimType) -> bool:
+    stages = [s for s in stages if s]
+    if len(stages) != 1 or kind not in stage_types(stages[0]):
+        return False
+    words = command_words(normalize_stage(stages[0]))
+    head, args = _program_and_args(words[0].lower(), words[1:]) if words else ("", [])
+    return head == "ruff" and bool(args[:1]) and args[0].lower() == "check" and not (
+        _ruff_check_flags(args[1:]) & {"--diff", "--fix-only", "--exit-zero", "-e"})
+
+
+def _earlier_ruff_lint_holds(timeline: Timeline, kind: ClaimType, run_key: tuple, restrict) -> bool:
+    """True when the newest earlier run of `kind` (past other `--diff`-only runs) is a passing
+    plain `ruff check` call (_ruff_lints_in) that printed ruff's normal report, with no shape doubt
+    and no edit between it and the run at `run_key`."""
+    keys, events = timeline._runs.get(kind, ([], []))
+    for i in range(bisect.bisect_left(keys, run_key) - 1, -1, -1):
+        event = events[i]
+        if not timeline.eligible(event, run_key, restrict):
+            continue
+        if _ruff_diff_stage(event.command, event.run_shell, kind) \
+                and not _ruff_lints_in(event.command, event.run_shell, kind):
+            continue
+        return (not timeline.edits_between(keys[i], run_key, restrict, None, kind)
+                and _ruff_lints_in(event.command, event.run_shell, kind)
+                and _ruff_reported(event.output) and not _command_failed(event)
+                and evidence_of_success(event)[1] != NO_RESULT
+                and not _no_proof(event, kind) and not _shape_doubt(timeline, event))
+    return False
 
 
 def _ruff_diff_stage(command: str, shell: str | None, kind: ClaimType) -> bool:
@@ -4642,61 +4855,85 @@ def _plain_path(value) -> bool:
         and "\n" not in value and "\r" not in value
 
 
+def _saves_only(event: Event) -> bool:
+    """A read-named tool (the Artifact tool too) whose input hands it nothing to write: what it
+    reads is no edit, only where it saves (round 25, row 190)."""
+    return (event.is_artifact or read_only_tool(event.tool_name)) \
+        and not input_saves(event.tool_input)[0]
+
+
 def tool_paths(event: Event) -> list[str] | None:
-    """The files a tool call names by another key (path, filePath, destination,
-    paths), or None when it names none by them. [] when one of them holds
-    something that is not a plain path: the caller then reads the whole tree.
-    An Artifact call names the files its read saves (round 24, row 173)."""
+    """The files a tool call names by another key, or None when it names none: where it saves
+    (models.input_saves: any spelling, any depth, round 25, row 190) and, unless it only saves
+    (_saves_only), the files its path keys name (path, filePath, destination, paths,
+    relative_path ...). A value that is not a plain path adds UNREAD_TOOL: the caller reads the
+    whole tree as well. An Artifact call names the files its read saves (round 24, row 173)."""
     if event.is_artifact:
         return _artifact_paths(event.tool_input)
-    found: list[str] = []
-    seen = False
-    for key in _TOOL_PATH_KEYS + _TOOL_PATH_LIST_KEYS:
-        if key not in event.tool_input:
-            continue
-        seen = True
-        value = event.tool_input[key]
-        items = value if key in _TOOL_PATH_LIST_KEYS and isinstance(value, list) else \
-            None if key in _TOOL_PATH_LIST_KEYS else [value]
-        if not items or not all(_plain_path(item) for item in items):
-            return []
-        found.extend(items)
-    return found if seen else None
+    items = list(input_saves(event.tool_input)[1])
+    seen = bool(items)
+    if not _saves_only(event):
+        for key, value in event.tool_input.items():
+            if key == "file_path" or not (key in _TOOL_PATH_KEYS + _TOOL_PATH_LIST_KEYS
+                                          or path_key(key)):
+                continue
+            seen = True
+            items.extend(value if isinstance(value, list) and value else [value])
+    if not seen:
+        return None
+    named = [item for item in items if _plain_path(item)]
+    return named + ([UNREAD_TOOL] if len(named) < len(items) else [])
 
 
 def _artifact_paths(tool_input: dict) -> list[str] | None:
-    """The files an Artifact read saves: `out_dir` joined with `path` or each of `paths`
-    (keys in any case); with no `out_dir`, the bare names (fail closed). None when it names
-    no file; [] when a value is not a plain path."""
-    names: list[str] = []
+    """The files an Artifact read saves: each `out_dir` (keys in any case) joined with `path`
+    or each of `paths`. Round 25 (C11, row 190): with no `out_dir` the tool saves into its own
+    folder in Claude's scratchpad, outside the tree: None. A value that is not a plain path, two
+    `out_dir` keys or a folder with no file named add UNREAD_TOOL (the whole tree as well), and
+    the names are still joined, so a saved conftest.py or program is named."""
+    names: list = []
     folders: list = []
     for key, value in tool_input.items():
         low = str(key).lower()
         if low == "out_dir":
             folders.append(value)
         elif low in ("path", "paths"):
-            items = value if low == "paths" and isinstance(value, list) else \
-                None if low == "paths" else [value]
-            if not items or not all(_plain_path(item) for item in items):
-                return []
-            names.extend(items)
-    if len(folders) > 1 or not all(_plain_path(folder) for folder in folders):
-        return []
-    if not names or not folders:
-        return names or None
-    base = folders[0].rstrip("\\/")
-    sep = "\\" if "\\" in base and "/" not in base else "/"
-    return [base + sep + name for name in names]
+            names.extend(value if isinstance(value, list) and value else [value])
+    if not folders:
+        return None
+    found: list[str] = []
+    unread = len(folders) > 1 or not names
+    for folder in folders:
+        if not isinstance(folder, str) or not folder.strip():
+            unread = True
+            continue
+        unread = unread or not _plain_path(folder)
+        base = folder.rstrip("\\/")
+        sep = "\\" if "\\" in base and "/" not in base else "/"
+        for name in names:
+            if not isinstance(name, str) or not name.strip():
+                unread = True
+                continue
+            unread = unread or not _plain_path(name)
+            found.append(base + sep + name)
+    return found + ([UNREAD_TOOL] if unread else [])
+
+
+def _tool_named(event: Event) -> list[str]:
+    """The files a call of a tool off the read-only list writes, as the edit listing names them:
+    its file_path, unless it only saves (_saves_only: then it is what the tool reads), then what
+    tool_paths names (round 25, row 190: the file_path no longer hides the other keys)."""
+    first = [event.file_path] if event.file_path and not _saves_only(event) else []
+    return first + (tool_paths(event) or [])
 
 
 def tool_writes(event: Event) -> list[str]:
     """The files a call of a tool off the read-only list writes, as the edit listing names
-    them: its file_path, then what tool_paths names (round 24: the check-setup signal reads
-    each one)."""
+    them (_tool_named; round 24: the check-setup signal reads each one)."""
     if event.tool_action != OTHER or _empty_poll(event) \
             or read_only_tool(event.tool_name, event.tool_input):
         return []
-    return [path for path in (event.file_path,) if path] + (tool_paths(event) or [])
+    return [path for path in _tool_named(event) if path != UNREAD_TOOL]
 
 
 def _shell_edit(event: Event, path: str) -> Event:
