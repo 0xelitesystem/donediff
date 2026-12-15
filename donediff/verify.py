@@ -1307,7 +1307,19 @@ _START_NEXT = {
                        "-p -a -v -q --portability --append --verbose --quiet"),
     "nice": _flag_sets("-n --adjustment", ""), "exec": _flag_sets("-a", "-c -l"),
     "command": _flag_sets("", "-p -v -V"), "nohup": (_NONE, _NONE), "npx": (_NONE, _NONE),
-    "bunx": (_NONE, _NONE), "pnpx": (_NONE, _NONE), "&": (_NONE, _NONE)}
+    "bunx": (_NONE, _NONE), "pnpx": (_NONE, _NONE), "&": (_NONE, _NONE),
+    # Round 25, row 183: xargs and parallel start the program their input feeds; a loop
+    # body (`do`, `then`, `else`), a group and a cmdlet block (`{`, `%`, ForEach-Object)
+    # start the program inside.
+    "xargs": _flag_sets("-a -d -E -I -L -n -P -s --arg-file --delimiter --max-args "
+                        "--max-procs --max-chars --process-slot-var",
+                        "-0 -e -i -l -o -p -r -t -x --null --no-run-if-empty --interactive "
+                        "--open-tty --verbose --exit --replace --eof --max-lines --show-limits"),
+    "parallel": _flag_sets("-a -C -d -I -j -N -n -S --arg-file --colsep --delimiter --jobs "
+                           "--sshlogin", "-0 -k -m -q -u -v -X --null --keep-order --quote "
+                           "--ungroup --xargs --verbose"),
+    "do": (_NONE, _NONE), "then": (_NONE, _NONE), "else": (_NONE, _NONE), "{": (_NONE, _NONE),
+    "%": (_NONE, _NONE), "foreach-object": (_NONE, _NONE)}
 # Runner words: `uv run pytest` starts pytest (conda run's -n and -p take a value).
 _START_AFTER_RUN = frozenset({"uv", "poetry", "pdm", "hatch", "pipx", "npm", "pnpm", "yarn",
                               "bun", "rye", "conda", "pipenv"})
@@ -1418,6 +1430,10 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
                 starts.setdefault(k, True)
         elif word == "pwsh":
             starts.setdefault(j, True)  # the script it runs
+        elif word == "find":  # the program each -exec runs (round 25, row 183)
+            for k in range(j, len(texts) - 1):
+                if texts[k] in _FIND_EXEC:
+                    starts.setdefault(k + 1, True)
         i += 1
     return starts
 
@@ -1443,25 +1459,205 @@ def _registry_name(text: str, installer: str) -> bool:
     return not _PATH_SEP.search(text) or bool(form and form.fullmatch(text.lower()))
 
 
+# Marks _mode_names puts among a call's base names for names a mode change's words do not
+# hold (round 25, row 183, through a pipe); _mode_marks reads them against the check's
+# names. No file name holds a NUL.
+_MODE_MARK = "\0mode"  # one of the marks below is there
+_FED = "\0fed"  # the names come from the stage's input
+_UNREAD_NAME = "\0unread"  # a name made at run time: fails closed
+_GLOB, _VAR = "\0glob:", "\0var:"  # a glob pattern; a variable a `for` loop may bind
+_WILD = re.compile(r"[*?[]")
+_PIPE_ITEM = re.compile(r"\$(?:_|psitem)(?:\.\w+)?", re.I)
+_PLAIN_VAR = re.compile(r"\$\{?(\w+)\}?")
+_FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"})
+_PS_LISTERS = frozenset({"get-childitem", "gci", "ls", "dir"})
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FOR_LOOP = re.compile(r"(?:^|[;&|\n(]|\bdo\b|\bthen\b)\s*for\s+(\w+)\s+in\b(.*?)(?:;|\n)\s*do\b",
+                       re.S)
+
+
+def _piece_names(piece: str) -> set[str]:
+    """The base names a path piece gives (a `.py` name also without it). None inside a
+    project's own install folder (node_modules, site-packages, dist-packages, a venv root):
+    the installer wrote it there, and a write there is a plant on its own (C7 F14). A glob
+    stays a pattern; one that starts with a wildcard counts only in a program folder
+    (`~/bin/*` yes, `scripts/*.sh` no)."""
+    parts = [p for p in _PATH_SEP.split(piece.lower()) if p]
+    if not parts or any(p in _INSTALL_PARTS or _VENV_ROOT.fullmatch(p) for p in parts[:-1]):
+        return set()
+    base = _RUN_SUFFIX.sub("", parts[-1])
+    if _WILD.match(base) and not _raw_program_folder(piece):
+        return set()
+    return {base, base[:-3]} if base.endswith(".py") else {base}
+
+
 def _mode_names(texts: list[str], at: int, prog: str) -> set[str]:
     """The base names of the files a mode, owner or flag change at word `at` names (round
     25, row 183): its operands but a flag (`-R`, `+i`, a cmd switch `/grant`) and the mode or
-    owner word of chmod, chown and chgrp (none with `--reference=`). A file inside a project's
-    own install folder (node_modules, site-packages, dist-packages, a venv root) is left out:
-    the installer wrote it there, and a write there is a plant on its own (C7 F14)."""
+    owner word of chmod, chown and chgrp (none with `--reference=`), as _piece_names reads
+    them. Names its words do not hold are marked: from its input (behind xargs, behind
+    parallel with no `:::`, no file operand, `{}`, PowerShell's `$_`), a glob, a variable
+    (`"$f"`), a name made at run time (`$(..)`, `parallel :::: list`)."""
     words = [t for t in texts[at + 1:] if t and t[0] != "-"]
     if prog in _OWNER_FIRST and not any(t.startswith("--reference") for t in texts[at + 1:]):
         words = words[1:]  # the mode (`+x`, `755`) or the owner
     operands = [t for t in words if t[0] != "+" and not re.fullmatch(r"/[A-Za-z]+", t)]
-    names: set[str] = set()
+    lead = {_unversioned(t) for t in texts[:at]}
+    given = "parallel" in lead and ":::" in texts  # the names are on the line
+    fed = bool(lead & {"xargs", "parallel"}) and not given
+    names: set[str] = {_UNREAD_NAME} if "parallel" in lead and "::::" in texts else set()
+    named = False
     for text in operands:
-        for piece in _PIECE_CUT.split(text):
-            parts = [p for p in _PATH_SEP.split(piece.lower()) if p]
-            if not parts or any(p in _INSTALL_PARTS or _VENV_ROOT.fullmatch(p) for p in parts[:-1]):
-                continue
-            base = _RUN_SUFFIX.sub("", parts[-1])
-            names.update((base, base[:-3]) if base.endswith(".py") else (base,))
+        if text == "{}" or _PIPE_ITEM.fullmatch(text):
+            fed = fed or not given
+            continue
+        if re.search(r"[$`]", _PATH_SEP.split(text)[-1]):
+            var = _PLAIN_VAR.fullmatch(text)
+            names.add(_VAR + var.group(1).lower() if var else _UNREAD_NAME)
+            named = True
+            continue
+        for piece in (p for p in _PIECE_CUT.split(text) if p):
+            named = True
+            names.update(_GLOB + n if _WILD.search(n) else n for n in _piece_names(piece))
+    if fed or not (named or given):
+        names.add(_FED)
+    if any(n[:1] == "\0" for n in names):
+        names.add(_MODE_MARK)
     return names
+
+
+def _mode_marks(command: str, shell: str | None, bases: frozenset[str],
+                names: set[str]) -> str | None:
+    """Why a mode change whose names its words do not hold plants (round 25, row 183): the
+    names its input (_fed_names), a glob or a `for` loop's words (_loop_names) carry are
+    matched with the check's names; a name that cannot be read fails closed."""
+    from fnmatch import fnmatchcase
+    unread = "an earlier call changes the mode of a file it names at run time"
+    patterns = {b[len(_GLOB):] for b in bases if b.startswith(_GLOB)}
+    for mark in (b for b in bases if b.startswith(_VAR)):
+        got = _loop_names(command, mark[len(_VAR):])
+        if got is None:
+            return unread
+        patterns |= got
+    if _UNREAD_NAME in bases:
+        return unread
+    if _FED in bases:
+        got = _fed_names(command, shell)
+        if got is None:
+            return "an earlier call changes the mode of files its input names"
+        patterns |= got
+    hit = sorted(n for n in names if any(fnmatchcase(n, p) for p in patterns))
+    return f"an earlier call changes the mode of `{hit[0]}`" if hit else None
+
+
+def _word_names(texts: list[str]) -> set[str] | None:
+    """The names (and patterns) the words give, as _piece_names reads them; None when one is
+    made at run time (`$P`, `$(ls)`)."""
+    names: set[str] = set()
+    for text in texts:
+        if re.search(r"[$`]", _PATH_SEP.split(text)[-1]):
+            return None
+        for piece in (p for p in _PIECE_CUT.split(text) if p):
+            names |= _piece_names(piece)
+    return names
+
+
+@functools.lru_cache(maxsize=1024)
+def _loop_names(command: str, var: str) -> frozenset[str] | None:
+    """The names a `for VAR in words; do` loop in `command` gives VAR; None when no loop
+    binds it or a word is made at run time."""
+    found, names = False, set()
+    for m in _FOR_LOOP.finditer(command):
+        if m.group(1).lower() != var:
+            continue
+        got = _word_names([_read_word(w, False)[0] for w in _RAW_WORD.findall(m.group(2))])
+        if got is None:
+            return None
+        found, names = True, names | got
+    return frozenset(names) if found else None
+
+
+def _stage_texts(stage: str, ps: bool) -> list[str]:
+    """A stage's words as read, past leading NAME=value words and a PowerShell `$x =`."""
+    raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
+    lead = 0
+    while lead < len(raw) and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[lead]):
+        lead += 1
+    raw = raw[lead:]
+    if ps and len(raw) > 1 and raw[1] == "=" and raw[0].startswith("$"):
+        raw = raw[2:]
+    return [_read_word(w, ps)[0] for w in raw]
+
+
+@functools.lru_cache(maxsize=1024)
+def _fed_names(command: str, shell: str | None) -> frozenset[str] | None:
+    """The names the input of each mode change fed by its input in `command` carries
+    (`echo x | xargs chmod +x`, `Get-Item x | Unblock-File`): what the stage before it
+    prints (_input_names). None when they are not readable: no stage before, a file (`xargs
+    -a`, `< list`), another program's output."""
+    found, names = False, set()
+    for sh in _readings(shell):
+        ps = sh == "powershell"
+        for statement in split_statements(command, sh, keep_text=True):
+            stages = [s.strip() for s in statement.stages if s and s.strip()]
+            for k, stage in enumerate(stages):
+                texts = _stage_texts(stage, ps)
+                if not texts:
+                    continue
+                at = max(s for s in _start_indexes(texts) if s < len(texts))
+                prog = _unversioned(texts[at])
+                if prog not in _MODE_CHANGERS or _FED not in _mode_names(texts, at, prog):
+                    continue
+                found = True
+                execs = [i for i, t in enumerate(texts[:at]) if t in _FIND_EXEC]
+                if execs and checkshape.program_name(texts[0]) == "find":
+                    got = _input_names(texts[:execs[0]])  # its own name tests
+                elif not k or "<" in stage or any(t.startswith(("-a", "--arg-file"))
+                                                  for t in texts[:at]):
+                    return None
+                else:
+                    got = _input_names(_stage_texts(stages[k - 1], ps))
+                if got is None:
+                    return None
+                names |= got
+    return frozenset(names) if found else None
+
+
+def _input_names(texts: list[str]) -> set[str] | None:
+    """The names a stage that feeds a mode change prints: the words of echo, printf or
+    Write-Output; the names `find` matches (-name, -path ..., under its start folders); the
+    paths Get-Item gives; the filters (under its folders) or the globs of Get-ChildItem.
+    None when not readable (another program, a find with no name test, a folder listing)."""
+    if not texts:
+        return None
+    head, args = checkshape.program_name(texts[0]), texts[1:]
+    if head in _PRINTERS:
+        words = [t for t in args if not t.startswith("-")]
+    elif head == "find":
+        roots = [t for t in args[:next((i for i, t in enumerate(args) if t[:1] in "-(!"),
+                                       len(args))]] or ["."]
+        words = [r.rstrip("/\\") + "/" + args[i + 1] for i in range(len(args) - 1)
+                 if args[i].lower() in _FIND_NAMES for r in roots]
+    elif head in ("get-item", "gi") or head in _PS_LISTERS:
+        paths, filters, i = [], [], 0
+        while i < len(args):
+            low = args[i].lower()
+            if low in ("-filter", "-include", "-exclude", "-depth") and i + 1 < len(args):
+                if low in ("-filter", "-include"):
+                    filters.append(args[i + 1])
+                i += 2
+                continue
+            if not low.startswith("-"):
+                paths.append(args[i])
+            i += 1
+        if head in ("get-item", "gi"):
+            words = paths
+        else:
+            words = [p.rstrip("/\\") + "/" + f for p in paths or ["."] for f in filters] \
+                or [p for p in paths if _WILD.search(_PATH_SEP.split(p)[-1])]
+    else:
+        return None
+    return _word_names(words) if words else None
 
 
 def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
@@ -1484,6 +1680,10 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
         return f"an earlier call defines `{sorted(defined & names)[0]}`"
     if bases & names:
         return f"an earlier call names `{sorted(bases & names)[0]}` in a command that writes"
+    if _MODE_MARK in bases:  # round 25, row 183: names a mode change reads at run time
+        why = _mode_marks(command, shell, bases, names)
+        if why:
+            return why
     if folder:
         return f"an earlier call writes into a program folder ({folder})"
     return None
