@@ -306,7 +306,7 @@ _BOOLEAN_PRINTERS = frozenset({"test-path"})
 # FAILURE_IN_OUTPUT, passed_counts, ran_nothing) holds a digit or one of these word
 # parts, so a printed word of plain ASCII letters with none of them adds to no marker.
 _SUMMARY_PART = re.compile(r"pass|fail|ok|succe|error|warn|buil|compil|finish|ran|exampl"
-                           r"|check|result|test|deselect", re.IGNORECASE)
+                           r"|check|result|test|deselect|panic", re.IGNORECASE)
 _SAFE_TEXT = re.compile(r"[A-Za-z .,:/_=+-]*")
 _FD_COPY = re.compile(r"\d*>&\d+")  # `exec 2>&1` copies a file descriptor and prints nothing
 # A function definition: bash `name() {` or `name() (`, PowerShell and bash `function name {`.
@@ -2437,14 +2437,15 @@ def _automaton(items: list) -> list[dict]:
 
 def _echoed_marker(command: str, output: str) -> str | None:
     """The first pass marker in `output` that `command` holds with no word character on either
-    side of it (the command's own words printed back), else None."""
+    side of it (the command's own words printed back), else None. The command is read as its
+    words print (checkshape.printed_text): a quote or an escape inside the marker hides nothing."""
     nxt = None
     for found in PASS_IN_OUTPUT.finditer(output):
         marker = found.group().strip()
         if not marker:
             continue
         if nxt is None:
-            nxt = _automaton(_marker_pieces(command))
+            nxt = _automaton(_marker_pieces(checkshape.printed_text(command)))
         state = 0
         for piece in _marker_pieces(marker):
             state = nxt[state].get(piece)

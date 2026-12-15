@@ -76,8 +76,13 @@ CHECK_TYPES = frozenset({
 # mocha's "N failing", and a capital FAIL at a line start followed
 # by ":", a space or the line end (go test "--- FAIL:" and "FAIL pkg", jest
 # "FAIL src/a.test.js"); FAIL_FAST=0 or "Failure" in prose do not match.
+# Errors count as failures (round 25, row 188): "4 passed, 1 error" (pytest exits 1),
+# vitest "Errors  1 error", "errors=1", pytest "ERROR collecting", cargo "error[E0425]:"
+# and "error:" at a line start, and a "panicked at".
 FAILURE_IN_OUTPUT = re.compile(
     r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
+    r"|\b[1-9]\d*\s+errors?\b|\berrors?=[1-9]|\bpanicked at\b"
+    r"|(?-i:\bERROR collecting\b|^error(?:\[E\d+\])?:)"
     r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
     r"|test result: FAILED"
     r"|^\S*\s*fail\s+[1-9]\d*\s*$"

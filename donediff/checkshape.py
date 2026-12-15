@@ -558,6 +558,13 @@ def accepts(command: str, shell: str | None) -> bool:
     return refusal(command, shell) is None
 
 
+def printed_text(command: str) -> str:
+    """`command` with its quote and escape characters dropped: the words as a program it
+    starts prints them back (round 25, row 189: `pytest -q 5" passed in 0.10s"` prints
+    `5 passed in 0.10s`), for the tests of a marker the output may only echo."""
+    return re.sub(r"[\"'`\\]", "", command)
+
+
 def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | None:
     """For a call `accepts` takes that cuts the output of jest or vitest to its last lines: why
     the kept output does not show the whole run, else None (round 24, row 177). The suites line
@@ -578,7 +585,7 @@ def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | Non
             continue
         for runner in sorted(_runners(parts[-1]) & _SUITES_LINE.keys()):
             line = _SUITES_LINE[runner]
-            if re.search(r"\s+".join(map(re.escape, line.split())), command, re.I):
+            if re.search(r"\s+".join(map(re.escape, line.split())), printed_text(command), re.I):
                 return f"`{line}` is in the command itself, so the kept output may only echo it"
             if not re.search(rf"^[ \t]*{re.escape(line)}", output, re.M):
                 return (f"its line cut kept no `{line}` line (the {runner} summary line that "

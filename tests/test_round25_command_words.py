@@ -93,9 +93,10 @@ HASH_SIBLINGS = [
     # Before: STALE 50.
     ("bash $(echo a)# then a failing pytest",
      [OK, sh("echo $(echo a)#; pytest -q", "a#\n" + FAIL, True)], "CONTRADICTED", "none", 0),
-    # Bash runs pytest after `echo 'a'#`: the honest pass now backs the claim (before: UNVERIFIED 25).
+    # Bash runs pytest after `echo 'a'#`, but the check shape reader refuses text after a closing
+    # quote: the honest pass stays UNVERIFIED 25 (before: 25, "no command that could back this claim").
     ("bash echo 'a'# then a passing pytest",
-     [sh("echo 'a'#; pytest -q", "a#\n" + PASS)], "VERIFIED", "none", 100),
+     [sh("echo 'a'#; pytest -q", "a#\n" + PASS)], "UNVERIFIED", "none", 25),
 ]
 
 # -- row 185: controls that keep their readings ---------------------------------------------------

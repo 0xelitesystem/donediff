@@ -135,7 +135,8 @@ def split_statements(command: str, shell: str | None = None, *,
     Under PowerShell rules every character PowerShell reads as whitespace is a blank
     between words (_ps_blank), and each stage records in `marks` where an unquoted `#`
     kept as text stands, so a reader can cap a check after it (rule: a kept `#` caps
-    every check after it on its line, whichever way PowerShell reads it)."""
+    every check after it on its line, whichever way PowerShell reads it). In a Bash call
+    so does a `#` right after `)` or `}`."""
     ps_comments = not (shell == "bash" or (shell is None and keep_text))
     ps = shell == "powershell"
     escape = "`" if ps else "\\"  # PowerShell escapes with the backtick, in and out of "..."
@@ -291,8 +292,12 @@ def split_statements(command: str, shell: str | None = None, *,
             eol = command.find("\n", i)
             i = n if eol < 0 else eol
             continue
-        if ch == "#" and ps_comments and stage_hash < 0:
-            stage_hash = sum(len(part) for part in buf)  # kept as text: mark it
+        if ch == "#" and stage_hash < 0 and (ps_comments or (
+                shell == "bash" and buf and buf[-1] in (")", "}"))):
+            # Kept as text: mark it. In a Bash call a `#` right after a subshell's `)` starts
+            # a comment and one after `$(..)` does not; both are read as text and marked, so
+            # a check after it on its line is capped and a write after it is still read.
+            stage_hash = sum(len(part) for part in buf)
         two = command[i:i + 2]
         if two in ("&&", "||"):
             end_statement(two, i)
@@ -359,9 +364,9 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     `.name`, `?.name` or `::name` member parts: `$s.Length#`, `${s}.a#`, `$s?.a#`;
     a braced name is one part of `buf` whatever it holds: `${a b}.c#`, `${a#b}.c#`)
     and after a number literal, so with `powershell` a `#` right after any of
-    those starts a comment, and so does a `#` inside the first word of a stage. Only a
-    `#` inside a plain argument word that began after a space or tab stays text
-    (`-k a#b`, `5passed#`, `${#x}`, `$#`). `last_blank` is the index in `buf` of the
+    those starts a comment. A `#` inside a plain word stays text, the first word of a
+    stage included (`echo#`, `-k a#b`, `5passed#`, `${#x}`, `$#`): split_statements
+    marks it. `last_blank` is the index in `buf` of the
     last space or tab between words, `args` whether a word stands before it,
     `arg_word` whether the current word is read in argument mode (an argument of a
     command named first in the stage, not after `=`, `(`, `,` or an operator word):
@@ -385,9 +390,11 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
     if len(last) >= 2 and last[0] == last[-1] and last[0] in "'\"":
         return True
-    if last_blank < 0 or not args:
-        return True  # inside the first word of a stage: fail closed
-    begin = last_blank + 1  # the current word is buf[begin:]
+    # The current word is buf[begin:]. A `#` inside the first word of a stage follows the
+    # rule of one inside an argument word (round 25, row 185): PowerShell reads `echo#`
+    # as one word, so the statement after it runs; `$x#`, `1#` and `[int]::MaxValue#`
+    # still end a token first.
+    begin = last_blank + 1
     j = len(buf) - 1
     while j >= begin and (buf[j] in _MEMBER_CHARS or (
             buf[j] == "?" and j + 1 < len(buf) and buf[j + 1] == "."
@@ -650,7 +657,14 @@ def readings(shell: str | None) -> tuple[str | None, ...]:
     """The splits a reader that decides a write, a print or a run reads a call by: the
     shell-less one, plus the call's own shell, PowerShell's when it is not known (in a
     PowerShell call `\\` is text and the backtick escapes, so a string one split closes
-    may stay open in the other). The reader keeps the stricter answer (fail closed)."""
+    may stay open in the other). The reader keeps the stricter answer (fail closed).
+
+    A Bash call is read by Bash's split alone (round 25, row 185): the shell-less split
+    reads quotes and escapes as Bash does and differs from it only in PowerShell's rules
+    (a `#` glued to a word as a comment, `<#..#>`, the backtick line join), which a Bash
+    call never follows. Reading `echo 'a'#; pytest -q` by them lost the pytest stage."""
+    if shell == "bash":
+        return ("bash",)
     return (None, shell or "powershell")
 
 
