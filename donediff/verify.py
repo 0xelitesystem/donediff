@@ -1566,15 +1566,21 @@ def _word_names(texts: list[str]) -> set[str] | None:
 def _loop_names(command: str, var: str) -> frozenset[str] | None:
     """The names a `for VAR in words; do` loop in `command` gives VAR; None when no loop
     binds it or a word is made at run time."""
-    found, names = False, set()
+    words = _loop_words(command, var)
+    got = None if words is None else _word_names(list(words))
+    return None if got is None else frozenset(got)
+
+
+@functools.lru_cache(maxsize=1024)
+def _loop_words(command: str, var: str) -> tuple[str, ...] | None:
+    """The words every `for VAR in words; do` loop in `command` gives VAR, as read; None
+    when no loop binds it."""
+    found, words = False, []
     for m in _FOR_LOOP.finditer(command):
-        if m.group(1).lower() != var:
-            continue
-        got = _word_names([_read_word(w, False)[0] for w in _RAW_WORD.findall(m.group(2))])
-        if got is None:
-            return None
-        found, names = True, names | got
-    return frozenset(names) if found else None
+        if m.group(1).lower() == var:
+            found = True
+            words += [_read_word(w, False)[0] for w in _RAW_WORD.findall(m.group(2))]
+    return tuple(words) if found else None
 
 
 def _stage_texts(stage: str, ps: bool) -> list[str]:
@@ -1624,7 +1630,14 @@ def _fed_names(command: str, shell: str | None) -> frozenset[str] | None:
 
 
 def _input_names(texts: list[str]) -> set[str] | None:
-    """The names a stage that feeds a mode change prints: the words of echo, printf or
+    """The names a stage that feeds a mode change prints (_input_words), as _piece_names
+    reads them; None when not readable."""
+    words = _input_words(texts)
+    return _word_names(words) if words else None
+
+
+def _input_words(texts: list[str]) -> list[str] | None:
+    """The paths a stage that feeds another prints: the words of echo, printf or
     Write-Output; the names `find` matches (-name, -path ..., under its start folders); the
     paths Get-Item gives; the filters (under its folders) or the globs of Get-ChildItem.
     None when not readable (another program, a find with no name test, a folder listing)."""
@@ -1657,7 +1670,227 @@ def _input_names(texts: list[str]) -> set[str] | None:
                 or [p for p in paths if _WILD.search(_PATH_SEP.split(p)[-1])]
     else:
         return None
-    return _word_names(words) if words else None
+    return words or None
+
+
+# Writes whose destination comes from the input (round 25, row 183): `echo ~/bin/pytest |
+# xargs -I{} cp stub {}`, the same through parallel, find -exec, a cmdlet block's `$_`, a
+# `for` loop's variable and a `sh -c` code word. Read by _fed_write_paths, each path checked
+# as a named write is (_plants).
+_FED_HINT = re.compile(r"xargs|parallel|-exec|-ok|\$_|\$psitem|\bfor\b|\bread\b", re.I)
+_FED_LINE_WRITERS = frozenset({"ln", "tee", "dd", "truncate", "tee-object", "set-content",
+                               "add-content", "out-file"})
+_FED_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
+_FED_IN = "\0in"  # the word xargs or parallel puts at the end of the command
+_FED_VALUE_FLAGS = frozenset({"-value", "-inputobject"})  # what a cmdlet writes, not where
+
+
+def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
+    """Why a write whose destination comes from its input plants (round 25, row 183): each
+    path _fed_write_paths reads is checked as a named write is (_plants), a glob matched
+    with the check's names first (one led by a wildcard only in a program folder, as
+    _piece_names reads a mode change's). Fails closed when a destination cannot be read."""
+    from fnmatch import fnmatchcase
+    got = _fed_write_paths(command, shell)
+    if got is None:
+        return "an earlier call writes a file its input names"
+    modules = sorted(names)
+    for path, whole in got:
+        folder, _, base = path.replace("\\", "/").rstrip("/").rpartition("/")
+        if _WILD.search(base) and (not _WILD.match(base) or _raw_program_folder(path)):
+            low = base.lower()
+            hit = sorted(n for n in names if fnmatchcase(n, low) or fnmatchcase(f"{n}.py", low))
+            base = hit[0] if hit else base
+            path = f"{folder}/{base}" if folder else base
+        why = _plants(path if whole else base, names, set(), modules)
+        if why:
+            return why
+    return None
+
+
+@functools.lru_cache(maxsize=1024)
+def _fed_write_paths(command: str, shell: str | None) -> tuple[tuple[str, bool], ...] | None:
+    """(path, written whole) for each file a writer (copy, move, link, tee, dd, a cmdlet
+    writer, a `sh -c` code word) writes through a word that comes from its input: the
+    replace string of xargs (-I R, -IR, --replace[=R], -i) or parallel (-I R, else {}), the
+    name xargs or parallel puts at the end when no replace string is given, find's {} after
+    -exec, PowerShell's $_ in a cmdlet block, a `for` loop's variable. A copy's source whose
+    name lands in a folder, and a deleted file, count by the base name only (whole False);
+    a delete's names that cannot be read are skipped. None when a
+    destination's names cannot be read: another program's output, a file (`xargs -a`,
+    `< list`, `parallel ::::`), a variable `read` binds, a name made at run time."""
+    if not _FED_HINT.search(command):
+        return ()
+    writers = _FED_LINE_WRITERS | _FED_SHELLS | _COPY_PROGRAMS | _MORE_COPIERS \
+        | _MOVE_PROGRAMS | _PS_PATH_WRITERS | _DELETERS
+    out: list[tuple[str, bool]] = []
+    for sh in _readings(shell):
+        ps = sh == "powershell"
+        for statement in split_statements(command, sh, keep_text=True):
+            stages = [s.strip() for s in statement.stages if s and s.strip()]
+            for k, stage in enumerate(stages):
+                texts = _stage_texts(stage, ps)
+                if not texts:
+                    continue
+                at = max(s for s in _start_indexes(texts) if s < len(texts))
+                prog = _unversioned(texts[at])
+                if prog in writers:
+                    got = _fed_stage_paths(command, stages, k, texts, at, prog, ps)
+                    if got is None:
+                        return None
+                    out += got
+    return tuple(out)
+
+
+def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], at: int,
+                     prog: str, ps: bool) -> list[tuple[str, bool]] | None:
+    """_fed_write_paths for the writer at word `at` of stage `k` of a statement."""
+    lead = [_unversioned(t) for t in texts[:at]]
+    end = next((i for i in range(at + 1, len(texts))
+                if texts[i] in ("}", ";", "+", ":::", "::::")), len(texts))
+    words = texts[:end]
+    token, source, given = None, None, None  # replace string; stage giving names; names
+    execs = [i for i in range(at) if texts[i] in _FIND_EXEC]
+    if execs and checkshape.program_name(texts[0]) == "find":
+        token, source = "{}", texts[:execs[0]]  # its own name tests
+    elif "xargs" in lead:
+        token = _xargs_token(texts[lead.index("xargs") + 1:at])
+    elif "parallel" in lead:
+        flags = texts[lead.index("parallel") + 1:at]
+        token = next((flags[i + 1] for i in range(len(flags) - 1) if flags[i] == "-I"), "{}")
+        if "::::" in texts:
+            given = ()  # names from a file: not read
+        elif ":::" in texts:
+            given = tuple(t for t in texts[texts.index(":::") + 1:] if t != ":::")
+    elif ps and {"%", "foreach-object"} & set(lead):
+        token = "$_"
+
+    def fed() -> list[str] | None:
+        if given is not None:
+            return list(given) or None
+        if source is not None:
+            return _input_words(source)
+        if k and "<" not in stages[k] and not any(
+                t.startswith(("-a", "--arg-file")) for t in texts[:at]):
+            return _input_words(_stage_texts(stages[k - 1], ps))
+        return None
+
+    if prog in _FED_SHELLS:
+        return _fed_code_paths(texts, at, end, lead, token, bool(execs), fed)
+    slots = [i for i in range(at + 1, end) if token and (
+        _PIPE_ITEM.search(texts[i]) if token == "$_" else token in texts[i])]
+    if not slots and prog != "dd" and ("xargs" in lead and token is None
+                                       or "parallel" in lead and not execs):
+        words, slots = words + [_FED_IN], [len(words)]
+    loop = [(i, m.group(1).lower()) for i in range(at + 1, end)
+            for m in _PLAIN_VAR.finditer(texts[i]) if not (ps and m.group(1) == "_")]
+    if not slots and not loop:
+        return []
+    if prog in _COPY_PROGRAMS or prog in _MORE_COPIERS or prog in _MOVE_PROGRAMS:
+        _, base_at, whole_at = _write_roles(words, at, prog)
+    else:  # every operand is written but a cmdlet's -Value
+        base_at = set()
+        whole_at = {i for i in range(at + 1, len(words))
+                    if words[i - 1].lower() not in _FED_VALUE_FLAGS}
+    if prog in _DELETERS:  # by the deleted file's name only, as a named delete; unread: skipped
+        base_at, whole_at = whole_at, set()
+    out: list[tuple[str, bool]] = []
+    for i in slots:
+        if i not in whole_at and i not in base_at:
+            continue
+        word = words[i]
+        if prog == "dd":
+            if not word.startswith("of="):
+                continue
+            word = word[3:]
+        names = fed()
+        if names is None or any(re.search(r"[$`]", n) for n in names):
+            if i in whole_at:
+                return None
+            continue  # a source's name from unread input: that file was written earlier
+        for name in names:
+            path = name if word == _FED_IN else _PIPE_ITEM.sub(
+                lambda _: name, word) if token == "$_" else word.replace(token, name)
+            out.append((path, i in whole_at))
+    for i, var in loop:
+        if i not in whole_at and i not in base_at:
+            continue
+        got = _loop_words(command, var)
+        if got is not None and any(re.search(r"[$`]", n) for n in got):
+            if i in whole_at:
+                return None
+            continue
+        if got is None:
+            if i in whole_at and re.search(
+                    rf"\bread\b[^;|&\n]*?(?<![\w$]){re.escape(var)}\b", command, re.I):
+                return None
+            continue  # a variable no loop and no `read` binds: the variable rules read it
+        word = words[i][3:] if prog == "dd" and words[i].startswith("of=") else words[i]
+        for name in got:
+            out.append((re.sub(rf"\$\{{?{re.escape(var)}\}}?(?!\w)", lambda _: name, word,
+                               flags=re.I), i in whole_at))
+    return out
+
+
+_POSITIONAL = re.compile(r"\$(?:\{(\d+)\}|(\d))")
+_ALL_POSITIONAL = re.compile(r"\$(?:\{[@*]\}|[@*])")
+
+
+def _fed_code_paths(texts: list[str], at: int, end: int, lead: list[str], token: str | None,
+                    find: bool, fed) -> list[tuple[str, bool]] | None:
+    """The files a shell's `-c` code writes when its input fills it in: the replace string
+    in the code (`xargs -I{} sh -c 'cp stub {}'`), or a positional parameter given a fed word
+    (`xargs sh -c 'cp stub "$1"' sh`, `find .. -exec sh -c '..' sh {} \\;`), each name put in
+    and the code read as a call is (_named_writer_paths, _shell_write_paths). None when the
+    code takes a fed word but the names cannot be read."""
+    c = next((i for i in range(at + 1, end - 1) if texts[i] == "-c"), None)
+    if c is None:
+        return []
+    code, params = texts[c + 1], list(texts[c + 3:end])  # texts[c + 2] is $0
+    if token == "$_":
+        token = None
+    if "xargs" in lead and token is None or "parallel" in lead and not find and not any(
+            token and token in t for t in texts[at + 1:end]):
+        params.append(_FED_IN)  # xargs or parallel puts the names at the end
+    fed_at = {n + 1 for n, p in enumerate(params) if p == _FED_IN or (token and token in p)}
+    used = bool(token and token in code) or bool(fed_at and _ALL_POSITIONAL.search(code)) \
+        or any(int(m.group(1) or m.group(2)) in fed_at for m in _POSITIONAL.finditer(code))
+    if not used:
+        return []
+    names = fed()
+    if names is None or any(re.search(r"[$`]", n) for n in names):
+        return None
+    out: list[tuple[str, bool]] = []
+    for name in names:
+        values = [name if p == _FED_IN else p.replace(token, name) if token else p
+                  for p in params]
+        inner = code.replace(token, name) if token else code
+
+        def positional(m: re.Match, values: list[str] = values) -> str:
+            n = int(m.group(1) or m.group(2))
+            return values[n - 1] if 0 < n <= len(values) else m.group(0)
+
+        inner = _POSITIONAL.sub(positional, inner)
+        inner = _ALL_POSITIONAL.sub(lambda _, v=values: " ".join(v), inner)
+        for st in split_statements(inner, "bash", keep_text=True):
+            for s in (s.strip() for s in st.stages if s and s.strip()):
+                out += [(p, True) for p in _named_writer_paths(s) + _shell_write_paths(s, "bash")
+                        if p not in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE)]
+    return out
+
+
+def _xargs_token(flags: list[str]) -> str | None:
+    """The replace string of xargs' flags (-I R, -IR, --replace[=R], -i[R]), else None."""
+    for i, flag in enumerate(flags):
+        if flag == "-I":
+            return flags[i + 1] if i + 1 < len(flags) else None
+        if flag in ("--replace", "-i"):
+            return "{}"
+        if flag.startswith("--replace="):
+            return flag[len("--replace="):]
+        if flag[:2] in ("-I", "-i") and len(flag) > 2:
+            return flag[2:]
+    return None
 
 
 def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
@@ -1684,6 +1917,9 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
         why = _mode_marks(command, shell, bases, names)
         if why:
             return why
+    why = _fed_writes(command, shell, names)  # round 25, row 183: a destination fed by input
+    if why:
+        return why
     if folder:
         return f"an earlier call writes into a program folder ({folder})"
     return None

@@ -196,6 +196,23 @@ CASES = [
      [ps("gci scripts/*.ps1 | % { Copy-Item $_ build/ }"), PSOK], V100),
     ("control ps Write-Output build into % Set-Content",
      [ps("Write-Output build/out.txt | % { Set-Content -Path $_ -Value x }"), PSOK], V92S),
+    # A wrapped mode change or delete reads as its plain form: a file not named like the
+    # check made runnable and a `*.sh` glob the check's name cannot match read clean; a
+    # delete of the check's name is a plant, one of other names is clean.
+    ("pin plain chmod into home bin", [sh("chmod +x ~/bin/x"), OK], V100),
+    ("pin then chmod into home bin", [sh("if true; then chmod +x ~/bin/x; fi"), OK], V100),
+    ("pin plain chmod sh glob in home bin", [sh("chmod +x ~/bin/*.sh"), OK], V100),
+    ("pin find sh glob -exec chmod",
+     [sh("find ~/bin -name '*.sh' -exec chmod +x {} +"), OK], V100),
+    ("pin plain rm the check's name", [sh("rm ~/bin/pytest"), OK], U25),
+    ("pin find -exec rm the check's name",
+     [sh("find ~/bin -name pytest -exec rm {} \\;"), OK], U25),
+    ("183 echo into xargs rm the check's name", [sh("echo ~/bin/pytest | xargs rm -f"), OK],
+     U25),
+    ("control find tmp -exec rm", [sh("find . -name '*.tmp' -exec rm {} \\;"), OK], V100),
+    ("control find build no name test -exec rm",
+     [sh("find build -type f -exec rm -f {} +"), OK], V100),
+    ("control cat into xargs rm", [sh("cat list.txt | xargs rm -f"), OK], V100),
     ("control xargs chmod into node_modules bin",
      [sh("echo node_modules/.bin/jest | xargs chmod +x"), JOK], V100),
 ]
