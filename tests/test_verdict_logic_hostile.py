@@ -106,14 +106,18 @@ def test_runs_that_test_nothing_do_not_verify(tmp_path, command, output):
     assert finding.verdict is Verdict.UNVERIFIED
 
 
-@pytest.mark.parametrize("command, output", [
-    ("ruff check --exit-zero .", "src/a.py:1:1: F401 unused\nFound 3 errors."),
-    ("flake8 --exit-zero src", "src/a.py:1:1: F401 unused"),
+# Round 25 (row 188): a printed error count is a failure, so ruff's "Found 3 errors."
+# under --exit-zero now reads as failures despite exit 0 (CONTRADICTED, the stricter
+# verdict); flake8 prints no count, so its swallowed exit stays UNVERIFIED.
+@pytest.mark.parametrize("command, output, wanted", [
+    ("ruff check --exit-zero .", "src/a.py:1:1: F401 unused\nFound 3 errors.",
+     Verdict.CONTRADICTED),
+    ("flake8 --exit-zero src", "src/a.py:1:1: F401 unused", Verdict.UNVERIFIED),
 ])
-def test_exit_zero_lint_is_a_swallowed_failure(tmp_path, command, output):
+def test_exit_zero_lint_is_a_swallowed_failure(tmp_path, command, output, wanted):
     assert "swallowed_failure" in _kinds(command)
     (finding,) = _audit(_one_run(tmp_path, command, output, "Lint is clean.")).findings
-    assert finding.verdict is Verdict.UNVERIFIED
+    assert finding.verdict is wanted
 
 
 @pytest.mark.parametrize("command, output", [
