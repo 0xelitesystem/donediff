@@ -628,11 +628,11 @@ class Timeline:
             first = min(config_keys)
             changes.extend((k + (1,), _shell_edit(e, WORK_TREE)) for k, e in shells
                            if k > first and _calls_git(e.command, e.run_shell))
-        # A ruff run read as writing nothing (by its flags, or a lone `--no-fix` by its printed
-        # report) trusts the program it starts: after the session wrote one that may answer in
-        # its place, the run wrote the tree, for every earlier run (_planted_ruff_runs). Its own
-        # claim is read by the plant rule.
-        changes.extend(_planted_ruff_runs(shells, changes))
+        # A check run read as writing nothing (a plain check of _WRITES_NOTHING, a ruff run by its
+        # flags or its printed report) trusts the program it starts: after the session wrote or
+        # defined one that may answer in its place, the run wrote the tree, for every earlier run
+        # (_planted_check_runs). Its own claim is read by the plant rule.
+        changes.extend(_planted_check_runs(shells, changes))
         for items in per_kind.values():
             items.sort(key=lambda pair: pair[0])
         self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
@@ -5431,38 +5431,43 @@ def _ruff_fixed_in_run(event: Event) -> bool:
     return False
 
 
-def _starts_ruff(event: Event) -> bool:
-    """True for a call with a stage that starts ruff: by its name or path, through a launcher
-    (_ruff_check_args), or as `python -m ruff` (_program_and_args)."""
+def _trusted_checks(event: Event) -> set[str]:
+    """The programs a call starts in a stage read as writing nothing: a plain check
+    (_plain_check_stage: a program on _WRITES_NOTHING, every word on the check-shape table), or
+    ruff by its name or path, through a launcher (_ruff_check_args) or as `python -m ruff`. Each
+    is named by the program it starts (_program_and_args: `python -m mypy` starts mypy)."""
+    found: set[str] = set()
     if not event.command:
-        return False
+        return found
     for statement in (st for sh in _readings(event.run_shell)
                       for st in split_statements(event.command, sh)):
-        for stage in (s for s in statement.stages if s):
-            if _ruff_check_args(stage.strip()) is not None:
-                return True
+        for stage in (s.strip() for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
-            if words and _program_and_args(words[0].lower(), words[1:])[0] == "ruff":
-                return True
-    return False
+            head = _program_and_args(words[0].lower(), words[1:])[0] if words else ""
+            if _ruff_check_args(stage) is not None or head == "ruff":
+                found.add("ruff")
+            elif head and _plain_check_stage(stage, event.run_shell):
+                found.add(head)
+    return found
 
 
-def _planted_ruff_runs(shells: list, changes: list) -> list:
-    """(its key, a whole-tree edit) for each call that starts ruff
-    (_starts_ruff) after the session wrote or defined something that may answer in its place:
-    the plant rule's reading (_plants, _defines, _call_plants) of the programs, paths and modules
-    those calls start, `ruff` and the module `ruff` always among them. One pass over the
+def _planted_check_runs(shells: list, changes: list) -> list:
+    """(its key, a whole-tree edit) for each call with a check read as writing nothing
+    (_trusted_checks) after the session wrote or defined something that may answer in place of
+    a program such a call starts: the plant rule's reading (_plants, _defines, _call_plants) of
+    the programs, paths and modules those calls start, each trusted check's own program among
+    the names and the modules (a `mypy.py` that `python -m mypy` imports). One pass over the
     session's changes and calls."""
-    runs = [(key, event) for key, event in shells if _starts_ruff(event)]
+    runs = [(key, event, checks) for key, event in shells if (checks := _trusted_checks(event))]
     if not runs:
         return []
-    names, paths, modules = {"ruff"}, set(), {"ruff"}
-    for _, event in runs:
+    names, paths, modules = set(), set(), set()
+    for _, event, checks in runs:
         words, mods = checkshape.programs(event.command, event.run_shell)
-        names |= {checkshape.program_name(w) for w in words}
+        names |= checks | {checkshape.program_name(w) for w in words}
         paths |= {re.sub(r"^(?:\./)+", "", w.replace("\\", "/").lower())
                   for w in words if "/" in w or "\\" in w}
-        modules |= {m.lower() for m in mods}
+        modules |= checks | {m.lower() for m in mods}
     found = [key for key, change in changes
              if _plants(change.file_path, names, paths, sorted(modules))]
     found += [key for key, event in shells
@@ -5471,7 +5476,7 @@ def _planted_ruff_runs(shells: list, changes: list) -> list:
     if not found:
         return []
     first = min(found)
-    return [(key, _shell_edit(event, WORK_TREE)) for key, event in runs if key > first]
+    return [(key, _shell_edit(event, WORK_TREE)) for key, event, _ in runs if key > first]
 
 
 def _dry_run_fixes(command: str, shell: str | None) -> bool:
