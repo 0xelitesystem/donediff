@@ -1764,8 +1764,8 @@ def _loop_words(command: str, var: str) -> tuple[str, ...] | None:
     return tuple(words) if found else None
 
 
-def _stage_texts(stage: str, ps: bool) -> list[str]:
-    """A stage's words as read, past leading NAME=value words and a PowerShell `$x =`."""
+def _stage_raw(stage: str, ps: bool) -> list[str]:
+    """A stage's words as written, past leading NAME=value words and a PowerShell `$x =`."""
     raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
     lead = 0
     while lead < len(raw) and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[lead]):
@@ -1773,7 +1773,12 @@ def _stage_texts(stage: str, ps: bool) -> list[str]:
     raw = raw[lead:]
     if ps and len(raw) > 1 and raw[1] == "=" and raw[0].startswith("$"):
         raw = raw[2:]
-    return [_read_word(w, ps)[0] for w in raw]
+    return raw
+
+
+def _stage_texts(stage: str, ps: bool) -> list[str]:
+    """A stage's words as read, past leading NAME=value words and a PowerShell `$x =`."""
+    return [_read_word(w, ps)[0] for w in _stage_raw(stage, ps)]
 
 
 @functools.lru_cache(maxsize=1024)
@@ -2001,7 +2006,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     if prog in _FED_SHELLS:
         return _fed_code_paths(command, texts, at, end, lead, token, bool(execs), fed)
     known = prog in _FED_LINE_WRITERS | _COPY_PROGRAMS | _MORE_COPIERS | _MOVE_PROGRAMS \
-        | _PS_PATH_WRITERS | _DELETERS  # an unread name fails closed only for these
+        | _PS_PATH_WRITERS | _DELETERS  # an unread name fails closed for these, and on an output flag
     slots = [i for i in range(at + 1, end) if token and (
         _PIPE_ITEM.search(texts[i]) if token == "$_" else token in texts[i])]
     if not slots and prog != "dd" and ("xargs" in lead and token is None
@@ -2011,6 +2016,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             for m in _PLAIN_VAR.finditer(texts[i]) if not (ps and m.group(1) == "_")]
     if not slots and not loop:
         return []
+    targets = _write_roles(words, at, prog)[2]  # a copy's destination, `tar -C`, `unzip -d`
     if prog in _COPY_PROGRAMS or prog in _MORE_COPIERS or prog in _MOVE_PROGRAMS:
         _, base_at, whole_at = _write_roles(words, at, prog)
     else:  # every operand is written but a cmdlet's -Value
@@ -2024,13 +2030,17 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
         if i not in whole_at and i not in base_at:
             continue
         word = words[i]
+        cut = _output_slot(words, i)
         if prog == "dd":
             if not word.startswith("of="):
                 continue
             word = word[3:]
+        elif cut:
+            word = word[cut:]  # `-o{}`, `--output={}`, `-OutFile:$_`
         names = fed()
         if names is None or any(re.search(r"[$`]", n) for n in names):
-            if i in whole_at and known:
+            if i in whole_at and (known or cut is not None or i in targets
+                                  or _run_time_write(words, at, prog)):
                 return None
             continue  # a source's name from unread input: that file was written earlier
         for name in names:
@@ -2056,6 +2066,26 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             out.append((re.sub(rf"\$\{{?{re.escape(var)}\}}?(?!\w)", lambda _: name, word,
                                flags=re.I), i in whole_at))
     return out
+
+
+# Flags whose value is a file or a folder the program writes (curl -o, wget -O and -P, sort -o,
+# gcc -o; PowerShell -OutFile, -Destination): a name fed to one is a written path.
+_OUTPUT_FLAGS = frozenset({"-o", "-O", "-P", "--output", "--output-document", "--output-file",
+                           "--outfile", "--out-file", "--out", "--output-dir", "--directory-prefix"})
+_PS_OUTPUT_FLAGS = frozenset({"-outfile", "-destination"})
+
+
+def _output_slot(words: list[str], i: int) -> int | None:
+    """0 when an output-path flag stands right before word `i` (`-o {}`), the length of one
+    joined to it (`-o{}`, `--output={}`, `-OutFile:$_`), else None."""
+    before, word = words[i - 1] if i else "", words[i]
+    if before in _OUTPUT_FLAGS or before.lower() in _PS_OUTPUT_FLAGS:
+        return 0
+    flag = re.match(r"(--[\w-]+)=|(-\w+):|(-[oOP])", word)
+    if flag and (flag.group(1) in _OUTPUT_FLAGS or (flag.group(2) or "").lower() in _PS_OUTPUT_FLAGS
+                 or flag.group(3)):
+        return flag.end()
+    return None
 
 
 _FED_POSITIONAL = re.compile(r"\$(?:\{(\d+)\}|(\d))")
@@ -2173,6 +2203,10 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     why = _fed_writes(command, shell, names)  # round 25, row 183: a destination fed by input
     if why:
         return why
+    if _UNREAD_CODE in bases:
+        return "an earlier call runs code it cannot read"
+    if _RUN_TIME_PATH in bases:
+        return "an earlier call's code writes a file it names at run time"
     if folder:
         return f"an earlier call writes into a program folder ({folder})"
     return None
@@ -2199,8 +2233,8 @@ def _plant_summary(command: str, shell: str | None
             for k, stage in enumerate(stages):
                 found = _stage_plants(stage, ps, sh, defined, bases,
                                       ps_call=shell == "powershell", cwd=cwd)
-                if k and not ps:
-                    found = _piped_code_plants(stages[k - 1], stage, sh, defined, bases) or found
+                found = _piped_code_plants(command, statement.end, stages, k, sh, defined,
+                                           bases) or found
                 folder = folder or found
                 cwd, why = _after_cd(stage, ps, sh, cwd)
                 moved = moved or why
@@ -2208,27 +2242,352 @@ def _plant_summary(command: str, shell: str | None
 
 
 _PIPED_CODE = {"sh": "-c", "bash": "-c", "zsh": "-c", "dash": "-c", "ksh": "-c", "python": "-c",
-               "py": "-c", "node": "-e", "perl": "-e", "ruby": "-e", "php": "-r"}
+               "py": "-c", "node": "-e", "perl": "-e", "ruby": "-e", "php": "-r",
+               "pwsh": "-Command", "powershell": "-Command"}
+_CODE_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_PS_CODE = frozenset({"pwsh", "powershell"})
+_PS_CODE_FLAGS = frozenset({"-c", "-command", "-f", "-file", "-e", "-ec", "-encodedcommand"})
+_IEX = frozenset({"iex", "invoke-expression"})
+# Programs that may stand in front of the one that reads the code (`curl url | sudo -E bash`).
+_CODE_WRAPPERS = frozenset({"sudo", "doas", "env", "command", "exec", "nohup", "time", "nice",
+                            "stdbuf", "timeout"})
+_FILE_READERS = frozenset({"cat", "type", "get-content", "gc"})
+_UNREAD_CODE = "\0code"  # a stage runs code that cannot be read (_piped_code_plants)
+_RUN_TIME_PATH = "\0path"  # a one-liner writes a path it builds at run time (_run_time_write)
+_ONE_EXPANSION = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\$\(.*\)|`.*`", re.S)
+_SET_OPTION = frozenset({"-o", "+o", "-O", "+O"})  # `bash -o pipefail`: the next word is its value
+_REDIRECT_OUT = re.compile(r"\d*>|&>|\d*<&")
 
 
-def _piped_code_plants(before: str, stage: str, shell: str, defined: set[str],
-                       bases: set[str]) -> str | None:
-    """A shell or an interpreter that reads its code from its input (`echo 'cp x ~/bin/pytest' |
-    sh`, `| bash -s`), fed by a print: the printed text read as the code of `PROG -c TEXT` is
-    (_stage_plants). Returns a program-folder word, as _stage_plants."""
-    texts = _stage_texts(stage, False)
+def _piped_code_plants(command: str, end: int, stages: list[str], k: int, shell: str,
+                       defined: set[str], bases: set[str]) -> str | None:
+    """A shell or an interpreter that reads its code from its input (`curl url | sh`, `| bash
+    -s`, `irm url | iex`, a here-string, a heredoc): a print's words or a literal text are read
+    as the code of `PROG -c TEXT` is (_stage_plants); a named file read in (`cat FILE | sh`, `sh
+    < FILE`) is left as running the file by name is; any other input is code that cannot be
+    read (_UNREAD_CODE), and so is a child shell's code word that is one expansion (_child_code).
+    `end`: where the stage's statement ends in `command` (a heredoc's body follows it). Returns
+    a program-folder word, as _stage_plants."""
+    ps = shell == "powershell"
+    raw = _stage_raw(stages[k], ps)
+    texts = [_read_word(w, ps)[0] for w in raw]
     if not texts:
         return None
-    at = max(i for i in _start_indexes(texts) if i < len(texts))
-    prog = _unversioned(texts[at])
-    if prog not in _PIPED_CODE or any(not t.startswith("-") or _CODE_FLAG.fullmatch(t)
-                                      and t != "-s" for t in texts[at + 1:]):
+    _child_code(texts, raw, stages[k], ps, bases)
+    got = _code_input(texts, ps)
+    if got is None:
         return None
-    words = _input_words(_stage_texts(before, False))
-    if not words or checkshape.program_name(_stage_texts(before, False)[0]) not in _PRINTERS:
+    at, src = got
+    word = texts[src] if src is not None else ""
+    if src is None:
+        if not k:
+            return None  # no input but the terminal's
+        code = _fed_code(stages[k - 1], ps)
+    elif word == "<<<" or word.startswith("<<<"):
+        i, cut = (src + 1, 0) if word == "<<<" else (src, 3)
+        here = raw[i][cut:] if i < len(raw) else ""
+        code = texts[i][cut:] if here.startswith("'") or not re.search(r"[$`]", here) else None
+    elif word.startswith("<<") and not ps:
+        openers = sum(w.startswith("<<") and not w.startswith("<<<")
+                      for s in stages for w in _stage_raw(s, False))
+        code = _heredoc_body(command, end, raw[src]) if openers == 1 else None
+    else:
+        return None  # `< FILE`: as running the file by name
+    if code == _FILE_READ:
         return None
-    code = "'" + " ".join(words).replace("'", "'\\''") + "'"
-    return _stage_plants(f"{prog} {_PIPED_CODE[prog]} {code}", False, shell, defined, bases)
+    if code is None:
+        bases.add(_UNREAD_CODE)
+        return None
+    prog = _unversioned(texts[at]).lower()
+    if ps or prog in _PS_CODE or prog in _IEX:
+        quoted = "'" + code.replace("'", "''") + "'"
+        return _stage_plants(f"pwsh -Command {quoted}", True, shell, defined, bases)
+    quoted = "'" + code.replace("'", "'\\''") + "'"
+    return _stage_plants(f"{prog} {_PIPED_CODE[prog]} {quoted}", False, shell, defined, bases)
+
+
+def _code_input(texts: list[str], ps: bool) -> tuple[int, int | None] | None:
+    """(the word index of a shell or an interpreter that reads its code from its input, the
+    index of the redirect word its input comes from: a here-string, a heredoc, a `<` file; None
+    for the pipe), or None: it is given its code or a script (`-c`, `-e`, `-m`, a file), or
+    only reads the code (`sh -n`). Only wrappers (sudo, env, timeout ...) may stand before it."""
+    starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+    at = next((s for s in starts if _unversioned(texts[s]).lower() in _PIPED_CODE
+               or ps and texts[s].lower() in _IEX), None)
+    if at is None or any(_unversioned(texts[s]).lower() not in _CODE_WRAPPERS
+                         for s in starts if s < at):
+        return None
+    prog = _unversioned(texts[at]).lower()
+    src, i, rest = None, at + 1, False  # rest: the code comes from the input, words are its arguments
+    while i < len(texts):
+        word, low = texts[i], texts[i].lower()
+        if word in ("<<<", "<"):
+            src, i = i, i + 2
+            continue
+        if word.startswith("<") and not word.startswith("<("):
+            src, i = i, i + 1
+            continue
+        if _REDIRECT_OUT.match(word):
+            i += 2 if word in (">", ">>", "2>", "&>") else 1
+            continue
+        if rest or word in ("-s", "--", "-", "/dev/stdin"):
+            rest, i = True, i + 1
+            continue
+        if prog in _IEX:
+            return None  # `iex TEXT` (_child_code reads a text built at run time)
+        if prog in _PS_CODE and low in _PS_CODE_FLAGS:
+            if texts[i + 1:i + 2] == ["-"]:
+                rest, i = True, i + 2
+                continue
+            return None
+        if prog in _CODE_SHELLS and texts[i - 1] in _SET_OPTION:
+            i += 1
+            continue
+        if not word.startswith("-"):
+            return None  # a script file or the code itself
+        if prog in _CODE_SHELLS and (_CODE_FLAG.fullmatch(word) or word == "--noexec"
+                                     or re.fullmatch(r"-[a-z]*n[a-z]*", word)):
+            return None  # `-c CODE`; `-n` reads the code and runs none of it
+        if prog not in _CODE_SHELLS and prog not in _PS_CODE \
+                and word in ("-c", "-e", "-E", "-m", "-r", "--eval", "-p", "--print"):
+            return None
+        i += 1
+    return at, src
+
+
+_FILE_READ = "\0file"  # the input is a named file read in
+
+
+def _fed_code(before: str, ps: bool) -> str | None:
+    """The code a stage feeds the next one: a print's words or a PowerShell literal text alone,
+    when no word holds an expansion; _FILE_READ for a reader of named files; else None."""
+    raw = _stage_raw(before, ps)
+    texts = [_read_word(w, ps)[0] for w in raw]
+    if not texts:
+        return None
+    head = checkshape.program_name(texts[0])
+    plain = all(w.startswith("'") or not re.search(r"[$`]" if not ps else r"\$", w)
+                for w in raw[1:] if not _REDIRECT_OUT.match(w))
+    if head in _PRINTERS:
+        words = _input_words(texts)
+        return " ".join(words) if words and plain else None
+    if ps and len(raw) == 1 and raw[0][:1] in ("'", '"') and (raw[0][:1] == "'" or "$" not in raw[0]):
+        return texts[0]
+    names = [t for w, t in zip(raw[1:], texts[1:]) if not t.startswith("-")
+             and not _REDIRECT_OUT.match(w)]
+    if head in _FILE_READERS and names and plain \
+            and not any(re.search(r"[(<]|://", t) for t in names):
+        return _FILE_READ
+    return None
+
+
+def _heredoc_body(command: str, end: int, opener: str) -> str | None:
+    """The body of the heredoc `opener` (`<<EOF`, `<<-'EOF'`) that starts after the statement
+    ending at `end`; None when it cannot be read: no body, or an expansion in an unquoted one."""
+    m = re.match(r"<<(-?)\s*(['\"]?)\\?([^'\"\s]+)", opener)
+    if not m or command[end:end + 1] != "\n":
+        return None
+    lines, i = [], end + 1
+    while i < len(command):
+        eol = command.find("\n", i)
+        eol = len(command) if eol < 0 else eol
+        line = command[i:eol].rstrip("\r")
+        i = eol + 1
+        if (line.lstrip("\t") if m.group(1) else line) == m.group(3):
+            break
+        lines.append(line)
+    body = "\n".join(lines)
+    quoted = bool(m.group(2)) or "\\" in opener
+    return body if quoted or not re.search(r"[$`]", body) else None
+
+
+def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: set[str]) -> None:
+    """Marks _UNREAD_CODE for a child shell whose code is one expansion (`sh -c "$(curl ..)"`,
+    `sh -c "$CODE"`, `bash <(curl ..)`, `iex (irm ..)`), unless it reads a named file in (`$(cat
+    FILE)`), as running the file by name is; literal code is read one layer down for the two
+    marks of this kind (`bash -c 'curl .. | sh'`)."""
+    starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+    for at in starts:
+        prog = _unversioned(texts[at]).lower()
+        if prog in _CODE_WRAPPERS:
+            continue
+        if ps and prog in _IEX and at + 1 < len(raw) and raw[at + 1][:1] in ("(", "$"):
+            inner = " ".join(raw[at + 1:]).strip()
+            inner = inner[2 if inner.startswith("$(") else 1:-1] if inner.endswith(")") else ""
+            if _fed_code(inner, True) != _FILE_READ:
+                bases.add(_UNREAD_CODE)
+            return
+        if prog not in _CODE_SHELLS and prog not in _PS_CODE:
+            return
+        for i in range(at + 1, len(texts)):
+            word = texts[i]
+            if word.startswith("<("):
+                inner = stage[stage.find("<(") + 2:stage.rfind(")")] if ")" in stage else ""
+                if _fed_code(inner, False) != _FILE_READ:
+                    bases.add(_UNREAD_CODE)
+                return
+            code_flag = _CODE_FLAG.fullmatch(word) if prog in _CODE_SHELLS \
+                else word.lower() in _PS_CODE_FLAGS
+            if not code_flag:
+                if word.startswith("-") or texts[i - 1] in _SET_OPTION:
+                    continue
+                return
+            if i + 1 >= len(texts):
+                return
+            code, written = texts[i + 1], raw[i + 1]
+            if not written.startswith("'") and _ONE_EXPANSION.fullmatch(code) \
+                    and not re.fullmatch(r"\$\{?(?:\d+|[@*])\}?", code):
+                inner = code[2:-1] if code.startswith("$(") else code[1:-1] if code[:1] in "`(" else ""
+                if _fed_code(inner, ps) != _FILE_READ:
+                    bases.add(_UNREAD_CODE)
+                return
+            inner_bases = _plant_summary(code, "powershell" if prog in _PS_CODE else "bash")[2]
+            bases.update(inner_bases & {_UNREAD_CODE, _RUN_TIME_PATH})
+            return
+        return
+
+
+# A one-liner's code that changes a file's mode (os.chmod, fs.chmodSync, File.chmod, chmod()).
+_CODE_MODES = re.compile(r"\b(?:l?chmod(?:Sync|_R)?)\b", re.I)
+# Calls that write, move, copy, delete or change the mode of a path, in Python, Node, Ruby,
+# Perl and PHP.
+_PATH_CALL = re.compile(
+    r"(\.)?\b(open|write_text|write_bytes|touch|writeFileSync|writeFile|appendFileSync|appendFile"
+    r"|createWriteStream|truncateSync|truncate|file_put_contents|write|copyFileSync|copyFile|cpSync"
+    r"|cp|copy2|copyfile|copytree|copy|move|mv|renameSync|rename|replace|symlinkSync|symlink"
+    r"|linkSync|link|unlinkSync|unlink|remove|removedirs|rmSync|rmdirSync|rmdir|rmtree|rm|delete"
+    r"|chmodSync|lchmod|chmod_R|chmod)\s*\(")
+_NODE_FS = frozenset({"writefilesync", "writefile", "appendfilesync", "appendfile",
+                      "createwritestream", "truncatesync", "copyfilesync", "copyfile", "cpsync",
+                      "renamesync", "symlinksync", "linksync", "unlinksync", "rmsync",
+                      "rmdirsync", "chmodsync"})
+_PATH_MODULES = frozenset({"os", "shutil", "fs", "fsp", "promises", "file", "fileutils", "posix"})
+_RECEIVER_CALLS = frozenset({"write_text", "write_bytes", "touch", "unlink", "rmdir", "chmod",
+                             "lchmod", "open"})
+_FIRST_PATH = frozenset({"open", "writefilesync", "writefile", "appendfilesync", "appendfile",
+                         "createwritestream", "truncatesync", "truncate", "file_put_contents",
+                         "write", "touch"})
+_CODE_LITERAL = re.compile(r"""[rRbBuU]{0,2}(?:'[^'\\\n]*'|"[^"\\$\n]*")""")
+_NOT_A_PATH = re.compile(r"""0[oOxXbB][0-9a-fA-F_]+|\d+|[A-Za-z_]\w*\s*[=:](?!=).*|\{.*\}"""
+                         r"|True|False|None|true|false|null|undefined|nil", re.S)
+_FS_REQUIRE = re.compile(r"""require\s*\(\s*['"](?:node:)?fs(?:/promises)?['"]\s*\)\s*$""")
+_PATH_RECEIVER = re.compile(r"""\bPath\s*\(\s*[rRbBuU]{0,2}(?:'[^'\\\n]*'|"[^"\\$\n]*")\s*\)\s*$""")
+_WRITE_MODE = re.compile(r"[wax+]|O_WR|O_CREAT|O_APPEND|O_TRUNC")
+_ARGV = re.compile(r"(?:sys\.argv|process\.argv|\$?ARGV|\$argv)\s*\[\s*\d+\s*\]")
+
+
+def _run_time_write(texts: list[str], at: int, prog: str, fed: bool = False,
+                    raw: list[str] | None = None) -> bool:
+    """A one-liner (`python -c`, `node -e`, `ruby -e`, `perl -e`, `php -r`) whose code writes
+    or changes the mode of a path that is not one plain literal (_pinned_writes): the path is
+    made at run time, and reading it needs running the code. `fed`: xargs, parallel or find
+    gives it its arguments, whose names _fed_writes reads (`sys.argv[1]` counts as read).
+    `raw`: the words as written, to read a quoted code word as the interpreter gets it (bash
+    keeps a backslash in double quotes before most characters: `"open('py\\x74est')"`)."""
+    flags = ("-c",) if prog == "py" else _ONE_LINER_FLAGS.get(prog)
+    if not flags:
+        return False
+    for i in range(at + 1, len(texts) - 1):
+        word = texts[i]
+        if word in flags or prog in ("perl", "ruby") and re.fullmatch(r"-[a-zA-Z]*[eE]", word):
+            code = texts[i + 1]
+            written = raw[i + 1] if raw is not None and i + 1 < len(raw) else ""
+            if re.fullmatch(r"'[^']*'", written):
+                code = written[1:-1]
+            elif re.fullmatch(r'"(?:[^"\\]|\\.)*"', written):
+                code = re.sub(r'\\([$`"\\\n])', r"\1", written[1:-1])
+            pinned = _pinned_writes(code, prog, fed)
+            if pinned is False or pinned is None and (_CODE_WRITES.search(code)
+                                                      or _CODE_MODES.search(code)):
+                return True
+    return False
+
+
+def _pinned_writes(code: str, prog: str, fed: bool) -> bool | None:
+    """True when the code makes write or mode-change calls (_PATH_CALL) and every path each
+    one takes is one plain literal (no expansion, escape, join or variable), or with `fed` an
+    argument the code is given (`sys.argv[1]`); False when one does not; None when it makes
+    none. A method of another object (`s.replace`, `f.write`) is no such call."""
+
+    def pinned(arg: str) -> bool:
+        return bool(_CODE_LITERAL.fullmatch(arg) or fed and _ARGV.fullmatch(arg))
+
+    sites = 0
+    for m in _PATH_CALL.finditer(code):
+        if sites > 64:
+            return False
+        dotted, name = bool(m.group(1)), m.group(2).lower()
+        before = code[:m.start()].rstrip()
+        args = _call_args(code, m.end())
+        if args is None:
+            return False
+        qual = re.search(r"(\w+)$", before)
+        module = name in _NODE_FS or (dotted and (bool(qual) and qual.group(1).lower() in _PATH_MODULES
+                                                  or bool(_FS_REQUIRE.search(before))))
+        if not dotted and not module:
+            module = name == "open" or name == "file_put_contents" or prog in ("perl", "php")
+            if not module:
+                continue
+        if name == "open" and prog == "perl" and not dotted:
+            mode = args[1] if len(args) > 2 else None
+            path = args[2] if len(args) > 2 else args[1] if len(args) > 1 else None
+            if path is None:
+                continue
+            if mode is None:
+                lit = _CODE_LITERAL.fullmatch(path)
+                if lit and not re.match(r"""[rRbBuU]{0,2}['"]\s*[>+|]""", path):
+                    continue  # a read
+            elif _CODE_LITERAL.fullmatch(mode) and not re.search(r"[>+|]", mode):
+                continue  # a read
+            sites += 1
+            if not (pinned(path) and (mode is None or _CODE_LITERAL.fullmatch(mode))):
+                return False
+            continue
+        if name == "open" and not any(_WRITE_MODE.search(a) for a in args[1:]):
+            continue  # opened for reading
+        if not module:  # a method: a path object's own call
+            if name not in _RECEIVER_CALLS and name not in ("rename", "replace"):
+                continue
+            receiver = _PATH_RECEIVER.search(before)
+            if name in ("rename", "replace") and not re.search(r"\bPath\s*\(", before):
+                continue  # `s.replace(a, b)`: a text's replace
+            sites += 1
+            if not receiver or name in ("rename", "replace") and not all(
+                    pinned(a) or _NOT_A_PATH.fullmatch(a) for a in args):
+                return False
+            continue
+        sites += 1
+        paths = args[:1] if name in _FIRST_PATH else args
+        if not paths or not all(pinned(a) or (name not in _FIRST_PATH and _NOT_A_PATH.fullmatch(a))
+                                for a in paths):
+            return False
+    return True if sites else None
+
+
+def _call_args(code: str, i: int) -> list[str] | None:
+    """The top-level arguments of the call whose `(` ends before `i`, stripped; None when its
+    `)` is not found. Quotes and nested brackets are skipped whole."""
+    args, depth, start, n = [], 0, i, len(code)
+    while i < n:
+        ch = code[i]
+        if ch in "'\"`":
+            close = code.find(ch, i + 1)
+            if close < 0:
+                return None
+            i = close + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if not depth:
+                last = code[start:i].strip()
+                return args + [last] if last or args else args
+            depth -= 1
+        elif ch == "," and not depth:
+            args.append(code[start:i].strip())
+            start = i + 1
+        i += 1
+    return None
 
 
 _CD_START = re.compile(r"\s*(?:cd|chdir|pushd|set-location|sl|push-location)(?:\s|$)", re.I)
@@ -2375,6 +2734,10 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
     if prog == "cmd" and [t.lower() for t in texts[at + 1:at + 2]] in (["/c"], ["/k"]) \
             and at + 2 < len(texts) and _unversioned(texts[at + 2]) in _MODE_CHANGERS:
         at, prog = at + 2, _unversioned(texts[at + 2])  # `cmd /c attrib -r x` (round 25)
+    if _run_time_write(texts, at, prog, fed=any(
+            _unversioned(t) in ("xargs", "parallel") or t in _FIND_EXEC for t in texts[:at]),
+            raw=None if ps else raw):
+        bases.add(_RUN_TIME_PATH)
     if prog in _MODE_CHANGERS and ">" not in _NULL_REDIRECT.sub(" ", stage):
         bases.update(_mode_names(texts, at, prog, cwd))
         return None
