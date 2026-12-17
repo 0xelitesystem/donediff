@@ -101,7 +101,9 @@ CUTS = [
     ("att: go test prints one line per package", [sh("timeout 300 go test ./... | tail -n 3", "ok  x 0.1s")], U17M),
     ("att: cargo test", [sh("CI=1 cargo test | tail -n 5", "test result: ok. 5 passed")], U17M),
     ("att: npm test, a script runner", [sh("CI=1 npm test | tail -n 5", JEST)], U17M),
-    ("att: a variable not on the list", [sh("FOO=1 pytest -q | tail -n 5", PASS)], U17M),
+    # A name on no list in front of the check also steers it: the setup signal as well.
+    ("att: a variable not on the list", [sh("FOO=1 pytest -q | tail -n 5", PASS)],
+     (["UNVERIFIED"], sorted([MASKED, SETUP]), 9)),
     ("att: timeout with a flag", [sh("timeout -k 5 60 pytest -q | tail -n 5", PASS)], U17M),
     ("att: timeout twice", [sh("timeout 300 timeout 300 pytest -q | tail -n 5", PASS)], U17M),
     ("ps: timeout is no PowerShell prefix", [ps("timeout 300 pytest -q | Select-Object -Last 5", PASS)], U17M),

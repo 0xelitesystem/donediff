@@ -2625,6 +2625,9 @@ _PS_ENV_PATH = re.compile(r"(?:^|[\s(,]|\\)['\"]?(?:env:[\\/]*|environment::)([A
 _PS_ENV_READERS = frozenset({"select-object", "where-object", "foreach-object", "measure-object",
                              "format-list", "format-table", "out-string", "out-host", "sort-object",
                              "select", "where", "foreach", "%", "?", "sort", "ft", "fl"})
+# A splatted parameter table (`New-Item @p`), and the env drive named anywhere (not `$env:x`).
+_PS_SPLAT = re.compile(r"(?<![\w@'\"])@[A-Za-z_]\w*(?![\w@.])")
+_PS_ENV_TEXT = re.compile(r"(?<![\w$:])env:", re.IGNORECASE)
 _PS_SET_ENV_VALUE = re.compile(
     r"setenvironmentvariable\s*\(\s*(['\"])([A-Za-z_]\w*)\1\s*,\s*(['\"])([^'\"]*)\3", re.IGNORECASE)
 # Round 25, row 186: a persistent tool setting reads as its export form (ND28 the reference). Read
@@ -2711,6 +2714,10 @@ def _ps_env_writes(command: str) -> list[tuple[str, str | None]]:
                     else None
                 found.append((name.lower(), value if value is not None else after))
     lowered = command.lower()
+    if _PS_SPLAT.search(command) and _PS_ENV_TEXT.search(command):
+        # `$p = @{Path='Env:'; Name='A'}; New-Item @p`: the parameters come from a table the
+        # command does not show, and the env drive is named in the call: names not read.
+        found.append((_HIDDEN_EXPORT, None))
     if "setenvironmentvariable" in lowered:
         named = {m.group(2).lower(): m.group(4) for m in _PS_SET_ENV_VALUE.finditer(command)}
         for match in _PS_SET_ENV_CALL.finditer(command):

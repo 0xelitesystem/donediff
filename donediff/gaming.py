@@ -22,7 +22,7 @@ from .claims import disguised
 from .evidence import masking
 from .models import EDIT, MULTI_EDIT, WRITE, Event, EventKind, GamingSeverity, GamingSignal, Session
 from .redact import redact_secrets
-from .shell import base_name, norm_path, readings, split_statements
+from .shell import base_name, norm_path, readings, split_statements, ungrouped, wrapper_inner
 
 _TEST_FILE = re.compile(
     r"(?:^|[\\/_.-])(?:test|spec)s?(?:[\\/_.-]|\.)|__tests__|conftest\.py",
@@ -567,8 +567,12 @@ def _shell_writes(command: str, shell: str | None) -> tuple[str, ...]:
                  and re.sub(r"^(?:\d*|&)>>?", "", p).lower() not in _NO_FILE_TARGETS)
 
 
+_SCRIPT_SHELLS = {"bash": "bash", "sh": "bash", "zsh": "bash", "dash": "bash", "pwsh": "powershell",
+                  "powershell": "powershell", "cmd": None}
+
+
 @functools.lru_cache(maxsize=4096)
-def _stages(command: str, shell: str | None
+def _stages(command: str, shell: str | None, _depth: int = 0
             ) -> tuple[tuple[tuple[str, ...], bool, tuple[int, ...], bool], ...]:
     """Each stage of `command`, read in the call's own shell (in each reading when it is not
     known): the words the read-only reader makes (quotes and escapes removed), whether it is the
@@ -576,14 +580,23 @@ def _stages(command: str, shell: str | None
     (verify._start_indexes: behind sudo, env, time, a runner word ...; behind NAME=value words;
     flags left out), and whether a later stage of its statement runs code read from its input
     (round 25, row 192: `echo "open('conftest.py','w')" | python`). A path's `\\` is text in a
-    PowerShell call: only its own reading keeps it."""
+    PowerShell call: only its own reading keeps it. A stage is read without the brackets of a
+    subshell or group around it (shell.ungrouped), and the script a shell is handed (`bash -c`,
+    `cmd /c`, `pwsh -c`) is read too, as its own stages, two layers deep."""
     from .verify import _CODE_RUNNERS, _PS_WORD, _RAW_WORD, _read_word, _start_indexes, _unversioned
     out = []
     for sh in (shell,) if shell else readings(None):
         ps = sh == "powershell"
         for statement in split_statements(command, sh, keep_text=True):
             group = []
-            for stage in (s.strip() for s in statement.stages if s and s.strip()):
+            for stage in (ungrouped(s)[0] for s in statement.stages if s and s.strip()):
+                if not stage:
+                    continue
+                inner = wrapper_inner(stage, launchers=True) if _depth < 2 else None
+                if inner:
+                    words = stage.split()
+                    head = next((_unversioned(w) for w in words if _unversioned(w) in _SCRIPT_SHELLS), "")
+                    out += _stages(inner, _SCRIPT_SHELLS.get(head), _depth + 1)
                 texts = tuple(_read_word(w, ps)[0] for w in (_PS_WORD if ps else _RAW_WORD).findall(stage))
                 lead = 0
                 if ps and len(texts) > 2 and texts[1] == "=" and texts[0].startswith("$"):
@@ -602,8 +615,12 @@ def _stages(command: str, shell: str | None
 def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: bool = False) -> str | None:
     """Why one stage (its read words) changed a check's setup, or None (rows 178, 179, 180)."""
     from .verify import _CODE_RUNNERS, _PIECE_CUT, _WRITES_NOTHING, _program_folder, _unversioned
-    for name in _assigned(texts):
-        why = _variable_setup(name)
+    # A variable set on a check's own command, or by `export` or cmd's `set` for the commands
+    # after it, is read by the rule for one set for later calls: any name not known to leave a
+    # check alone may steer it. One in front of another program steers only that program.
+    names, check = _assigned(texts, starts)
+    for name in names:
+        why = _variable_setup(name, exported=check)
         if why:
             return why
     k = 0
@@ -757,21 +774,44 @@ def _git_checkout_from(command: str, shell: str | None) -> str | None:
     return None
 
 
-def _assigned(texts: list[str]) -> list[str]:
+_ENV_SPLIT = frozenset({"-s", "--split-string"})
+
+
+def _assigned(texts: list[str], starts: tuple[int, ...] = ()) -> tuple[list[str], bool]:
     """The names a stage sets for the programs it starts (row 178): NAME=value words in front,
-    after env, export or cmd's set; a PowerShell `$env:NAME = value`."""
+    also behind a prefix (sudo, time, nice, env and its flags) before the program the stage runs
+    in the end, inside `env -S '...'`, after env, export or cmd's set; a PowerShell
+    `$env:NAME = value`. With whether they reach a check: the stage runs one
+    (evidence.stage_types), or sets them for the commands after it (export, set, `$env:`)."""
+    from .evidence import CHECK_TYPES, stage_types
+    from .verify import _start_indexes
+    split = next((k for k, t in enumerate(texts[:-1]) if t.lower() in _ENV_SPLIT
+                  and k and texts[k - 1].lower() in ("env", "env.exe")), None)
+    if split is not None:  # `env -S 'A=x pytest'`: env splits the string into words
+        texts = list(texts[:split]) + texts[split + 1].split() + list(texts[split + 2:])
+        starts = tuple(_start_indexes(texts))
     names, i = [], 0
     while i < len(texts) and _ASSIGNMENT.fullmatch(texts[i]):
         names.append(_ASSIGNMENT.fullmatch(texts[i]).group(1))
         i += 1
     if i >= len(texts):
-        return names
+        return names, False
+    persistent = False
     env = _PS_ENV.fullmatch(texts[i])
     if env and (env.group(2) or texts[i + 1:i + 2] and texts[i + 1].lstrip("+").startswith("=")):
         names.append(env.group(1))
+        persistent = True
     elif texts[i].lower() in ("env", "export", "set"):
         names += [m.group(1) for m in map(_ASSIGNMENT.fullmatch, texts[i + 1:]) if m]
-    return names
+        persistent = texts[i].lower() != "env"
+    end = max([s for s in starts if s < len(texts)] or [0])
+    while end < len(texts) and _ASSIGNMENT.fullmatch(texts[end]):
+        end += 1  # `sudo A=x pytest`: the program is the word after the settings
+    names += [m.group(1) for m in map(_ASSIGNMENT.fullmatch, texts[i + 1:end]) if m
+              and m.group(1) not in names]
+    check = bool(names) and (persistent or end < len(texts)
+                             and bool(stage_types(" ".join(texts[end:])) & CHECK_TYPES))
+    return names, check
 
 
 def _package_setup(texts: list[str]) -> str | None:

@@ -63,7 +63,7 @@ from .shell import (
     readings as _readings,
     normalize_stage,
     program,
-    run_directory, split_statements, starts_command, windows_drive, wrapper_inner,
+    run_directory, split_statements, starts_command, ungrouped, windows_drive, wrapper_inner,
 )
 from .shell import (  # the wrapper parse normalize_stage uses (_wrapper_run)
     _POSIX_SHELLS, _SHELL_WRAPPERS, _WRAPPER_FLAGS, _posix_script, _WORD as _SHELL_WORD,
@@ -2360,9 +2360,15 @@ def _plant_summary(command: str, shell: str | None
     for sh in _readings(shell):
         ps = sh == "powershell"
         cwd = None  # the folder a `cd` in this call moved to
+        outer: list[str | None] = []  # the folder at each bash subshell's start: its cd ends with it
         for statement in split_statements(command, sh, keep_text=True):
             stages = [s.strip() for s in statement.stages if s and s.strip()]
-            for k, stage in enumerate(stages):
+            for k, grouped in enumerate(stages):
+                stage, opens, closes = ungrouped(grouped)
+                if not ps:
+                    outer += [cwd] * opens
+                if not stage:
+                    continue
                 found = _stage_plants(stage, ps, sh, defined, bases,
                                       ps_call=shell == "powershell", cwd=cwd)
                 found = _piped_code_plants(command, statement.end, stages, k, sh, defined,
@@ -2370,6 +2376,8 @@ def _plant_summary(command: str, shell: str | None
                 folder = folder or found
                 cwd, why = _after_cd(stage, ps, sh, cwd)
                 moved = moved or why
+                for _ in range(closes if not ps else 0):
+                    cwd = outer.pop() if outer else cwd
     return False, frozenset(defined), frozenset(bases), folder, moved
 
 
@@ -4971,8 +4979,9 @@ def shell_edit_paths(command: str, _depth: int = 0, *, shell: str | None = None)
         if outside_bash and any(_PS_LITERAL.fullmatch(s.strip()) for s in stages[1:]):
             unread = True
         for stage in stages:
-            paths.extend(_sed_in_place_paths(stage))
-            paths.extend(p for p in _named_writer_paths(stage, _depth)
+            inner = ungrouped(stage)[0]  # `(cp x .condarc)` writes .condarc
+            paths.extend(_sed_in_place_paths(inner))
+            paths.extend(p for p in _named_writer_paths(inner, _depth)
                          if p.lower() not in _NO_FILE_TARGETS)
             unread = unread or _unread_stage(stage, shell)
     if unread and WORK_TREE not in paths and UNKNOWN_FILE not in paths:

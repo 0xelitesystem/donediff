@@ -568,6 +568,52 @@ def _drop_prefixes(words: list[str]) -> list[str]:
     return words[i:]
 
 
+def _brace_word(text: str) -> bool:
+    """True when `text` starts with a brace expansion word (`{a,b}`, `{1..3}`), not a group."""
+    word = text.split(None, 1)[0] if text.strip() else ""
+    return "}" in word and ("," in word or ".." in word)
+
+
+def ungrouped(stage: str) -> tuple[str, int, int]:
+    """`stage` without the grouping around its commands, and how many subshells it opens at its
+    start and closes at its end. The splitter keeps a subshell's or a group's brackets on the
+    first and last stage inside it (`(cd ~ && cp x .condarc)` splits into `(cd ~` and
+    `cp x .condarc)`; `& { Set-Location ~; Copy-Item x y }` into `{ Set-Location ~` and
+    `Copy-Item x y }`), so a reader of the words would take `(cd` for a program and `.condarc)` or
+    `}` for a path. Dropped: a leading `(` (not `((`, arithmetic), `{` (not a brace expansion
+    word), `!` before a blank, and a trailing `)` or `}` that no bracket in the stage opened
+    (`$(date)` and `${OUT}` stay). Brackets inside quotes are text."""
+    text, opens = stage.strip(), 0
+    while text:
+        if text[0] == "(" and not text.startswith("(("):
+            opens += 1
+            text = text[1:].lstrip()
+        elif text[0] == "{" and not _brace_word(text):
+            text = text[1:].lstrip()
+        elif text[0] == "!" and text[1:2] in (" ", "\t"):
+            text = text[1:].lstrip()
+        else:
+            break
+    count = {"(": 0, ")": 0, "{": 0, "}": 0}
+    quote = ""
+    for ch in text:
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in count:
+            count[ch] += 1
+    closes = 0
+    while text and text[-1] in ")}":
+        ch = text[-1]
+        if count["(" if ch == ")" else "{"] >= count[ch]:
+            break
+        count[ch] -= 1
+        closes += ch == ")"
+        text = text[:-1].rstrip().rstrip(";").rstrip()
+    return text, opens, closes
+
+
 def normalize_stage(stage: str, _depth: int = 0) -> str:
     """The stage with its prefixes dropped and its program reduced to a name.
 
