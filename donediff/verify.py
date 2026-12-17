@@ -60,7 +60,7 @@ from .parser import epoch
 from .redact import redact_secrets
 from .shell import (
     FOLDER_WORDS, base_name, command_words, confined, is_remote_path, named_status, norm_path,
-    readings as _readings,
+    QuotedParts, readings as _readings,
     normalize_stage,
     program,
     run_directory, split_statements, starts_command, ungrouped, windows_drive, wrapper_inner,
@@ -884,8 +884,9 @@ _RAW_GIT = re.compile(r"(?<![\w.\-])git(?:\.exe)?(?![\w.\-/\\])", re.IGNORECASE)
 _RAW_CONFIG = re.compile(r"(?<![\w./\\\-])config(?![\w./\\\-])", re.IGNORECASE)
 _RAW_PART_CUT = re.compile(r"[;&|\n]")
 _RAW_SPLICE = re.compile(r"\$\{?[@*]\}?|''|\"\"|[\\`](?=[A-Za-z])")
-# The quoted parts _blank_quoted blanks, as one pattern: kept as the reading it must give, not run.
+# The quoted parts _blank_quoted blanks, as one pattern, read in one pass by QuotedParts.
 _RAW_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
+_RAW_QUOTED_PARTS = QuotedParts(_RAW_QUOTED)
 # A name the call binds to git (`g=git`, `alias g=git`, a function body `{ git`, Set-Alias).
 _RAW_GIT_BOUND = re.compile(r"(?:=\s*|\{\s*|-value\s+|alias\s+\S+\s+)['\"]?git(?:\.exe)?(?![\w@:.\-])",
                             re.IGNORECASE)
@@ -1028,28 +1029,10 @@ def _raw_views(stage: str, words: list[str], shell: str | None) -> tuple[str, ..
 
 def _blank_quoted(text: str) -> str:
     """The text with each quoted part (`'..'`, or `".."` with backslash escapes) made blanks
-    unless it holds `$(` or a backquote: what `_RAW_QUOTED.sub` gave, in one pass. The pattern
-    started again at every quote inside an unclosed `".."` and ran to the end each time, so a
-    message of many escaped quotes took time with the square of its length. Here the end of a
-    `".."` read from each point is worked out once, from the right."""
-    n = len(text)
-    close = [-1] * (n + 2)  # close[i]: the `"` that ends a `".."` part read from i, or -1
-    for i in range(n - 1, -1, -1):
-        ch = text[i]
-        close[i] = i if ch == '"' else (close[i + 2] if i + 1 < n else -1) if ch == "\\" \
-            else close[i + 1]
-    out, i = [], 0
-    while i < n:
-        ch = text[i]
-        end = text.find("'", i + 1) if ch == "'" else close[i + 1] if ch == '"' else -1
-        if end < 0:
-            out.append(ch)
-            i += 1
-            continue
-        part = text[i:end + 1]
-        out.append(part if "$(" in part or "`" in part else " " * len(part))
-        i = end + 1
-    return "".join(out)
+    unless it holds `$(` or a backquote: what `_RAW_QUOTED.sub` gave, found in one pass
+    (QuotedParts: the pattern alone ran to the end from every quote inside an unclosed `".."`)."""
+    return _RAW_QUOTED_PARTS.sub(
+        lambda m: m.group() if "$(" in m.group() or "`" in m.group() else " " * len(m.group()), text)
 
 
 def _quoted_cuts_blank(text: str) -> str:
@@ -4083,7 +4066,7 @@ _SHELL_WRITE = re.compile(
 )
 # quoted text is an argument, not a redirection (`echo "a > b"`),
 # and -o means "output file" only for these programs (grep -o does not).
-_QUOTED_SPAN = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
+_QUOTED_SPAN = QuotedParts(re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'"))  # read in one pass
 _OUTPUT_FLAG_PROGRAMS = frozenset({
     "curl", "wget", "gcc", "g++", "cc", "clang", "clang++", "go", "pandoc", "tsc",
     "zip", "dotnet", "cargo", "rustc", "javac", "openssl", "ffmpeg", "sort", "uv",

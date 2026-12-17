@@ -65,6 +65,55 @@ _PY_ARG_FLAGS = frozenset({"-X", "-W"})
 _TIMEOUT_ARG_FLAGS = frozenset({"-s", "-k", "--signal", "--kill-after"})
 
 
+class QuotedParts:
+    """The matches of a quoted-part pattern, `'[^']*'` or `"(?:[^"E]|E.)*"` (E the escape, a
+    group round the `".."` body allowed), found in one pass, with `finditer` and `sub` as the
+    pattern gives them. The pattern on its own starts again at every escaped quote inside an
+    unclosed `".."` and runs to the end each time, so a long run of them takes time with the
+    square of its length. Here a `".."` that does not close marks where its body stopped, and a
+    `"` before that point cannot start one either (its body is the same text from the same
+    place); a `'` with no `'` after it marks every later one the same. The pattern is run only
+    on a part known to close (the same match, read over the part alone). `regex` is the
+    pattern itself."""
+
+    def __init__(self, regex: re.Pattern, escape: str = "\\"):
+        self.regex = regex
+        e = re.escape(escape)
+        # the body of a `".."`: plain runs and escaped characters, read once with no way back
+        self._body = re.compile(rf'[^"{e}]*+(?:{e}.[^"{e}]*+)*+', regex.flags & re.DOTALL)
+
+    def finditer(self, text: str):
+        n, pos, dead = len(text), 0, 0  # a `"` before `dead` starts no part
+        single, double = text.find("'"), text.find('"')  # the next of each; -1: none left
+        while pos < n:
+            if 0 <= single < pos:
+                single = text.find("'", pos)
+            if 0 <= double < max(pos, dead):
+                double = text.find('"', max(pos, dead))
+            if single >= 0 and (double < 0 or single < double):
+                i, end = single, text.find("'", single + 1)
+                if end < 0:
+                    single = -1  # no `'` after it, so no later `'` starts a part either
+                    continue
+            elif double >= 0:
+                i, end = double, self._body.match(text, double + 1).end()
+                if end == n or text[end] != '"':
+                    dead = end  # a `"` before here reads the same body on: none closes
+                    continue
+            else:
+                return
+            yield self.regex.match(text, i, end + 1)
+            pos = end + 1
+
+    def sub(self, repl, text: str) -> str:
+        out, last = [], 0
+        for m in self.finditer(text):
+            out += [text[last:m.start()], repl(m) if callable(repl) else m.expand(repl)]
+            last = m.end()
+        out.append(text[last:])
+        return "".join(out)
+
+
 def _heredoc_word(command: str, i: int) -> tuple[str, int] | None:
     """The here-doc delimiter whose word starts at `i`, with quotes and backslashes
     removed (any characters), and the index after the word; None when the reader cannot

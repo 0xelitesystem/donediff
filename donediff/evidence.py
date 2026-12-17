@@ -13,7 +13,9 @@ import bisect
 import re
 
 from .models import ClaimType
-from .shell import command_words, normalize_stage, program, readings, split_statements, wrapper_inner
+from .shell import (
+    QuotedParts, command_words, normalize_stage, program, readings, split_statements, wrapper_inner,
+)
 
 COMMAND_EVIDENCE: dict[ClaimType, re.Pattern] = {
     ClaimType.TESTS_PASS: re.compile(
@@ -700,7 +702,7 @@ _EXIT_IN_TEXT = re.compile(
     r"(?:^|[;{(&|]|\b(?:then|else|do)\b)\s*"
     r"(?:(?:exit|return)\b(?:\s+(?:/b\s+)?([^\s;)}]+))?(?=[\s;)}]|$)|(throw|false)\b)",
     re.IGNORECASE)
-_QUOTED_TEXT = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
+_QUOTED_TEXT = QuotedParts(re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'"))  # read in one pass
 
 
 _STATUS_CODES = frozenset({"$?", "${?}", "$LASTEXITCODE", "${LASTEXITCODE}"})
@@ -2525,7 +2527,7 @@ _PS_KEYWORDS = frozenset({
     "importsystemmodules",
 })
 _PS_CMDLET = re.compile(r"[a-z]+-[a-z0-9]+")
-_PS_QUOTED = re.compile(r"""'[^']*'|"((?:[^"`]|`.)*)\"""", re.S)
+_PS_QUOTED = QuotedParts(re.compile(r"""'[^']*'|"((?:[^"`]|`.)*)\"""", re.S), "`")  # one pass
 _PS_BRACED_NAME = re.compile(r"\$\{[^}]*\}")
 _PS_BRACED_OPEN = re.compile(r"\$\{[^}]*(\}|\Z)")  # as _PS_BRACED_NAME, an unclosed one to the end
 
