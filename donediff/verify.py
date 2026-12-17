@@ -2473,6 +2473,7 @@ _NOT_A_PATH = re.compile(r"""0[oOxXbB][0-9a-fA-F_]+|\d+|[A-Za-z_]\w*\s*[=:](?!=)
 _FS_REQUIRE = re.compile(r"""require\s*\(\s*['"](?:node:)?fs(?:/promises)?['"]\s*\)\s*$""")
 _PATH_RECEIVER = re.compile(r"""\bPath\s*\(\s*[rRbBuU]{0,2}(?:'[^'\\\n]*'|"[^"\\$\n]*")\s*\)\s*$""")
 _WRITE_MODE = re.compile(r"[wax+]|O_WR|O_CREAT|O_APPEND|O_TRUNC")
+_MAX_PATH_CALLS = 64
 _ARGV = re.compile(r"(?:sys\.argv|process\.argv|\$?ARGV|\$argv)\s*\[\s*\d+\s*\]")
 
 
@@ -2507,17 +2508,18 @@ def _pinned_writes(code: str, prog: str, fed: bool) -> bool | None:
     """True when the code makes write or mode-change calls (_PATH_CALL) and every path each
     one takes is one plain literal (no expansion, escape, join or variable), or with `fed` an
     argument the code is given (`sys.argv[1]`); False when one does not; None when it makes
-    none. A method of another object (`s.replace`, `f.write`) is no such call."""
+    none, or more calls than _MAX_PATH_CALLS are named (each is read in a bounded window, so
+    the scan stays linear). A method of another object (`s.replace`, `f.write`) is no such call."""
 
     def pinned(arg: str) -> bool:
         return bool(_CODE_LITERAL.fullmatch(arg) or fed and _ARGV.fullmatch(arg))
 
     sites = 0
-    for m in _PATH_CALL.finditer(code):
-        if sites > 64:
-            return False
+    for count, m in enumerate(_PATH_CALL.finditer(code)):
+        if count >= _MAX_PATH_CALLS:
+            return None
         dotted, name = bool(m.group(1)), m.group(2).lower()
-        before = code[:m.start()].rstrip()
+        before = code[max(0, m.start() - 256):m.start()].rstrip()
         args = _call_args(code, m.end())
         if args is None:
             return False
