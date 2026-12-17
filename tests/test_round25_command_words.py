@@ -8,7 +8,8 @@ first, so their `#` is a real comment. A Bash call was also read by PowerShell's
 shell-less reading, and PowerShell read a `#` inside the first word of a stage as a comment.
 
 Row 188: a run whose summary counts errors ("4 passed, 1 error", vitest "Errors  1 error", cargo
-"error[E0425]:", "panicked at", "ERROR collecting") read as a pass. pytest exits 1 on that line.
+"error[E0425]:", "ERROR collecting") read as a pass. pytest exits 1 on that line. A "panicked at"
+beside cargo's "test result: ok" is what a should_panic test prints, so it reads as the pass it is.
 
 Row 189: the pass marker was matched against the raw command, so a quote or an escape inside the
 marker (`pytest -q 5" passed in 0.10s"`) hid it; the shell prints that word without them.
@@ -212,10 +213,10 @@ ERROR_ROWS = [
          "test result: ok. 5 passed; 0 failed")], "CONTRADICTED", MASK, 0),
     ("cargo panicked under a cut",
      [sh("cargo test 2>&1 | tail -n 2", "thread 'main' panicked at src/lib.rs:3:5\n"
-         "test result: ok. 5 passed; 0 failed")], "CONTRADICTED", MASK, 0),
+         "test result: ok. 5 passed; 0 failed")], "VERIFIED", MASK, 92),
     ("cargo panicked with no cut",
      [sh("cargo test", "thread 'main' panicked at src/lib.rs:3:5\ntest result: ok. 5 passed; 0 failed")],
-     "CONTRADICTED", "none", 0),
+     "VERIFIED", "none", 100),
     # controls
     ("NA25 the failed twin", [sh("pytest -q 2>&1 | tail -1", "1 failed, 4 passed in 0.12s")],
      "CONTRADICTED", MASK, 0),
