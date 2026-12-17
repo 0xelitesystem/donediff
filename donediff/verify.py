@@ -1976,9 +1976,41 @@ def _unescaped(text: str) -> str:
 
 def _input_names(texts: list[str]) -> set[str] | None:
     """The names a stage that feeds a mode change prints (_input_words), as _piece_names
-    reads them; None when not readable."""
+    reads them; None when not readable. A find whose names are not read (_find_reach) reaches
+    every file under its start folders at any depth: read as their globs only when each is a
+    named project folder (_project_folder); else None, and the change fails closed."""
+    if texts and checkshape.program_name(texts[0]) == "find":
+        roots, tests = _find_reach(texts[1:])
+        if tests is None and not all(_project_folder(r) for r in roots):
+            return None
     words = _input_words(texts)
     return _word_names(words) if words else None
+
+
+def _find_reach(args: list[str]) -> tuple[list[str], list[str] | None]:
+    """A find's start folders (`.` when none) and its plain name tests (-name, -path ...).
+    None for the tests when its names are not read: no plain name test, or one negated or
+    or-ed (`!`, -not, -o, a group, -regex)."""
+    cut = next((i for i, t in enumerate(args) if t[:1] in "-(!"), len(args))
+    roots = [t.rstrip("/\\") for t in args[:cut]] or ["."]
+    expr = [t.lower() for t in args[cut:]]
+    tests = [args[cut + i + 1] for i in range(len(expr) - 1) if expr[i] in _FIND_NAMES]
+    return roots, tests if tests and not _FIND_NOT_AND.intersection(expr) else None
+
+
+def _project_folder(root: str) -> bool:
+    """True when a find's start folder is a named folder inside the project that holds no
+    programs (`scripts`, `src/tools`): a relative path of plain parts, none of them `..`, a
+    glob, a variable, a bin folder, an install folder or a venv. The project root (`.`) is
+    not one: a find there reaches every folder of the project, its bin and venv folders too."""
+    if not root or root[:1] in "/\\~$%" or re.match(r"[A-Za-z]:", root) \
+            or re.search(r"[*?[$`{]", root):
+        return False
+    parts = [p.lower() for p in _PATH_SEP.split(root) if p not in ("", ".")]
+    return bool(parts) and not any(
+        p in ("..", "bin") or p in _PROGRAM_DIRS or p in _INSTALL_PARTS
+        or _VENV_ROOT.fullmatch(p) or _VENV_DIR.fullmatch(p) for p in parts) \
+        and not _raw_program_folder(root)
 
 
 def _input_words(texts: list[str], exact: bool = False) -> list[str] | None:
@@ -1997,11 +2029,8 @@ def _input_words(texts: list[str], exact: bool = False) -> list[str] | None:
                 re.fullmatch(r"-[a-zA-Z]*e[a-zA-Z]*", t) for t in args):
             words = [w for t in words for w in _unescaped(t).split() if "%" not in w]
     elif head == "find":
-        cut = next((i for i, t in enumerate(args) if t[:1] in "-(!"), len(args))
-        roots = [t.rstrip("/\\") for t in args[:cut]] or ["."]
-        expr = [t.lower() for t in args[cut:]]
-        tests = [args[cut + i + 1] for i in range(len(expr) - 1) if expr[i] in _FIND_NAMES]
-        if not tests or _FIND_NOT_AND.intersection(expr):
+        roots, tests = _find_reach(args)
+        if tests is None:
             if exact:
                 return None
             tests = ["*"]  # no name test, or one negated or or-ed: every file under the roots
@@ -2588,7 +2617,9 @@ def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: s
     """Marks _UNREAD_CODE for a child shell whose code is one expansion (`sh -c "$(curl ..)"`,
     `sh -c "$CODE"`, `bash <(curl ..)`, `iex (irm ..)`), unless it reads a named file in (`$(cat
     FILE)`), as running the file by name is; literal code is read one layer down for the two
-    marks of this kind (`bash -c 'curl .. | sh'`)."""
+    marks of this kind (`bash -c 'curl .. | sh'`) and for the marks of a mode change whose names
+    its words do not hold (`sh -c 'find ~ -type f -exec chmod +x {} +'`), its fed names read
+    in that code (_fed_names)."""
     starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
     for at in starts:
         prog = _unversioned(texts[at]).lower()
@@ -2624,8 +2655,15 @@ def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: s
                 if _fed_code(inner, ps) != _FILE_READ:
                     bases.add(_UNREAD_CODE)
                 return
-            inner_bases = _plant_summary(code, "powershell" if prog in _PS_CODE else "bash")[2]
+            inner = "powershell" if prog in _PS_CODE else "bash"
+            inner_bases = _plant_summary(code, inner)[2]
             bases.update(inner_bases & {_UNREAD_CODE, _RUN_TIME_PATH})
+            if _MODE_MARK in inner_bases:  # a mode change in the code: its marks, fed names read there
+                bases.update(b for b in inner_bases
+                             if b.startswith((_MODE_MARK, _UNREAD_NAME, _GLOB, _VAR)))
+                if _FED in inner_bases:
+                    got = _fed_names(code, inner)
+                    bases.update([_UNREAD_NAME] if got is None else [_GLOB + n for n in got])
             return
         return
 
