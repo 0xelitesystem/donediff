@@ -205,7 +205,7 @@ _LOADED_BEFORE_TESTS = frozenset({
 _INSTALL_FAMILY = {"pip": "pip", "uv": "pip", "poetry": "pip", "pdm": "pip", "pipx": "pip",
                    "npm": "npm", "yarn": "npm", "pnpm": "npm", "bun": "npm"}
 _INSTALL_VERBS = frozenset({"install", "i", "add", "inject",  # inject: pipx (round 25)
-                            "update", "up", "upgrade",  # round 25, section g: npm update jest
+                            "update", "up", "upgrade",
                             "ci", "cit", "install-ci-test", "install-test"})  # npm ci --registry x
 _PM_WORDS = frozenset(_INSTALL_FAMILY) | {"conda"}
 _LIST_FLAGS = frozenset({"-r", "--requirement", "-c", "--constraint"})  # a file of names
