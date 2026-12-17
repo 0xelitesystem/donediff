@@ -27,8 +27,8 @@ timing files now use too, about halfway between 8 and 23 by ratio; a try over it
 up to three times (receipts of several runs on a busy PC in the round's folder: at four times
 apart, linear work reached 8 and power 1.5 fell to 6.5 on the same PC). Words of 16 KB and 128 KB:
 below that, the cost per character of a call still falls as the word grows (a cache), which
-reads like more than linear. The old reader took 1 to 2 s at 16 KB, the new one about 30 ms: a
-first call over 0.25 s fails at once.
+reads like more than linear. The old reader took 1 to 2 s at 16 KB, the new one about 30 ms; the
+test bounds the ratio only, per shape (a time bound reads the PC, not the growth).
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every value here is
 made up: no real run, no real path, no personal data."""
@@ -40,7 +40,7 @@ import timeit
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
 from donediff import checkshape, cli, verify
 
 PASS = "5 passed in 0.12s"
@@ -302,7 +302,9 @@ def _ratio(fn, a, b, runs=5, tries=3):
     for _ in range(tries):
         best_a = best_b = float("inf")
         for _ in range(runs):
+            clear_reader_caches()  # a cached run shows no growth
             best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
+            clear_reader_caches()
             best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
         ratio = min(ratio, best_b / best_a)
         if ratio < BOUND:
@@ -327,9 +329,7 @@ LINEAR = [
 def test_an_install_word_takes_linear_time(lead, unit, tail, small):
     a = lead + unit * (small // len(unit)) + tail
     b = lead + unit * (8 * small // len(unit)) + tail
-    took = timeit.timeit(lambda: _plants(a), number=1)
-    assert took < 0.25, f"{small // KB} KB took {took:.2f} s"
-    ratio = _ratio(_plants, a, b)
+    ratio = _ratio(_plants, a, b)  # per shape, by ratio only: a time bound reads the PC, not the growth
     assert ratio < BOUND, f"eight times the word took {ratio:.1f} times as long"
 
 

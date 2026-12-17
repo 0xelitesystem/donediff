@@ -21,7 +21,7 @@ import timeit
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
 from donediff import cli
 from donediff.shell import normalize_stage, program, wrapper_inner
 
@@ -45,7 +45,9 @@ def _ratio(fn, lead, unit, tail, small=32 * KB, runs=5, tries=3):
     for _ in range(tries):
         best_a = best_b = float("inf")
         for _ in range(runs):
+            clear_reader_caches()  # a cached run shows no growth
             best_a = min(best_a, timeit.timeit(lambda: fn(a), number=1))
+            clear_reader_caches()
             best_b = min(best_b, timeit.timeit(lambda: fn(b), number=1))
         ratio = min(ratio, best_b / best_a)
         if ratio < BOUND:

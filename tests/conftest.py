@@ -49,6 +49,16 @@ def write_jsonl(path, records: list[dict]) -> str:
     return str(path)
 
 
+def clear_reader_caches() -> None:
+    """Empty every reader cache in donediff, so a timed run reads its input as a first run does
+    (a run served from a cache shows no growth)."""
+    for name, module in list(sys.modules.items()):
+        if name == "donediff" or name.startswith("donediff."):
+            for value in list(vars(module).values()):
+                if callable(getattr(value, "cache_clear", None)):
+                    value.cache_clear()
+
+
 def no_check_shape(command: str, tool: str | None = "Bash") -> bool:
     """0.6.0 (R1): True when the call is no recognised check shape under its tool's shell
     (None: both readings), so a check claim it backs reads UNVERIFIED whatever the older

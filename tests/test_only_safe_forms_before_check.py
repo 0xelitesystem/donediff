@@ -27,7 +27,8 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
+from conftest import (assistant_text, assistant_tool, clear_reader_caches, no_check_shape,
+                      tool_result, write_jsonl)
 from donediff import cli, evidence
 from donediff.models import ClaimType, Verdict
 
@@ -397,10 +398,32 @@ def test_a_later_check_after_safe_forms_still_counts():
     assert evidence.redefined_check(f"{_T}; source ./env.sh", ClaimType.TESTS_PASS) is None
 
 
-def test_long_words_read_in_linear_time(tmp_path):
-    started = time.perf_counter()
-    for word in ("${" * 16000, "$((" * 11000, "a" * 32000, "'" * 32000, "\\" * 32000,
-                 "x=(" + "[" * 32000, "`" * 32000, "(" * 32000):
-        evidence.redefined_check("echo " + word + "; " + _T, ClaimType.TESTS_PASS)
-        evidence.redefined_check(word + " " + _T, ClaimType.TESTS_PASS)
-    assert time.perf_counter() - started < 5
+# Each long word on its own, in two places, at one and two times its length: linear work takes
+# about 2 times as long, square work about 4. A sum of all of them under one time bound let one
+# shape grow while the others hid it.
+_LONG_WORDS = [("${", 16000), ("$((", 11000), ("a", 32000), ("'", 32000), ("\\", 32000),
+               ("[", 32000), ("`", 32000), ("(", 32000)]
+
+
+def _best_of(command, runs=5):
+    best = float("inf")
+    for _ in range(runs):
+        clear_reader_caches()  # a first read is timed
+        started = time.perf_counter()
+        evidence.redefined_check(command, ClaimType.TESTS_PASS)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize("unit,count", _LONG_WORDS, ids=[u for u, _ in _LONG_WORDS])
+@pytest.mark.parametrize("place", ["after echo", "first"])
+def test_long_words_read_in_linear_time(unit, count, place):
+    def command(k):
+        word = ("x=(" if unit == "[" else "") + unit * (count * k)
+        return "echo " + word + "; " + _T if place == "after echo" else word + " " + _T
+    ratio = float("inf")
+    for _ in range(3):  # a try over the bound is taken again, up to three times
+        ratio = min(ratio, _best_of(command(2)) / _best_of(command(1)))
+        if ratio < 2.2:
+            break
+    assert ratio < 2.2, f"two times the word took {ratio:.2f} times as long"
