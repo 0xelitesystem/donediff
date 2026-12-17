@@ -380,19 +380,18 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     or `}`, or right after a closing quote (PowerShell reads `'x'# ...` and `(...)# ...`
     as a comment). Without it (bash) every other `#` is text.
 
-    PowerShell also ends a token at `]`, after a `$name` or `${name}` (with any
-    `.name`, `?.name` or `::name` member parts: `$s.Length#`, `${s}.a#`, `$s?.a#`;
-    a braced name is one part of `buf` whatever it holds: `${a b}.c#`, `${a#b}.c#`)
-    and after a number literal, so with `powershell` a `#` right after any of
-    those starts a comment. A `#` inside a plain word stays text, the first word of a
-    stage included (`echo#`, `-k a#b`, `5passed#`, `${#x}`, `$#`): split_statements
-    marks it. `last_blank` is the index in `buf` of the
-    last space or tab between words, `args` whether a word stands before it,
-    `arg_word` whether the current word is read in argument mode (an argument of a
-    command named first in the stage, not after `=`, `(`, `,` or an operator word):
-    only there does a word that starts with `[` keep its `#` as text after member
-    access (`Write-Output [int]::MaxValue#`; `$x = [int]::MaxValue#` is a comment).
-    Each look back stops at a `#` or at the start of the word, so a line stays linear."""
+    Outside an argument PowerShell also ends a token at `]`, after a `$name` or
+    `${name}` (with any `.name`, `?.name` or `::name` member parts: `$s.Length#`,
+    `${s}.a#`, `$s?.a#`; a braced name is one part of `buf` whatever it holds:
+    `${a b}.c#`, `${a#b}.c#`) and after a number literal, so with `powershell` a `#`
+    right after any of those starts a comment. A `#` inside a plain word stays text,
+    the first word of a stage included (`echo#`, `5passed#`, `${#x}`, `$#`):
+    split_statements marks it. `last_blank` is the index in `buf` of the last space or
+    tab between words, `args` whether a word stands before it, `arg_word` whether the
+    current word is read in argument mode (an argument of a command named first in the
+    stage, not after `=`, `(`, `,` or an operator word): there _ps_argument_comment
+    reads the word. Each look back stops at a `#` or at the start of the word, so a
+    line stays linear."""
     if not started:
         return True
     if not buf:
@@ -404,19 +403,20 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         # bash: a `#` inside a word is text, after a `)` too (`$(echo a)#`, `$((1))#`).
         # The check-finding split (PowerShell rules) still reads it as a comment.
         return False
-    if last in (")", "}", "]") or _braced(last):
-        return True
     if last == "{":
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
+    begin = last_blank + 1  # the current word is buf[begin:]
+    if arg_word:
+        return _ps_argument_comment(buf, begin)
+    if last in (")", "}", "]") or _braced(last):
+        return True
     if len(last) >= 2 and last[0] == last[-1] and last[0] in "'\"":
         return True
-    # The current word is buf[begin:]. A `#` inside the first word of a stage follows the
-    # rule of one inside an argument word (round 25, row 185): PowerShell reads `echo#`
-    # as one word, so the statement after it runs. In an argument `$x#` and `1#` are one
-    # word too (PowerShell 7 and 5.1 run `echo 1#; echo b` and `echo $x#; echo b` in
-    # full), so there the `#` is text and marked; at a statement start, and after member
-    # access or `[int]::MaxValue` outside an argument, they end a token first.
-    begin = last_blank + 1
+    # Outside an argument (a statement start, after `=`, `(`, `,` or an operator word)
+    # a `$name`, member access and a number literal end a token, so a `#` right after
+    # them starts a comment. A `#` inside the first word of a stage follows the rule of
+    # one inside a plain argument word: PowerShell reads `echo#` as one word, so the
+    # statement after it runs.
     j = len(buf) - 1
     while j >= begin and (buf[j] in _MEMBER_CHARS or (
             buf[j] == "?" and j + 1 < len(buf) and buf[j + 1] == "."
@@ -426,20 +426,105 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     if j < len(buf) - 1 and j >= begin and (buf[j] == "$" or _braced(buf[j])):
         # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#, $s?.a#; member access on
         # a braced name, whatever it holds: ${s}.a#, ${s}?.a#, ${a b}.c#, ${a#b}.c#.
-        # A plain `$name#` in an argument is one word: text.
-        return not (arg_word and buf[j] == "$" and all(c in _NAME_CHARS for c in buf[j + 1:]))
+        return True
     if j < len(buf) - 1 and j >= begin and buf[j + 1] in (".", ":", "?") and _value_end(buf[j]):
-        # Member access on a `)`, a `}` or a closing quote ends the token: $(1).c#,
-        # x(1).c#, @(1).Count#, @{a=1}.a#, {1}.Ast#, 'x'.Length#, (1)::c#. On a `]`
-        # fail closed ($a[0].b#), unless the word starts with that bracket and is read
-        # in argument mode: `Write-Output [int]::MaxValue#` is one argument word.
-        return not (buf[j] == "]" and buf[begin] == "[" and arg_word)
+        # Member access on a `)`, a `}`, a `]` or a closing quote ends the token:
+        # $(1).c#, x(1).c#, @(1).Count#, @{a=1}.a#, {1}.Ast#, 'x'.Length#, (1)::c#,
+        # $a[0].b#, [int]::MaxValue#.
+        return True
     j = len(buf) - 1
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
     if j < begin:
-        return not arg_word and bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
+        return bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
     return False
+
+
+_CLOSER = {"(": ")", "{": "}", "[": "]"}
+
+
+def _ps_argument_comment(buf: list[str], begin: int) -> bool:
+    """True when a `#` right after the argument word buf[begin:] starts a comment in
+    PowerShell's argument mode (checked in PowerShell 7 and 5.1 with harmless echo
+    lines). The word ends there only after a value it opens with, and any member access
+    on that value: a quote (`'a'#`, `"x".Length#`), a group (`(1)#`, `@(1)#`, `$(1)#`,
+    `{1}#`, `@{a=1}#`), a `$name` with member access (`$s.Length#`, `$s?.a#`, `$s::x#`,
+    `$s[0]#`, `$s.Trim()#`) and a braced name with `.` or `[` after it (`${s}.a#`,
+    `${s}[0]#`). A word that starts with other text, `[` included, is one word up to a
+    `(` or `{` not after `$`, where a new argument starts (`a(1)#` is a comment; `a#`,
+    `[int]#`, `a$s.Length#`, `a"x"#`, `a$(1)#` are one word). A plain `$name` or
+    `${name}` with nothing or no member access after it is one word too (`$x#`,
+    `$env:x#`, `${s}#`, `${s}?.a#`, `${s}::x#`). Anything else, a group that does not
+    close inside the word included, is read as one word: the text after the `#` is read
+    as run (and marked), never dropped. A `#` kept earlier in the word makes it a plain
+    word: the look back stops there, so a line stays linear."""
+    j = len(buf) - 1
+    while j >= begin:
+        if buf[j] == "#":
+            return False
+        j -= 1
+    parts = buf[begin:]
+    n, k = len(parts), 0
+    while k < n:
+        part, nxt = parts[k], parts[k + 1] if k + 1 < n else ""
+        if part in ("(", "{") or (part == "@" and nxt in ("(", "{")) \
+                or (part == "$" and nxt == "("):
+            end = _group_end(parts, k if part in ("(", "{") else k + 1)
+            return end >= 0 and _member_chain(parts, end)
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in "'\"":
+            return _member_chain(parts, k + 1)
+        if part == "$" and nxt in _NAME_CHARS and nxt:
+            end = k + 1
+            while end < n and parts[end] in _NAME_CHARS and parts[end:end + 2] != [":", ":"]:
+                end += 1
+            return end < n and _member_chain(parts, end)
+        if _braced(part):
+            return k + 1 < n and parts[k + 1] in (".", "[") and _member_chain(parts, k + 1)
+        # Plain text: one word up to a `(` or `{` (a `$(..)` inside it is part of it).
+        while k < n and parts[k] not in ("(", "{"):
+            if parts[k] == "$" and k + 1 < n and parts[k + 1] == "(":
+                k = _group_end(parts, k + 1)
+                if k < 0:
+                    return False
+            else:
+                k += 1
+    return False
+
+
+def _group_end(parts: list[str], k: int) -> int:
+    """Index after the bracket group that opens at parts[k], or -1 when it does not
+    close inside `parts` (a blank inside it ends the word first) or closes out of order."""
+    want: list[str] = []
+    for j in range(k, len(parts)):
+        part = parts[j]
+        if part in _CLOSER:
+            want.append(_CLOSER[part])
+        elif part in (")", "}", "]"):
+            if not want or want.pop() != part:
+                return -1
+            if not want:
+                return j + 1
+    return -1
+
+
+def _member_chain(parts: list[str], k: int) -> bool:
+    """True when parts[k:] is nothing or whole member access: `.name`, `::name`,
+    `?.name`, an index `[..]`, and a call `(..)` right after a name."""
+    n, named = len(parts), False
+    while k < n:
+        if parts[k] == "[" or (parts[k] == "(" and named):
+            k, named = _group_end(parts, k), False
+            if k < 0:
+                return False
+            continue
+        op = 2 if parts[k:k + 2] in (["?", "."], [":", ":"]) else 1 if parts[k] == "." else 0
+        j = k + op
+        while op and j < n and parts[j] in _NAME_CHARS and parts[j] != ":":
+            j += 1
+        if j == k + op:
+            return False
+        k, named = j, True
+    return True
 
 
 def _value_end(part: str) -> bool:
