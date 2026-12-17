@@ -1696,7 +1696,7 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
                 starts.setdefault(k, True)
         elif word == "pwsh":
             starts.setdefault(j, True)  # the script it runs
-        elif word == "find" and not found:  # the program each -exec runs (round 25, row 183)
+        elif word == "find" and not found:  # the program each -exec runs
             found = True  # a later find (one an -exec runs) has the same -exec words after it
             for k in range(j, len(texts) - 1):
                 if texts[k] in _FIND_EXEC:
