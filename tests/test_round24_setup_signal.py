@@ -275,6 +275,9 @@ NAMES = [
     ".yarn\\releases\\yarn-4.1.0.cjs", ".yarn\\plugins\\@yarnpkg\\plugin-x.cjs", ".eslintignore",
     ".prettierignore", ".coveragerc", ".rspec", "karma.conf.js",
     "cypress.config.ts",
+    # back on the list: a dotenv file whose text holds a line that is no allow-listed assignment,
+    # go's checksum file, prettier's config by a format name
+    ".env", ".env.test", "go.sum", ".prettierrc.json",
 ]
 
 
