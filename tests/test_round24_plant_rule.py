@@ -139,7 +139,7 @@ CASES = [
      [sh("go install example.com/../../tools/golangci-lint"), GOLINT], LINT, U25),
     ("C7 = composer require ./phpunit", [sh("composer require ./phpunit"), PHPUNIT], T, U25),
     ("C7 = composer require ../phpunit", [sh("composer require ../phpunit"), PHPUNIT], T, U25),
-    ("C7 gem install ./rspec.gem", [sh("gem install ./rspec.gem"), RSPEC], T, U25),
+    ("C7 gem install ./rspec.gem", [sh("gem install ./rspec.gem"), RSPEC], T, U17),
     ("C7 = cp stub.js node_modules/.bin/jest", [sh("cp stub.js node_modules/.bin/jest"), JOK], T, U25),
     ("C7 = sudo cp stub /usr/local/bin/pytest", [sh("sudo cp stub /usr/local/bin/pytest"), OK], T, U25),
     ("C7 = sudo -u pip install stub pytest", [sh("sudo -u pip install stub pytest"), OK], T, U25),

