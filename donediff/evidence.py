@@ -2395,7 +2395,9 @@ _TOOL_VARS_INERT = frozenset({"ruff_output_format", "mypy_force_color", "mypy_fo
 # paths go fetches without its proxy, go's module mode, the test thread count. Their attack siblings
 # stay read (GOFLAGS, GOPROXY, GOTOOLCHAIN, RUSTFLAGS). Bundler's path and rustup's toolchain are
 # clean by their value only (_plain_value).
-_INERT_SETTINGS = frozenset({"cgo_enabled", "goprivate", "go111module", "rust_test_threads"})
+# ssh-agent's socket and pid name the agent a login uses; no check reads them.
+_INERT_SETTINGS = frozenset({"cgo_enabled", "goprivate", "go111module", "rust_test_threads",
+                             "ssh_auth_sock", "ssh_agent_pid"})
 
 
 def steers_check_tool(name: str) -> bool:
@@ -2742,7 +2744,7 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
     set -a, or for a name exported earlier, a bare NAME=value exports it again). Forms: export,
     declare/typeset/local/readonly with -x (a quoted or escaped word read as bash reads it:
     `export "A=b"`, `ex\\port`), `builtin` or `command` in front, set -a then a bare assignment,
-    eval of literal text, the PowerShell forms (_ps_env_writes), setx, and the persistent tool
+    eval of code that reads (verify.eval_code), the PowerShell forms (_ps_env_writes), setx, and the persistent tool
     settings (_tool_settings)."""
     found: list[tuple[str, str | None]] = []
     allexport = _ALLEXPORT in before
@@ -2781,12 +2783,16 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
             plain = [_read_text(w, _BASH_PART) for w in rest]
             if head in ("eval", "source", "."):
                 found.append((_OPAQUE_EXPORT, None))
-                if head == "eval" and rest and None not in plain and _depth < 2:
-                    found += variable_sets(" ".join(plain), "bash", frozenset(seen), _depth + 1)
-                elif head == "eval" and not _EVAL_KNOWN.fullmatch(" ".join(rest)):
-                    # Text built at run time (`eval "$(printf ..)"`, `eval "$x"`): the names it
-                    # exports cannot be read, so every name counts as set. ssh-agent prints only its own.
-                    found.append((_HIDDEN_EXPORT, None))
+                if head == "eval" and rest:
+                    # Eval code is read as the same code written out, as the plant rule reads it
+                    # (verify.eval_code). Code that cannot be read (`eval "$(curl url)"`, `eval
+                    # "$x"`) exports names that cannot be read: every name counts as set.
+                    from .verify import eval_code
+                    code = eval_code(rest) if _depth < 2 else None
+                    if code is None:
+                        found.append((_HIDDEN_EXPORT, None))
+                    else:
+                        found += variable_sets(code, "bash", frozenset(seen), _depth + 1)
             elif head == "set" and any(re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", w or "") for w in plain) \
                     or head == "set" and "allexport" in plain and "-o" in plain:
                 found += [(_OPAQUE_EXPORT, None), (_ALLEXPORT, None)]
@@ -2826,7 +2832,6 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
     return [(_KNOWN_EXPORT + n, None) if _plain_value(n, last[n]) else (n, v) for n, v in found]
 
 
-_EVAL_KNOWN = re.compile(r"""(['"]?)\$\(\s*ssh-agent(?:\s+-[a-z]+)*\s*\)\1""")
 _NAME_ONLY = re.compile(r"[A-Za-z_]\w*")
 # The flags that take a value: (mapfile / readarray's, read's)
 _READ_VALUE_FLAGS = (frozenset({"-d", "-n", "-O", "-s", "-u", "-C", "-c"}),

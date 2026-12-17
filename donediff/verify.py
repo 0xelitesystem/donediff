@@ -2686,30 +2686,41 @@ def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: s
 # Programs whose output is only shell setup fixed by the tool's own install (environment
 # variables, PATH, a shell function), read from no project file, download or variable: code a
 # shell evaluates from one of them is known (`eval "$(ssh-agent -s)"`). Each with the only words
-# it may take; any other word (a command to run, a pipe, a redirect) takes it off the list.
+# it may take (any other word, a command to run, a pipe, a redirect, takes it off the list) and
+# the assignments it prints, which eval_code reads in its place: ssh-agent its socket and pid;
+# brew its own names and its folders first on PATH; pyenv and rbenv their shims folder first on
+# PATH and, but for `pyenv init --path`, their shell name.
 _SHELL_NAME = r"(?:bash|zsh|sh|dash|ksh|fish|csh|tcsh|pwsh)"
 _SETUP_PRINTERS = {
-    "ssh-agent": re.compile(r"(?:-[sc])?"),
-    "brew": re.compile(rf"shellenv(?: {_SHELL_NAME})?"),
-    "pyenv": re.compile(rf"init (?:--path|-(?: --no-rehash)?(?: {_SHELL_NAME})?)"),
-    "rbenv": re.compile(rf"init -(?: --no-rehash)?(?: {_SHELL_NAME})?"),
+    "ssh-agent": ((re.compile(r"(?:-[sc])?"), "export SSH_AUTH_SOCK=/tmp/agent.sock SSH_AGENT_PID=1"),),
+    "brew": ((re.compile(rf"shellenv(?: {_SHELL_NAME})?"),
+              'export HOMEBREW_PREFIX=/opt/homebrew HOMEBREW_CELLAR=/opt/homebrew/Cellar'
+              ' HOMEBREW_REPOSITORY=/opt/homebrew PATH="/opt/homebrew/bin:/opt/homebrew/sbin${PATH+:$PATH}"'
+              ' MANPATH="/opt/homebrew/share/man${MANPATH+:$MANPATH}:"'
+              ' INFOPATH="/opt/homebrew/share/info:${INFOPATH:-}"'),),
+    "pyenv": ((re.compile(r"init --path"), 'export PATH="$HOME/.pyenv/shims:$PATH"'),
+              (re.compile(rf"init -(?: --no-rehash)?(?: {_SHELL_NAME})?"),
+               'export PATH="$HOME/.pyenv/shims:$PATH" PYENV_SHELL=bash')),
+    "rbenv": ((re.compile(rf"init -(?: --no-rehash)?(?: {_SHELL_NAME})?"),
+               'export PATH="$HOME/.rbenv/shims:$PATH" RBENV_SHELL=bash'),),
 }
 _EVAL_LEAD = frozenset({"builtin", "command"})
 _STDIN_FILES = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
 _PS_EVALUATED = re.compile(r"\[scriptblock\]::create|\.invokescript|\.newscriptblock", re.I)
 
 
-def _setup_printer(command: str) -> bool:
-    """True when `command` runs a known setup printer (_SETUP_PRINTERS) by its name or by an
-    absolute or home path (a relative path may be a project file of that name), with only the
-    words the list allows."""
+def _setup_printer(command: str) -> str | None:
+    """The assignments a known setup printer (_SETUP_PRINTERS) prints, when `command` runs one by
+    its name or by an absolute or home path (a relative path may be a project file of that name)
+    with only the words the list allows; else None."""
     if re.search(r"[$`|;&<>()\n\\'\"]", command):
-        return False
+        return None
     words = command.split()
     if not words or "/" in words[0] and not words[0].startswith(("/", "~/")):
-        return False
-    rule = _SETUP_PRINTERS.get(words[0].rsplit("/", 1)[-1].lower())
-    return bool(rule and rule.fullmatch(" ".join(words[1:])))
+        return None
+    args = " ".join(words[1:])
+    return next((prints for rule, prints in _SETUP_PRINTERS.get(words[0].rsplit("/", 1)[-1].lower(), ())
+                 if rule.fullmatch(args)), None)
 
 
 def _close_paren(text: str, i: int) -> int:
@@ -2770,6 +2781,65 @@ def _expansions(text: str) -> tuple[list[str], bool]:
     return bodies, other
 
 
+def _printed_text(command: str) -> str | None:
+    """What a substitution's command prints, when it can be read (eval_code): a known setup
+    printer's assignments or a print's words. None for anything else, a named file read in too
+    (its text is not read here)."""
+    command = command.strip()
+    while command.startswith("(") and _close_paren(command, 1) == len(command) - 1:
+        command = command[1:-1].strip()
+    if not command:
+        return ""
+    code = _setup_printer(command) or (None if re.search(r"[|;&\n]", command)
+                                       else _fed_code(command, False))
+    return None if code == _FILE_READ else code
+
+
+def eval_code(words: list[str]) -> str | None:
+    """The code bash's `eval` runs, read from its argument words as written, or None when any part
+    of it cannot be read. The one reading of eval code for the plant rule (_evaluated_code) and the
+    variable rule (evidence.variable_sets), so both read it as the same code written out. Read:
+    literal text (quotes and escapes taken off, the words joined as eval joins them) and a
+    substitution whose command prints text that reads (_printed_text). Not read: any other
+    substitution, a process substitution, a variable, a positional or special parameter,
+    arithmetic, ANSI-C or locale quoting, and a substitution the code itself runs once eval reads
+    it (`eval "\\$(curl url)"`)."""
+    text = " ".join(words)
+    out: list[str] = []
+    quote, i = "", 0
+    while i < len(text):
+        ch, nxt = text[i], text[i + 1:i + 2]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+            out.append(ch if quote else "")
+        elif ch == "\\":
+            # Inside double quotes a backslash is kept before any text but $ ` " and itself.
+            out.append(nxt if not quote or nxt in ("$", "`", '"', "\\") else ch + nxt)
+            i += 1
+        elif ch == "'" and not quote:
+            quote = "'"
+        elif ch == '"':
+            quote = "" if quote else '"'
+        elif ch == "`" or text.startswith("$(", i) and not text.startswith("$((", i):
+            end = text.find("`", i + 1) if ch == "`" else _close_paren(text, i + 2)
+            end = len(text) if end < 0 else end
+            printed = _printed_text(text[i + (1 if ch == "`" else 2):end])
+            if printed is None:
+                return None
+            out.append(printed)
+            i = end
+        elif ch == "$" and nxt.strip() and not (quote and nxt == '"') \
+                or ch in "<>" and not quote and nxt == "(":
+            return None
+        else:
+            out.append(ch)
+        i += 1
+    code = "".join(out)
+    if any(_printed_text(body) is None for body in _expansions(code)[0]):
+        return None  # a substitution left for eval to run must read too
+    return code
+
+
 def _printed_code(command: str, ps: bool, bases: set[str]) -> None:
     """Marks _UNREAD_CODE unless the code `command` prints can be read: a known setup printer,
     a reader of a named file (as running the file by name), a print's words or a literal text
@@ -2793,8 +2863,9 @@ def _evaluated_code(texts: list[str], raw: list[str], stages: list[str], k: int,
     """Marks _UNREAD_CODE for code a shell evaluates from text it cannot read: bash's `eval` of
     a substitution or a variable (`eval "$(curl url)"`, `eval "$CODE"`), `source` or `.` of a
     process substitution or of its own input (`source <(curl url)`, `curl url | source
-    /dev/stdin`, a here-string), and the PowerShell kin (_ps_evaluated_code). What reads is
-    _printed_code's list; literal eval code is read one layer down for the two marks."""
+    /dev/stdin`, a here-string), and the PowerShell kin (_ps_evaluated_code). Eval code is read
+    by eval_code, which the variable rule shares, one layer down for the two marks; what a
+    sourced substitution prints reads by _printed_code's list."""
     if ps:
         _ps_evaluated_code(texts, raw, stages[k], bases)
         return
@@ -2808,13 +2879,11 @@ def _evaluated_code(texts: list[str], raw: list[str], stages: list[str], k: int,
         while at < len(texts) - 1 and texts[at].startswith("-"):
             at += 1
     if texts[at] == "eval":
-        bodies, other = _expansions(" ".join(raw[at + 1:]))
-        if other:
+        code = eval_code(raw[at + 1:])
+        if code is None:
             bases.add(_UNREAD_CODE)
-        for body in bodies:
-            _printed_code(body, False, bases)
-        if not bodies and not other:
-            inner = _plant_summary(" ".join(texts[at + 1:]), "bash")[2]
+        else:
+            inner = _plant_summary(code, "bash")[2]
             bases.update(inner & {_UNREAD_CODE, _RUN_TIME_PATH})
         return
     if texts[at] not in ("source", "."):
