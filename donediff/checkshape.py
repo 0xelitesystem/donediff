@@ -97,6 +97,17 @@ _RUFF_CHECK = Spec(bools=_s("--no-fix", "--no-fix-only", "--statistics", "--no-c
                    values=_v("--select", "--ignore", "--extend-select", "--extend-ignore",
                              "--output-format", "--target-version", "--line-length", "--exclude",
                              "--extend-exclude"))
+# The flags with which `ruff check` writes no file of its own: the check-shape flags above, and the
+# other read and report flags of `ruff check --help`. Those others write nothing but change what
+# the check reports (`--exit-zero`, `--isolated`, `--fixable`): the shape reader judges them, not
+# the reading of what a run wrote. verify reads a `ruff check` after a pass as writing nothing
+# only with every flag on this list (one list, read by both).
+RUFF_CHECK_QUIET_FLAGS = _RUFF_CHECK.bools | frozenset(_RUFF_CHECK.values) | _s(
+    "-n", "-s", "--silent", "--no-show-fixes", "--isolated", "--preview", "--no-preview",
+    "--exit-zero", "-e", "--exit-non-zero-on-fix", "--unsafe-fixes", "--no-unsafe-fixes",
+    "--respect-gitignore", "--no-respect-gitignore", "--force-exclude", "--no-force-exclude", "-v",
+    "--verbose", "--per-file-ignores", "--extend-per-file-ignores", "--fixable", "--unfixable",
+    "--extend-fixable")
 _RUFF_FORMAT = Spec(bools=_s("--check", "--diff", "-q", "--quiet", "--no-cache"),
                     values=_v("--line-length", "--target-version", "--exclude"),
                     need=_s("--check", "--diff"))

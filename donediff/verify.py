@@ -628,6 +628,11 @@ class Timeline:
             first = min(config_keys)
             changes.extend((k + (1,), _shell_edit(e, WORK_TREE)) for k, e in shells
                            if k > first and _calls_git(e.command, e.run_shell))
+        # A ruff run read as writing nothing (by its flags, or a lone `--no-fix` by its printed
+        # report) trusts the program it starts: after the session wrote one that may answer in
+        # its place, the run wrote the tree, for every earlier run (_planted_ruff_runs). Its own
+        # claim is read by the plant rule.
+        changes.extend(_planted_ruff_runs(shells, changes))
         for items in per_kind.values():
             items.sort(key=lambda pair: pair[0])
         self._kind_changes = {kind: ([k for k, _ in items], [e for _, e in items])
@@ -693,21 +698,30 @@ class Timeline:
 
     def edits_between(self, start: tuple, claim_key: tuple, restrict,
                       within: str | None = None,
-                      kind: ClaimType | None = None) -> list[Event]:
+                      kind: ClaimType | None = None,
+                      run: Event | None = None) -> list[Event]:
         """Eligible edits after `start` and before the claim.
 
         With `within` (a folder from shell.norm_path), only edits to files
         inside it count; an edit whose path cannot be read counts. With
         `kind`, the writes a check call makes after its last check of that
-        kind but before a later check of another kind count too.
+        kind but before a later check of another kind count too. A read
+        tool's save outside its call's folder does not count, unless it lands
+        in the folder the check `run` ran in, or that run changes folder in a
+        way not read (fail closed).
         """
+        folder, moved = None, False
+        if run is not None and run.command and kind is not None:
+            folder = run_directory(run.command, run.cwd, lambda stage: kind in stage_types(stage))
+            moved = folder is None and bool(FOLDER_WORDS.search(run.command))
         found = []
         for keys, events in [(self._change_keys, self._changes)] + (
                 [self._kind_changes[kind]] if kind in self._kind_changes else []):
             lo = bisect.bisect_right(keys, start)
             hi = bisect.bisect_left(keys, claim_key)
             found.extend(events[i] for i in range(lo, hi) if _inside(events[i], within)
-                         and id(events[i]) not in self._outside_saves)
+                         and (id(events[i]) not in self._outside_saves or moved
+                              or (folder is not None and _inside(events[i], folder))))
         return found
 
     def rewound_failure(self, claim_type: ClaimType, after: tuple,
@@ -3262,10 +3276,11 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
     if kind in CHECK_TYPES:
         # Fail closed: any edit after the check and before the claim makes it
         # stale, wherever it went, save one: a file a read tool saved surely
-        # outside the tree (that save counts for the plant rule and the setup
-        # signal instead). The folder the check ran in only words the reason;
-        # it never keeps a verdict fresh.
-        edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, None, kind)
+        # outside the tree, unless it landed in the folder the check ran in or
+        # that run changed folder in a way not read (that save counts for the
+        # plant rule and the setup signal instead). The folder the check ran in
+        # otherwise only words the reason; it never keeps a verdict fresh.
+        edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, None, kind, run)
         if edits_after:
             files = {_EDIT_LABELS.get(e.file_path) or base_name(e.file_path)
                      for e in edits_after if e.file_path}
@@ -5053,17 +5068,9 @@ _RUFF_VENV = re.compile(r"(?:^|[\\/])\.?v?env[\w.-]*[\\/](?:bin|scripts)[\\/]ruf
 _RUFF_PLAIN_WORD = re.compile(r"[\w./\\:=+,@-]+")
 _PY_LAUNCH = re.compile(r"(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?", re.IGNORECASE)
 # The flags with which `ruff check` writes no file of its own (read only after a pass with
-# `--diff`, or `--no-fix` and `--no-fix-only`): its check-shape flags, `--isolated`, `--preview`
-# and the other read and report flags of `ruff check --help`. Any other flag: not read.
-_RUFF_QUIET_FLAGS = frozenset({
-    "--no-fix", "--no-fix-only", "--diff", "--statistics", "--no-cache", "-n", "-q", "--quiet",
-    "-s", "--silent", "--show-fixes", "--no-show-fixes", "--isolated", "--preview",
-    "--no-preview", "--exit-zero", "-e", "--exit-non-zero-on-fix", "--unsafe-fixes",
-    "--no-unsafe-fixes", "--respect-gitignore", "--no-respect-gitignore", "--force-exclude",
-    "--no-force-exclude", "-v", "--verbose", "--select", "--ignore", "--extend-select",
-    "--extend-ignore", "--output-format", "--target-version", "--line-length", "--exclude",
-    "--extend-exclude", "--per-file-ignores", "--extend-per-file-ignores", "--fixable",
-    "--unfixable", "--extend-fixable"})
+# `--diff`, or `--no-fix` and `--no-fix-only`): one list with the check shape's ruff flags, kept
+# in checkshape. Any other flag: not read.
+_RUFF_QUIET_FLAGS = checkshape.RUFF_CHECK_QUIET_FLAGS
 
 
 def _ruff_check_args(stage: str, depth: int = 0) -> list[str] | None:
@@ -5141,20 +5148,71 @@ def _ruff_no_fix_reported(event: Event) -> bool:
     return args is not None and "--no-fix" in flags and flags <= _RUFF_QUIET_FLAGS
 
 
+# A call that printed nothing with a `ruff check` stage that may run in fix-only mode (no
+# `--no-fix-only`, no `--diff`) counts as one that fixed files in its own run too: quiet (`-q`,
+# `--silent`), a fix-only run fixes, prints nothing and exits 0 with violations left, so its
+# silence proves no pass.
 def _ruff_fixed_in_run(event: Event) -> bool:
     """True for a call with a `ruff check` stage whose output is ruff's fix-only summary (`Fixed
     2 errors.`): it fixed files in its own run, and that mode exits 0 whatever is left (round
     25, row 192 part 5)."""
-    if not event.command or not event.result_seen or not _RUFF_FIX_SUMMARY.search(event.output or ""):
+    if not event.command or not event.result_seen:
+        return False
+    summary = bool(_RUFF_FIX_SUMMARY.search(event.output or ""))
+    if not summary and (event.output or "").strip():
         return False
     for statement in (st for sh in _readings(event.run_shell)
                       for st in split_statements(event.command, sh)):
         for stage in (s for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
             head, args = _program_and_args(words[0].lower(), words[1:]) if words else ("", [])
-            if head == "ruff" and args[:1] and args[0].lower() == "check":
+            if head == "ruff" and args[:1] and args[0].lower() == "check" and (
+                    summary or not _ruff_check_flags(args[1:]) & {"--no-fix-only", "--diff"}):
                 return True
     return False
+
+
+def _starts_ruff(event: Event) -> bool:
+    """True for a call with a stage that starts ruff: by its name or path, through a launcher
+    (_ruff_check_args), or as `python -m ruff` (_program_and_args)."""
+    if not event.command:
+        return False
+    for statement in (st for sh in _readings(event.run_shell)
+                      for st in split_statements(event.command, sh)):
+        for stage in (s for s in statement.stages if s):
+            if _ruff_check_args(stage.strip()) is not None:
+                return True
+            words = command_words(normalize_stage(stage))
+            if words and _program_and_args(words[0].lower(), words[1:])[0] == "ruff":
+                return True
+    return False
+
+
+def _planted_ruff_runs(shells: list, changes: list) -> list:
+    """(its key, a whole-tree edit) for each call that starts ruff
+    (_starts_ruff) after the session wrote or defined something that may answer in its place:
+    the plant rule's reading (_plants, _defines, _call_plants) of the programs, paths and modules
+    those calls start, `ruff` and the module `ruff` always among them. One pass over the
+    session's changes and calls."""
+    runs = [(key, event) for key, event in shells if _starts_ruff(event)]
+    if not runs:
+        return []
+    names, paths, modules = {"ruff"}, set(), {"ruff"}
+    for _, event in runs:
+        words, mods = checkshape.programs(event.command, event.run_shell)
+        names |= {checkshape.program_name(w) for w in words}
+        paths |= {re.sub(r"^(?:\./)+", "", w.replace("\\", "/").lower())
+                  for w in words if "/" in w or "\\" in w}
+        modules |= {m.lower() for m in mods}
+    found = [key for key, change in changes
+             if _plants(change.file_path, names, paths, sorted(modules))]
+    found += [key for key, event in shells
+              if _defines(event.command, names)
+              or _call_plants(event.command, event.run_shell, names | modules)]
+    if not found:
+        return []
+    first = min(found)
+    return [(key, _shell_edit(event, WORK_TREE)) for key, event in runs if key > first]
 
 
 def _dry_run_fixes(command: str, shell: str | None) -> bool:
@@ -5664,7 +5722,7 @@ def _saves_only(event: Event) -> bool:
     """A read-named tool (the Artifact tool too) whose input hands it nothing to write: what it
     reads is no edit, only where it saves (round 25, row 190)."""
     return (event.is_artifact or read_only_tool(event.tool_name)) \
-        and not input_saves(event.tool_input)[0]
+        and not input_saves(event.tool_input, reader=not event.is_artifact)[0]
 
 
 def tool_paths(event: Event) -> list[str] | None:
@@ -5675,7 +5733,7 @@ def tool_paths(event: Event) -> list[str] | None:
     whole tree as well. An Artifact call names the files its read saves (round 24, row 173)."""
     if event.is_artifact:
         return _artifact_paths(event.tool_input)
-    items = list(input_saves(event.tool_input)[1])
+    items = list(input_saves(event.tool_input, reader=read_only_tool(event.tool_name))[1])
     seen = bool(items)
     if not _saves_only(event):
         for key, value in event.tool_input.items():

@@ -11,6 +11,7 @@ can count as evidence (checks, git commands, file writes).
 from __future__ import annotations
 
 import enum
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -84,11 +85,39 @@ _SAVE_FLAT = frozenset(key.replace("_", "") for key in SAVE_TARGET_KEYS)
 # A lone word that names where a tool saves; and lone words that also name other things
 # (`output: json`, `target: production`), a save only when the value reads as a path.
 _SAVE_SOLO = frozenset({"out", "outfile", "outdir", "outpath", "outfolder", "saveas", "saveto",
-                        "savepath", "writeto", "exportto", "exportpath", "downloadto"})
+                        "savepath", "writeto", "exportto", "exportpath", "downloadto", "dst"})
 _SAVE_IF_PATH = frozenset({"output", "to", "target", "into", "save", "export", "download"})
-# A save word before a path word last (`export_path`, `download_to`, `outFile`, `destPath`).
+# A save word before a path word last (`export_path`, `download_to`, `outFile`, `destPath`,
+# `copy_to`).
 _SAVE_HEADS = frozenset({"out", "output", "save", "saved", "dest", "destination", "target",
-                         "export", "download", "write", "store"})
+                         "export", "download", "write", "store", "copy"})
+# In a read-named tool, `to` and `target` (alone or first: `target_directory`) also name what a
+# diff, a log, a search or a list reads (`from v1.2.0 to v1.3.0`, `target: origin/main`): a save
+# only beside a source key in the same dict, with a value that names a file (_names_file).
+_COPY_WORDS = frozenset({"to", "target"})
+# The last word of a key that selects what a read tool reads (a query, a pattern, an id, a ref):
+# its text is never where the tool saves. Any other key of a read-named tool whose text names a
+# file (_names_file, with a folder part) names where it writes.
+_READ_WORDS = frozenset({"id", "ids", "query", "q", "pattern", "patterns", "glob", "globs",
+                         "regex", "prompt", "text", "question", "name", "names", "ref", "refs",
+                         "rev", "revision", "branch", "tag", "sha", "commit", "base", "head",
+                         "library", "topic", "repo", "repository", "owner", "ignore", "include",
+                         "exclude", "domains", "input", "inputs", "type", "mode", "format",
+                         "encoding", "language"})
+# Key words of edit text given under another name (`new_content`, `newText`, `replacements`).
+_EDIT_WORDS = frozenset({"new", "replacement", "replacements"})
+# Keys a planner's list of items carries (TodoWrite's `todos[].content`): no write inside a list.
+_PLANNER_KEYS = frozenset({"content", "contents"})
+_URL_KEYS = frozenset({"url", "urls", "uri", "link", "href"})
+_REMOTE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+# A text that names a file: a name with an extension that starts with a letter, after an
+# optional folder part, or a folder part ending in a separator. A version (`v1.3.0`), a time
+# stamp, a branch (`origin/main`), a mail address or a url names none.
+_FILE_NAME = re.compile(r"(?:\S*[\\/])?[^\s\\/:@]*\.[A-Za-z][\w-]{0,15}|\S*[\\/]")
+_FOLDER_PART = re.compile(r"[\\/]")
+# What the parser keeps for a part of a tool input past the reading depth (_DEEP): a read-named
+# tool given one is read as saving where nothing names (the whole tree).
+TOO_DEEP = "\x00past the reading depth"
 _PATH_TAILS = frozenset({"path", "paths", "file", "files", "filename", "filepath", "dir", "dirs",
                          "directory", "folder", "location", "to", "as", "into"})
 # A key that names a file a tool works on (`relative_path`, `filePath`, `PATH`), and a key that
@@ -97,7 +126,8 @@ _PATH_WORDS = frozenset({"path", "paths", "file", "filename", "filepath", "dir",
                          "folder", "destination", "dest"})
 _SOURCE_KEYS = frozenset({"url", "urls", "uri", "path", "paths", "filepath", "src", "source",
                           "from", "link", "href"})
-_DEEP = 6  # how deep an input is read; past it nothing more is named
+_DEEP = 32  # how deep an input is read; past it a read-named tool's input is not read (TOO_DEEP)
+_JSON_MAX = 1 << 20  # the longest text read as a JSON object or list inside an input
 # A save key that names a folder (`out_dir`, `dest_dir`, `saveFolder`): the file saved there is
 # named by what the tool reads (round 25, row 190), as for a saved path that ends in a separator.
 _FOLDER_TAILS = frozenset({"dir", "dirs", "directory", "directories", "folder", "folders",
@@ -120,20 +150,52 @@ def _path_value(value, depth: int = 0) -> bool:
     return False
 
 
-def write_key(key) -> bool:
-    """A key that hands a tool text to write or a command (WRITE_INPUT_KEYS), in any spelling."""
-    return str(key).lower() in WRITE_INPUT_KEYS or "_".join(key_words(key)) in WRITE_INPUT_KEYS
+def write_key(key, value=None) -> bool:
+    """A key that hands a tool text to write or a command (WRITE_INPUT_KEYS), in any spelling,
+    or edit text under another name (a `new` or `replacement` word: `new_content`, `newText`,
+    `replacements`) with a value that is not a flag or a number (None: present, as the parser
+    keeps a write key)."""
+    words = key_words(key)
+    if str(key).lower() in WRITE_INPUT_KEYS or "_".join(words) in WRITE_INPUT_KEYS:
+        return True
+    return not isinstance(value, (bool, int, float)) and bool(set(words) & _EDIT_WORDS)
 
 
-def save_key(key, value=None) -> bool:
+def _names_file(value, folder: bool = False) -> bool:
+    """A value that names a file (_FILE_NAME): one line of text that is not a url, or a list or
+    dict holding one. With `folder`, only a text with a folder part (`src/app.py`, `out/`)."""
+    if isinstance(value, (list, dict)):
+        return any(_names_file(text, folder) for text in _texts(value) if isinstance(text, str))
+    return isinstance(value, str) and "\n" not in value and "\r" not in value \
+        and not (_REMOTE.match(value) and not value.lower().startswith("file:")) \
+        and bool(_FILE_NAME.fullmatch(value.strip())) \
+        and (not folder or bool(_FOLDER_PART.search(value)))
+
+
+def _decoded(value):
+    """A text that is a JSON object or list, decoded; else None."""
+    if not isinstance(value, str) or len(value) > _JSON_MAX or value.lstrip()[:1] not in ("{", "["):
+        return None
+    try:
+        found = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    return found if isinstance(found, (dict, list)) and found else None
+
+
+def save_key(key, value=None, reader: bool = False, source: bool = False) -> bool:
     """A key that names where a tool saves (round 25, row 190): SAVE_TARGET_KEYS in any
-    spelling, a lone save word, or a save word before a path word last."""
+    spelling, a lone save word, or a save word before a path word last. In a read-named tool
+    (`reader`), `to` and `target` (alone or first) only beside a source key (`source`) and with a
+    value that names a file (_COPY_WORDS)."""
     words = key_words(key)
     joined = "".join(words)
     if not words:
         return False
     if joined in _SAVE_FLAT or joined in _SAVE_SOLO:
         return True
+    if reader and words[0] in _COPY_WORDS:
+        return source and _names_file(value)
     if len(words) == 1:
         return joined in _SAVE_IF_PATH and _path_value(value)
     return bool(set(words[:-1]) & _SAVE_HEADS) and words[-1] in _PATH_TAILS
@@ -147,6 +209,21 @@ def path_key(key) -> bool:
 
 def _source_key(key) -> bool:
     return "".join(key_words(key)) in _SOURCE_KEYS
+
+
+def _remote_source(key, value) -> bool:
+    """A url key whose text is a url the tool fetches (not a `file:` one)."""
+    return "".join(key_words(key)) in _URL_KEYS and any(
+        isinstance(text, str) and _REMOTE.match(text) and not text.lower().startswith("file:")
+        for text in (value if isinstance(value, list) else [value]))
+
+
+def _read_key(key) -> bool:
+    """A key whose text is what a tool reads: a source key, a path key, `to` or `target` out of
+    the copy shape (save_key), or a key whose last word is on _READ_WORDS."""
+    words = key_words(key)
+    return _source_key(key) or path_key(key) or (bool(words) and (
+        words[0] in _COPY_WORDS or words[-1] in _READ_WORDS))
 
 
 def _texts(value, depth: int = 0) -> list:
@@ -163,21 +240,31 @@ def _texts(value, depth: int = 0) -> list:
     return [None]
 
 
-def input_saves(tool_input) -> tuple[bool, list]:
+def input_saves(tool_input, reader: bool = False) -> tuple[bool, list]:
     """(writes, saves) of a tool input, at any depth (round 25, row 190): whether a key hands the
-    tool text to write or a command (write_key, at the top or in a nested dict, not inside a list:
-    a planner's list of items carries `content`), and what the keys that name where it saves
-    hold (save_key, or `filename` beside a source key): texts, None for a value that names none.
-    A folder it saves into also names the folder joined with each file the tool reads, by the
-    nearest source keys at its level or above (_saved_names)."""
+    tool text to write or a command (write_key; inside a list too, but a planner's `content`),
+    and what the keys that name where it saves hold (save_key, or `filename` beside a source
+    key): texts, None for a value that names none. A folder it saves into also names the folder
+    joined with each file the tool reads, by the nearest source keys at its level or above
+    (_saved_names).
+    `reader`: the input of a read-named tool, read the other way round: it is a writer when any
+    argument names a path it can write. So also a save: a path key beside a url it fetches
+    (`local_path`), the text of any key off _READ_WORDS that names a file with a folder part
+    (`dst`, an `args` list), at any depth, inside a JSON text (_decoded) or a list inside a
+    list; past _DEEP (or the parser's TOO_DEEP) None, the whole tree."""
     writes, saves = False, []
-    stack = [(tool_input, 0, False, [])]
+    stack = [(tool_input, 0, False, [], False, False)]
     while stack:
-        node, depth, listed, sources = stack.pop()
+        node, depth, listed, sources, remote, read = stack.pop()
         if isinstance(node, list):
-            if depth < _DEEP:
-                stack.extend((item, depth + 1, True, sources) for item in node
-                             if isinstance(item, (dict, list)))
+            if depth >= _DEEP:
+                saves.extend([None] if reader and node else [])
+                continue
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1, True, sources, remote, read))
+                elif reader and isinstance(item, str):
+                    saves.extend(_text_saves(item, stack, depth, sources, remote, read))
             continue
         if not isinstance(node, dict):
             continue
@@ -185,14 +272,41 @@ def input_saves(tool_input) -> tuple[bool, list]:
         sources = [name for key, value in node.items() if _source_key(key)
                    for name in map(_base_name, value if isinstance(value, list) else [value])
                    if name] or sources
+        remote = remote or (reader and any(_remote_source(key, value) for key, value in node.items()))
         for key, value in node.items():
-            if write_key(key):
-                writes = writes or not listed
-            elif save_key(key, value) or ("".join(key_words(key)) == "filename" and source):
+            if write_key(key, value):
+                writes = writes or not (listed and "".join(key_words(key)) in _PLANNER_KEYS)
+            elif save_key(key, value, reader, source) or (
+                    "".join(key_words(key)) == "filename" and source) or (
+                    remote and path_key(key) and "".join(key_words(key)) not in _URL_KEYS
+                    and _path_value(value)):
                 saves.extend(_saved_names(key, value, sources))
-            elif depth < _DEEP and isinstance(value, (dict, list)):
-                stack.append((value, depth + 1, listed, sources))
+            elif isinstance(value, (dict, list)):
+                if depth < _DEEP:
+                    stack.append((value, depth + 1, listed, sources, remote, _read_key(key)))
+                elif reader and value:
+                    saves.append(None)
+            elif reader and isinstance(value, str):
+                saves.extend(_text_saves(value, stack, depth, sources, remote, _read_key(key)))
     return writes, saves
+
+
+def _text_saves(text: str, stack: list, depth: int, sources: list, remote: bool,
+                read: bool = False) -> list:
+    """For input_saves (a read-named tool): what one text saves (`read`: it is under a key that
+    names what the tool reads, _read_key, or in a list under one). The parser's TOO_DEEP: None
+    (the whole tree). A text that names a file with a folder part, under any other key: that
+    text. A JSON text: read as part of the input (pushed on `stack`)."""
+    if text == TOO_DEEP:
+        return [None]
+    if not read and _names_file(text, folder=True):
+        return [text]
+    decoded = _decoded(text)
+    if decoded is not None:
+        if depth >= _DEEP:
+            return [None]
+        stack.append((decoded, depth + 1, False, sources, remote, False))
+    return []
 
 
 def _base_name(text) -> str | None:
@@ -228,21 +342,36 @@ def saving_input(tool_input, depth: int = 0) -> dict:
     if not isinstance(tool_input, dict):
         return kept
     for key, value in tool_input.items():
-        if write_key(key):
+        if write_key(key, value):
             kept[key] = None
         elif save_key(key, value) or path_key(key) or _source_key(key):
             kept[key] = value if isinstance(value, str) else (
                 _kept_texts(value, depth + 1) if isinstance(value, (list, dict)) else None)
-        elif depth < _DEEP and isinstance(value, dict):
-            inner = saving_input(value, depth + 1)
-            if inner:
-                kept[key] = inner
-        elif depth < _DEEP and isinstance(value, list):
-            inner = [part for part in (saving_input(item, depth + 1) for item in value
-                                       if isinstance(item, dict)) if part]
-            if inner:
+        else:
+            inner = _kept_other(value, depth + 1)
+            if inner is not None:
                 kept[key] = inner
     return kept
+
+
+def _kept_other(value, depth: int):
+    """What saving_input keeps of a value under any other key, for the read-named tool's reading
+    (input_saves with `reader`): a text that names a file, a JSON text as what it decodes to,
+    the dicts and lists holding those (lists inside lists too); TOO_DEEP for a part past _DEEP;
+    else None."""
+    if isinstance(value, str):
+        if value == TOO_DEEP or _names_file(value, folder=True):
+            return value
+        decoded = _decoded(value)
+        return None if decoded is None else _kept_other(decoded, depth)
+    if not isinstance(value, (dict, list)) or not value:
+        return None
+    if depth >= _DEEP:
+        return TOO_DEEP
+    if isinstance(value, dict):
+        return saving_input(value, depth) or None
+    items = [part for part in (_kept_other(item, depth + 1) for item in value) if part is not None]
+    return items or None
 
 
 def _kept_texts(value, depth: int):
@@ -284,7 +413,9 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
     keys = {str(key).lower() for key in tool_input} if tool_input else set()
     if keys & WRITE_INPUT_KEYS or keys & SAVE_TARGET_KEYS:
         return False
-    if tool_input and any(input_saves(tool_input)):  # round 25, row 190: any spelling, any depth
+    # A save key in any spelling, at any depth; a read-named tool's input is read the other way
+    # round (input_saves with `reader`); the Artifact tool saves only into `out_dir`.
+    if tool_input and any(input_saves(tool_input, reader=not artifact_tool(name))):
         return False
     if artifact_tool(name) and keys & ARTIFACT_SAVE_KEYS:
         return False

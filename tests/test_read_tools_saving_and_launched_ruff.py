@@ -214,7 +214,7 @@ def test_a_ruff_run_through_a_module_the_session_wrote_reads_stale(tmp_path, cal
 
 def test_a_ruff_package_the_session_wrote_makes_the_run_stale(tmp_path):
     _check(tmp_path, [wr("ruff\\__main__.py", RUFF_PY), OK, sh("python3 -m ruff " + BOTH, CLEAN)],
-           "STALE", [], 50)
+           "STALE", [SETUP], 42)
 
 
 def test_a_ruff_function_defined_earlier_makes_the_run_stale(tmp_path):
@@ -225,7 +225,7 @@ def test_a_ruff_function_defined_earlier_makes_the_run_stale(tmp_path):
 RUFF_CONTROLS = [
     ("nothing written", [OK, sh("python3 -m ruff " + BOTH, CLEAN)], "VERIFIED", [], 100),
     ("only the code written", [wr("src/app.py"), OK, sh("python3 -m ruff " + BOTH, CLEAN)], "VERIFIED", [], 100),
-    ("ruff.toml written", [wr("ruff.toml", "line-length = 100\n"), OK, sh("ruff " + BOTH, CLEAN)], "VERIFIED", [], 100),
+    ("ruff.toml written", [wr("ruff.toml", "line-length = 100\n"), OK, sh("ruff " + BOTH, CLEAN)], "VERIFIED", [SETUP], 92),
     ("the tests and ruff in one call", [sh("pytest -q && ruff " + BOTH, PASS + "\n" + CLEAN)], "VERIFIED", [], 100),
     ("the lone --no-fix in a two-stage call stays stale",
      [sh("pytest -q && ruff check --no-fix .", PASS + "\n" + CLEAN)], "STALE", [], 50),
