@@ -191,6 +191,8 @@ def _text(value) -> str:
 
 
 _EXIT_CODE_RE = re.compile(r"[Ee]xit code:? (\d+)")
+# Where Claude Code writes the code: the head of the result text.
+_EXIT_CODE_HEAD_RE = re.compile(r"\s*(?:Error: )?[Ee]xit code:? (\d+)")
 _TS_RE = re.compile(
     r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?"
     r"\s*(Z|[+-]\d{2}:?\d{2})?$"
@@ -334,8 +336,13 @@ def exit_code_of(event: Event) -> None:
     The structured record is the tool_result's is_error flag: false means
     the command exited 0. "Exit code N" in the text only ever adds a failure
     code; a 0 printed in the text of a failed result is never taken (an
-    exit code claimed only by printed text is no success)."""
-    match = _EXIT_CODE_RE.search(event.output[:500])
+    exit code claimed only by printed text is no success). In a result not
+    marked failed the code counts only at the head of the text, where Claude
+    Code writes it: an "Exit code: 2" that the command itself printed further
+    down is its output, not its exit code."""
+    head = event.output[:500]
+    match = (_EXIT_CODE_RE.search(head) if event.is_error
+             else _EXIT_CODE_HEAD_RE.match(head))
     code = log_int(match.group(1), 1) if match else None
     if code:
         event.exit_code = code

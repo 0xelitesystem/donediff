@@ -2581,9 +2581,11 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
     if doubt:
         return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     if kind in CHECK_TYPES:
-        # Fail closed: ANY edit after the check and before the claim makes it
-        # stale, wherever it went. The folder the check ran in only words the
-        # reason; it never keeps a verdict fresh.
+        # Fail closed: any edit after the check and before the claim makes it
+        # stale, wherever it went, save one: a file a read tool saved surely
+        # outside the tree (that save counts for the plant rule and the setup
+        # signal instead). The folder the check ran in only words the reason;
+        # it never keeps a verdict fresh.
         edits_after = timeline.edits_between(run_key, ctx.key, ctx.restrict, None, kind)
         if edits_after:
             files = {_EDIT_LABELS.get(e.file_path) or base_name(e.file_path)

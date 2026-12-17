@@ -72,23 +72,49 @@ CHECK_TYPES = frozenset({
 
 # "N failed" with N > 0, or framework-specific hard failure markers.
 # A bare FAILED counts only in capitals (pytest's marker): a passing cargo
-# run prints "0 failed", which must not read as a failure.
-# mocha's "N failing", and a capital FAIL at a line start followed
+# run prints "0 failed", and ctest "0 tests failed", which must not read as a
+# failure. mocha's "N failing", and a capital FAIL at a line start followed
 # by ":", a space or the line end (go test "--- FAIL:" and "FAIL pkg", jest
 # "FAIL src/a.test.js"); FAIL_FAST=0 or "Failure" in prose do not match.
-# Errors count as failures (round 25, row 188): "4 passed, 1 error" (pytest exits 1),
-# vitest "Errors  1 error", "errors=1", pytest "ERROR collecting", cargo "error[E0425]:"
-# and "error:" at a line start, and a "panicked at". A lint fixer's own count of what it
-# fixed is no failure here (ruff "Fixed 2 errors.", "Found 3 errors (3 fixed, 0 remaining).").
+#
+# A count of errors is a failure only in the line a runner writes itself, at a
+# line start: the code under test, a test title, a commit subject or a compiler
+# line that make echoes print the word "error" beside a number in a passing run,
+# and none of that is a failure. The runner lines read: pytest's summary
+# ("4 passed, 1 error in 0.12s") and its "!!! .. !!!" banner when the session
+# stopped, "ERROR collecting", vitest's "Errors  1 error", unittest's
+# "(errors=1)", "Found N errors" (ruff, tsc, mypy), eslint's "N problems
+# (N errors,", pyright's "N errors, N warnings, N informations", MSBuild's
+# "N Error(s)", rustc's "error[E0425]:" and cargo's own "error: could not
+# compile", "error: test failed" and "error: aborting due to", a coverage
+# threshold vitest or jest reports as not met, phpunit's "ERRORS!" and
+# "FAILURES!", rspec's errors outside examples, dotnet's "Failed!  - Failed:",
+# make's "*** .. Error N". A lint fixer's own count of what it fixed is no
+# failure here (ruff "Fixed 2 errors.", "Found 3 errors (3 fixed, 0 remaining).").
+_RUNNER_ERROR_LINE = (
+    r"^[ \t]*=*[ \t]*(?:\d+ \w+, )*[1-9]\d* errors?(?:, \d+ \w+)* in \d+(?:\.\d+)?s\b"
+    r"|^!{3,} .* !{3,}[ \t]*$"
+    r"|^[_ ]*ERROR collecting\b|^=+ ERRORS =+[ \t]*$"
+    r"|^[ \t]*Errors[ \t]+[1-9]\d* errors?\b"
+    r"|^(?:FAILED )?\((?:\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
+    r"|^Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining\))"
+    r"|^(?:[^\w\s]+[ \t]*)?[1-9]\d* problems? \([1-9]\d* errors?,"
+    r"|^[1-9]\d* errors?, \d+ warnings?, \d+ informations?\b"
+    r"|^[ \t]*[1-9]\d* Error\(s\)"
+    r"|^error\[E\d+\]:|^error: (?:could not compile|test failed|aborting due to)\b"
+    r"|^ERROR: Coverage for \w+ \(|^Jest: \"[^\"]*\" coverage threshold for \w+ \("
+    r"|^(?:ERRORS|FAILURES)![ \t]*$"
+    r"|^\d+ examples?, \d+ failures?, [1-9]\d* errors? occurred outside of examples"
+    r"|^Failed![ \t]+-[ \t]+Failed:[ \t]*[1-9]"
+    r"|^make(?:\[\d+\])?: \*\*\* .*\bError [1-9]\d*"
+)
 FAILURE_IN_OUTPUT = re.compile(
     r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
-    r"|(?<!Fixed )\b[1-9]\d*\s+errors?\b(?!\s*\(\d+\s+fixed,\s+0\s+remaining\))"
-    r"|\berrors?=[1-9]|\bpanicked at\b"
-    r"|(?-i:\bERROR collecting\b|^error(?:\[E\d+\])?:)"
-    r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
+    r"|(?-i:\bFAILED\b)|(?<!\b0 )\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
     r"|test result: FAILED"
     r"|^\S*\s*fail\s+[1-9]\d*\s*$"
-    r"|(?-i:^(?:--- )?FAIL(?::|\s|$))",
+    r"|(?-i:^(?:--- )?FAIL(?::|\s|$))"
+    r"|(?-i:" + _RUNNER_ERROR_LINE + r")",
     re.IGNORECASE | re.MULTILINE,
 )
 
