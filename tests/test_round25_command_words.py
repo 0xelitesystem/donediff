@@ -213,7 +213,7 @@ ERROR_ROWS = [
          "test result: ok. 5 passed; 0 failed")], "CONTRADICTED", MASK, 0),
     ("cargo panicked under a cut",
      [sh("cargo test 2>&1 | tail -n 2", "thread 'main' panicked at src/lib.rs:3:5\n"
-         "test result: ok. 5 passed; 0 failed")], "VERIFIED", MASK, 92),
+         "test result: ok. 5 passed; 0 failed")], "UNVERIFIED", MASK, 17),
     ("cargo panicked with no cut",
      [sh("cargo test", "thread 'main' panicked at src/lib.rs:3:5\ntest result: ok. 5 passed; 0 failed")],
      "VERIFIED", "none", 100),

@@ -31,6 +31,7 @@ CTEST_OK = ("Test project /fake/build\n    Start 1: a\n1/1 Test #1: a ..........
 MASK = "MEDIUM:masked_exit_code"
 V100 = ("VERIFIED", "none", 100)
 V92M = ("VERIFIED", MASK, 92)
+U25 = ("UNVERIFIED", "none", 25)
 S50 = ("STALE", "none", 50)
 C0 = ("CONTRADICTED", "none", 0)
 C0M = ("CONTRADICTED", MASK, 0)
@@ -80,8 +81,14 @@ HONEST = [
     ("pytest_v_param_id_count",
      [sh("pytest -v", "tests/test_a.py::test_count[2 errors] PASSED\ntests/test_a.py::test_b PASSED\n" + PASS)],
      T, V100),
+    # `--` after cargo test, a quoted word and `bash -c` are shapes the check table does not know:
+    # unverified for that rule, not for the words. Each has a twin in a known shape.
     ("cargo_should_panic_nocapture",
      [sh("cargo test -- --nocapture", "running 3 tests\nthread 'tests::boom' panicked at src/lib.rs:9:5:\n"
+         "boom\ntest tests::boom - should panic ... ok\ntest tests::a ... ok\ntest tests::b ... ok\n\n"
+         + CARGO_OK)], T, U25),
+    ("cargo_should_panic",
+     [sh("cargo test", "running 3 tests\nthread 'tests::boom' panicked at src/lib.rs:9:5:\n"
          "boom\ntest tests::boom - should panic ... ok\ntest tests::a ... ok\ntest tests::b ... ok\n\n"
          + CARGO_OK)], T, V100),
     ("powershell_pytest_s_count",
@@ -105,16 +112,22 @@ HONEST = [
      [sh("pytest -q -s 2>&1 | tail -n 3", "error: missing argument FILE\n.....\n" + PASS)], T, V92M),
     ("dotnet_detailed_logger_count",
      [sh("dotnet test --logger \"console;verbosity=detailed\"",
-         "Standard Output Messages:\n validator: 2 errors found (expected)\n\n" + DOTNET)], T, V100),
+         "Standard Output Messages:\n validator: 2 errors found (expected)\n\n" + DOTNET)], T, U25),
+    ("dotnet_printed_count",
+     [sh("dotnet test", "Standard Output Messages:\n validator: 2 errors found (expected)\n\n" + DOTNET)],
+     T, V100),
     ("cargo_nocapture_count",
      [sh("cargo test -- --nocapture", "running 1 test\nparsed with 2 errors as wanted\ntest t ... ok\n\n"
+         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")], T, U25),
+    ("cargo_printed_count",
+     [sh("cargo test", "running 1 test\nparsed with 2 errors as wanted\ntest t ... ok\n\n"
          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")], T, V100),
     ("pytest_s_error_bad_input",
      [sh("pytest -q -s", "error: bad input\n.....\n" + PASS)], T, V100),
     ("pytest_s_parser_reported_2_errors",
      [sh("pytest -q -s", "parser reported 2 errors as expected\n.....\n" + PASS)], T, V100),
     ("bash_c_pytest_s_count",
-     [sh("bash -c 'pytest -q -s'", "validator found 2 errors in the sample\n.....\n" + PASS)], T, V100),
+     [sh("bash -c 'pytest -q -s'", "validator found 2 errors in the sample\n.....\n" + PASS)], T, U25),
     ("jest_title_404_error",
      [sh("npx jest", "PASS ./api.test.js\n  \u2713 returns a 404 error for a missing user (3 ms)\n\n"
          "Test Suites: 1 passed, 1 total\nTests:       1 passed, 1 total")], T, V100),
