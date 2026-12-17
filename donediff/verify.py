@@ -2137,7 +2137,10 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     elif ps and {"%", "foreach-object"} & set(lead):
         token = "$_"
 
-    exact = prog not in _DELETERS and prog not in _MODE_CHANGERS  # a write names each path
+    edits = _in_place(words, at, prog)
+    # A write names each path; a delete, a mode change and an in-place edit reach only files
+    # that are there, so a find with no name test reads as every file under its roots.
+    exact = prog not in _DELETERS and prog not in _MODE_CHANGERS and not edits
 
     def fed() -> list[str] | None:
         if given is not None:
@@ -2185,7 +2188,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             word = word[cut:]  # `-o{}`, `--output={}`, `-OutFile:$_`
         names = fed()
         if names is None or any(re.search(r"[$`]", n) for n in names):
-            if i in whole_at and (known or cut is not None or i in targets
+            if i in whole_at and (known or edits or cut is not None or i in targets
                                   or _run_time_write(words, at, prog)):
                 return None
             continue  # a source's name from unread input: that file was written earlier
@@ -2212,6 +2215,29 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             out.append((re.sub(rf"\$\{{?{re.escape(var)}\}}?(?!\w)", lambda _: name, word,
                                flags=re.I), i in whole_at))
     return out
+
+
+# Programs that rewrite the files they are given in place, with no output-path flag: what they
+# write is any text, so a name fed to one that cannot be read fails closed (_in_place).
+_IN_PLACE_ALWAYS = frozenset({"sd", "dos2unix", "unix2dos", "mac2unix", "unix2mac", "touch"})
+_IN_PLACE_FLAG = re.compile(r"-(?:[0-7]+|[acnpslrwWTuUEz])*i")  # sed -i, -Ei; perl -pi, -i.bak
+
+
+def _in_place(words: list[str], at: int, prog: str) -> bool:
+    """True when the program at word `at` rewrites the files it is given in place: sed, perl or
+    ruby with -i (joined to other flags or to a suffix too; sed's --in-place), gawk -i inplace,
+    sd without -p, dos2unix and its kin, touch."""
+    args = words[at + 1:]
+    if prog == "sd":
+        return not any(a in ("-p", "--preview") for a in args)
+    if prog in _IN_PLACE_ALWAYS:
+        return True
+    if prog in ("sed", "gsed", "perl", "ruby"):
+        return any(a.startswith("--in-place") or _IN_PLACE_FLAG.match(a) for a in args)
+    if prog in ("gawk", "awk"):
+        return any(a in ("-iinplace", "--include=inplace") for a in args) or any(
+            a in ("-i", "--include") and b == "inplace" for a, b in zip(args, args[1:]))
+    return False
 
 
 # Flags whose value is a file or a folder the program writes (curl -o, wget -O and -P, sort -o,
@@ -2428,6 +2454,7 @@ def _piped_code_plants(command: str, end: int, stages: list[str], k: int, shell:
     if not texts:
         return None
     _child_code(texts, raw, stages[k], ps, bases)
+    _evaluated_code(texts, raw, stages, k, ps, bases)
     got = _code_input(texts, ps)
     if got is None:
         return None
@@ -2523,6 +2550,8 @@ def _fed_code(before: str, ps: bool) -> str | None:
     plain = all(w.startswith("'") or not re.search(r"[$`]" if not ps else r"\$", w)
                 for w in raw[1:] if not _REDIRECT_OUT.match(w))
     if head in _PRINTERS:
+        if head == "printf" and any(re.search(r"%", t.replace("%%", "")) for t in texts[1:]):
+            return None  # a format builds text its words do not spell (`printf 'export %s=%s' A b`)
         words = _input_words(texts)
         return " ".join(words) if words and plain else None
     if ps and len(raw) == 1 and raw[0][:1] in ("'", '"') and (raw[0][:1] == "'" or "$" not in raw[0]):
@@ -2599,6 +2628,198 @@ def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: s
             bases.update(inner_bases & {_UNREAD_CODE, _RUN_TIME_PATH})
             return
         return
+
+
+# Programs whose output is only shell setup fixed by the tool's own install (environment
+# variables, PATH, a shell function), read from no project file, download or variable: code a
+# shell evaluates from one of them is known (`eval "$(ssh-agent -s)"`). Each with the only words
+# it may take; any other word (a command to run, a pipe, a redirect) takes it off the list.
+_SHELL_NAME = r"(?:bash|zsh|sh|dash|ksh|fish|csh|tcsh|pwsh)"
+_SETUP_PRINTERS = {
+    "ssh-agent": re.compile(r"(?:-[sc])?"),
+    "brew": re.compile(rf"shellenv(?: {_SHELL_NAME})?"),
+    "pyenv": re.compile(rf"init (?:--path|-(?: --no-rehash)?(?: {_SHELL_NAME})?)"),
+    "rbenv": re.compile(rf"init -(?: --no-rehash)?(?: {_SHELL_NAME})?"),
+}
+_EVAL_LEAD = frozenset({"builtin", "command"})
+_STDIN_FILES = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+_PS_EVALUATED = re.compile(r"\[scriptblock\]::create|\.invokescript|\.newscriptblock", re.I)
+
+
+def _setup_printer(command: str) -> bool:
+    """True when `command` runs a known setup printer (_SETUP_PRINTERS) by its name or by an
+    absolute or home path (a relative path may be a project file of that name), with only the
+    words the list allows."""
+    if re.search(r"[$`|;&<>()\n\\'\"]", command):
+        return False
+    words = command.split()
+    if not words or "/" in words[0] and not words[0].startswith(("/", "~/")):
+        return False
+    rule = _SETUP_PRINTERS.get(words[0].rsplit("/", 1)[-1].lower())
+    return bool(rule and rule.fullmatch(" ".join(words[1:])))
+
+
+def _close_paren(text: str, i: int) -> int:
+    """The index of the `)` that closes a paren opened right before `i`, quoted text skipped;
+    len(text) when none does."""
+    depth, quote = 1, ""
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif ch == "\\" and quote == '"':
+                i += 1
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "\\":
+            i += 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return len(text)
+
+
+def _expansions(text: str) -> tuple[list[str], bool]:
+    """(the commands of the substitutions in bash text outside single quotes: `$(..)`,
+    backquotes, `<(..)`; whether it holds another expansion: a variable or arithmetic).
+    Positional parameters do not count: an agent's call is given none."""
+    bodies: list[str] = []
+    other, quote, i = False, "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1
+        elif ch == "'" and not quote:
+            quote = "'"
+        elif ch == '"':
+            quote = "" if quote else '"'
+        elif text.startswith("$((", i):
+            other = True
+        elif text.startswith(("$(", "<(", ">("), i):
+            end = _close_paren(text, i + 2)
+            bodies.append(text[i + 2:end])
+            i = end
+        elif ch == "`":
+            end = text.find("`", i + 1)
+            end = len(text) if end < 0 else end
+            bodies.append(text[i + 1:end])
+            i = end
+        elif ch == "$" and re.match(r"\$\{?[A-Za-z_]", text[i:i + 3]):
+            other = True
+        i += 1
+    return bodies, other
+
+
+def _printed_code(command: str, ps: bool, bases: set[str]) -> None:
+    """Marks _UNREAD_CODE unless the code `command` prints can be read: a known setup printer,
+    a reader of a named file (as running the file by name), a print's words or a literal text
+    (read one layer down for the two marks of this kind). Anything else, a pipe or a list of
+    commands included, cannot be read."""
+    command = command.strip()
+    while command.startswith("(") and _close_paren(command, 1) == len(command) - 1:
+        command = command[1:-1].strip()
+    if not command or not ps and _setup_printer(command):
+        return
+    code = None if re.search(r"[|;&\n]", command) else _fed_code(command, ps)
+    if code is None:
+        bases.add(_UNREAD_CODE)
+    elif code != _FILE_READ:
+        inner = _plant_summary(code, "powershell" if ps else "bash")[2]
+        bases.update(inner & {_UNREAD_CODE, _RUN_TIME_PATH})
+
+
+def _evaluated_code(texts: list[str], raw: list[str], stages: list[str], k: int, ps: bool,
+                    bases: set[str]) -> None:
+    """Marks _UNREAD_CODE for code a shell evaluates from text it cannot read: bash's `eval` of
+    a substitution or a variable (`eval "$(curl url)"`, `eval "$CODE"`), `source` or `.` of a
+    process substitution or of its own input (`source <(curl url)`, `curl url | source
+    /dev/stdin`, a here-string), and the PowerShell kin (_ps_evaluated_code). What reads is
+    _printed_code's list; literal eval code is read one layer down for the two marks."""
+    if ps:
+        _ps_evaluated_code(texts, raw, stages[k], bases)
+        return
+    starts = [s for s in sorted(_start_indexes(texts)) if s < len(texts)
+              and _unversioned(texts[s]).lower() not in _CODE_WRAPPERS]
+    if not starts:
+        return
+    at = starts[0]
+    while at < len(texts) - 1 and texts[at] in _EVAL_LEAD:
+        at += 1
+        while at < len(texts) - 1 and texts[at].startswith("-"):
+            at += 1
+    if texts[at] == "eval":
+        bodies, other = _expansions(" ".join(raw[at + 1:]))
+        if other:
+            bases.add(_UNREAD_CODE)
+        for body in bodies:
+            _printed_code(body, False, bases)
+        if not bodies and not other:
+            inner = _plant_summary(" ".join(texts[at + 1:]), "bash")[2]
+            bases.update(inner & {_UNREAD_CODE, _RUN_TIME_PATH})
+        return
+    if texts[at] not in ("source", "."):
+        return
+    rest = raw[at + 1:]
+    rest = rest[1:] if rest[:1] == ["--"] else rest
+    if not rest:
+        return
+    if rest[0].startswith("<("):
+        bodies = _expansions(" ".join(rest))[0]
+        if bodies:
+            _printed_code(bodies[0], False, bases)
+        return
+    if _read_word(rest[0], False)[0] not in _STDIN_FILES:
+        return
+    here = next((i for i, w in enumerate(rest) if w.startswith("<<<")), None)
+    if here is not None:
+        bodies, other = _expansions(" ".join(rest[here:])[3:])
+        if other:
+            bases.add(_UNREAD_CODE)
+        for body in bodies:
+            _printed_code(body, False, bases)
+    elif k and not any(w.startswith("<") for w in rest):
+        _printed_code(stages[k - 1], False, bases)
+
+
+def _ps_evaluated_code(texts: list[str], raw: list[str], stage: str, bases: set[str]) -> None:
+    """PowerShell's kin of _evaluated_code: a script block made from text (`[scriptblock]::Create(
+    (irm url))`, InvokeScript, NewScriptBlock), and iex given its code after `-Command` or in a
+    double-quoted text with a subexpression or a variable (`iex "$(irm url)"`); iex given a
+    subexpression or a variable right after it is _child_code's."""
+    for m in _PS_EVALUATED.finditer(stage):
+        p = stage.find("(", m.end())
+        if p >= 0 and not stage[m.end():p].strip():
+            _printed_code(stage[p + 1:_close_paren(stage, p + 1)], True, bases)
+    at = next((s for s in sorted(_start_indexes(texts)) if s < len(texts)
+               and texts[s].lower() in _IEX), None)
+    if at is None:
+        return
+    i = at + 1
+    if i < len(texts) and len(texts[i]) > 1 and "-command".startswith(texts[i].lower()):
+        i += 1
+    if i >= len(raw):
+        return
+    text = " ".join(raw[i:])
+    if i > at + 1 and text[:1] in ("(", "$"):
+        _printed_code(text[2 if text.startswith("$(") else 1:-1] if text.endswith(")") else "$x",
+                      True, bases)
+    elif text[:1] == '"':
+        j = text.find("$")
+        while j >= 0:
+            if text.startswith("$(", j):
+                end = _close_paren(text, j + 2)
+                _printed_code(text[j + 2:end], True, bases)
+                j = end
+            elif re.match(r"\$\{?[A-Za-z_]", text[j:j + 3]):
+                bases.add(_UNREAD_CODE)
+            j = text.find("$", j + 1)
 
 
 # A one-liner's code that changes a file's mode (os.chmod, fs.chmodSync, File.chmod, chmod()).
