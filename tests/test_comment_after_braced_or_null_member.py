@@ -86,7 +86,7 @@ def test_a_check_pytest_refuses_reads_unverified(tmp_path, tool):
     (f"Write-Output a?.b# ; {_T}", "PowerShell"),
     # PowerShell prints `x?.a#` here and runs the check: a braced name with `?.`
     # after it does not end the token in an argument.
-    (_PS + f"Write-Output ${{s}}?.a# ; {_T}", "PowerShell"),
+    (f"Write-Output ${{s}}?.a# ; {_T}", "PowerShell"),
 ])
 def test_a_hash_kept_before_the_check_now_caps_it(tmp_path, command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS) is None
