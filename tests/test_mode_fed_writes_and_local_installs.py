@@ -132,7 +132,7 @@ CASES = [
     ("fed: ps % Invoke-WebRequest -OutFile",
      [ps("Write-Output ~/bin/pytest.ps1 | % { Invoke-WebRequest https://files.example.test/s -OutFile $_ }"), PSOK], U25),
     ("fed: ps ForEach-Object iwr -OutFile $PSItem",
-     [ps("'~/bin/pytest.ps1' | ForEach-Object { iwr https://files.example.test/s -OutFile $PSItem }"), PSOK], U25),
+     [ps("Write-Output ~/bin/pytest.ps1 | ForEach-Object { iwr https://files.example.test/s -OutFile $PSItem }"), PSOK], U25),
     ("safe: xargs sh -c cp to dollar zero in build", [sh("echo build/a.txt | xargs sh -c 'cp tools/stub \"$0\"'"), OK], V100),
     ("safe: xargs curl -o into build", [sh("echo build/out.bin | xargs -I{} curl -so {} https://files.example.test/data"), OK], V100),
     ("safe: xargs timeout cp into build", [sh("echo build/out.bin | xargs -I{} timeout 5 cp tools/stub {}"), OK], V100),

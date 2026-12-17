@@ -1433,6 +1433,7 @@ _START_NEXT = {
 # Runner words: `uv run pytest` starts pytest (conda run's -n and -p take a value).
 _START_AFTER_RUN = frozenset({"uv", "poetry", "pdm", "hatch", "pipx", "npm", "pnpm", "yarn",
                               "bun", "rye", "conda", "pipenv"})
+_TIMEOUT_FLAGS = _flag_sets("-s -k --signal --kill-after", "-v --verbose --preserve-status --foreground")
 _RUN_FLAGS = {"conda": _flag_sets("-n -p --name --prefix --cwd",
                                   "--no-capture-output --live-stream")}
 # Script runners (round 24, row C8): (flags that take a value, flags after which code
@@ -1544,6 +1545,9 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
             for k in range(j, len(texts) - 1):
                 if texts[k] in _FIND_EXEC:
                     starts.setdefault(k + 1, True)
+        elif word == "timeout":  # `timeout -s KILL 5 cp ..`: its flags, the duration, the program
+            j, sure = _past_flags(texts, j, *_TIMEOUT_FLAGS)
+            starts.setdefault(j + 1, sure)
         i += 1
     return starts
 
@@ -1570,6 +1574,8 @@ def _registry_name(text: str, installer: str) -> bool:
     """True for an installer's word that names a registry package: no `/`, or a form of
     _REGISTRY_NAMES for that installer. A path is no registry name."""
     form = _REGISTRY_NAMES.get(installer)
+    if _package_name(text.lower()):
+        return False  # a package file (`dnf install phpunit-9.5.0-1.noarch.rpm`) is read from disk
     return not _PATH_SEP.search(text) or bool(form and form.fullmatch(text.lower()))
 
 
@@ -1586,6 +1592,7 @@ _PLAIN_VAR = re.compile(r"\$\{?(\w+)\}?")
 _FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"})
 _PS_LISTERS = frozenset({"get-childitem", "gci", "ls", "dir"})
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FIND_NOT_AND = frozenset({"!", "-not", "-o", "-or", "(", ")", ",", "-regex", "-iregex"})
 _FOR_LOOP = re.compile(r"(?:^|[;&|\n(]|\bdo\b|\bthen\b)\s*for\s+(\w+)\s+in\b(.*?)(?:;|\n)\s*do\b",
                        re.S)
 
@@ -1596,26 +1603,86 @@ def _piece_names(piece: str) -> set[str]:
     the installer wrote it there, and a write there is a plant on its own (C7 F14). A glob
     stays a pattern; one that starts with a wildcard counts only in a program folder
     (`~/bin/*` yes, `scripts/*.sh` no)."""
-    parts = [p for p in _PATH_SEP.split(piece.lower()) if p]
+    parts = _resolved([p for p in _PATH_SEP.split(piece.lower()) if p])
     if not parts or any(p in _INSTALL_PARTS or _VENV_ROOT.fullmatch(p) for p in parts[:-1]):
         return set()
     base = _RUN_SUFFIX.sub("", parts[-1])
-    if _WILD.match(base) and not _raw_program_folder(piece):
+    if _WILD.match(base) and not _may_hold_programs(("/" if piece[:1] in "/\\" else "") + "/".join(parts)):
         return set()
     return {base, base[:-3]} if base.endswith(".py") else {base}
 
 
-def _mode_names(texts: list[str], at: int, prog: str) -> set[str]:
+def _resolved(parts: list[str]) -> list[str]:
+    """Path parts with `.` dropped and each `..` taking back the part before it (`~/.venv/../bin`
+    is `~/bin`); a `..` with nothing before it stays."""
+    out: list[str] = []
+    for part in parts:
+        if part == "..":
+            if out and out[-1] != "..":
+                out.pop()
+                continue
+        elif part == ".":
+            continue
+        out.append(part)
+    return out
+
+
+def _may_hold_programs(piece: str) -> bool:
+    """True when a path's folder is or may be a program folder: _raw_program_folder, or a folder
+    part with a wildcard in a path from a home or a root (`~/b?n/*`, `~/*/bin/*`), which may
+    match a bin folder."""
+    if _raw_program_folder(piece):
+        return True
+    rooted = piece[:1] in "/\\~$%" or bool(re.match(r"[A-Za-z]:", piece))
+    return rooted and any(_WILD.search(p) for p in _PATH_SEP.split(piece)[:-1])
+
+
+def _brace_words(text: str, limit: int = 64) -> list[str]:
+    """A word as bash's brace list gives it (`pytes{t,}` is pytest and pytes, `{a,b}.sh` a.sh and
+    b.sh), at most `limit` words; the word itself when it holds no list (`{}` is none)."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", text)
+    if not m:
+        return [text]
+    out: list[str] = []
+    for alt in m.group(1).split(","):
+        out += _brace_words(text[:m.start()] + alt + text[m.end():], limit)
+        if len(out) >= limit:
+            return out[:limit]
+    return out
+
+
+def _mode_names(texts: list[str], at: int, prog: str, cwd: str | None = None) -> set[str]:
     """The base names of the files a mode, owner or flag change at word `at` names (round
     25, row 183): its operands but a flag (`-R`, `+i`, a cmd switch `/grant`) and the mode or
     owner word of chmod, chown and chgrp (none with `--reference=`), as _piece_names reads
     them. Names its words do not hold are marked: from its input (behind xargs, behind
     parallel with no `:::`, no file operand, `{}`, PowerShell's `$_`), a glob, a variable
-    (`"$f"`), a name made at run time (`$(..)`, `parallel :::: list`)."""
-    words = [t for t in texts[at + 1:] if t and t[0] != "-"]
-    if prog in _OWNER_FIRST and not any(t.startswith("--reference") for t in texts[at + 1:]):
-        words = words[1:]  # the mode (`+x`, `755`) or the owner
+    (`"$f"`), a name made at run time (`$(..)`, `parallel :::: list`). A recursive change (`-R`,
+    `/T`) names every file under its folders; a brace list names each word it gives; `cwd` is the
+    folder a `cd` earlier in the call moved to."""
+    rest = texts[at + 1:]
+    if prog == "xattr":  # `-w NAME VALUE`, `-d NAME`, `-p NAME`: an attribute, no file
+        kept, i = [], 0
+        while i < len(rest):
+            word, i = rest[i], i + 1
+            if len(word) > 1 and word[0] == "-" and word[1] != "-":
+                i += {"w": 2, "d": 1, "p": 1}.get(word[-1], 0)
+            kept.append(word)
+        rest = kept
+    words = [t for t in rest if t and t[0] != "-"]
+    if prog in _OWNER_FIRST and not any(t.startswith("--reference") for t in rest) \
+            and not (prog == "chmod" and any(re.fullmatch(r"-[rwxXst]+", t) for t in rest)):
+        words = words[1:]  # the mode (`+x`, `755`; `-x` is a mode too) or the owner
     operands = [t for t in words if t[0] != "+" and not re.fullmatch(r"/[A-Za-z]+", t)]
+    recursive = any(re.fullmatch(r"-[A-Za-z]*R[A-Za-z]*|--recursive|/[TtSs]", t)
+                    or prog == "xattr" and re.fullmatch(r"-[a-z]*r[a-z]*", t) for t in rest)
+    operands = [w for t in operands for w in _brace_words(t)]
+    if cwd is not None:
+        operands = [_cwd_joined(cwd, t.replace("\\", "/")) if t != "{}" and not _PIPE_ITEM.fullmatch(t)
+                    else t for t in operands]
+    if recursive:
+        operands += [t.rstrip("/\\") + tail for t in operands if t != "{}" and not _PIPE_ITEM.fullmatch(t)
+                     for tail in ("/*", "/*/*")]
     lead = {_unversioned(t) for t in texts[:at]}
     given = "parallel" in lead and ":::" in texts  # the names are on the line
     fed = bool(lead & {"xargs", "parallel"}) and not given
@@ -1658,7 +1725,7 @@ def _mode_marks(command: str, shell: str | None, bases: frozenset[str],
     if _FED in bases:
         got = _fed_names(command, shell)
         if got is None:
-            return "an earlier call changes the mode of files its input names"
+            return "an earlier call changes the mode of files it does not name"
         patterns |= got
     hit = sorted(n for n in names if any(fnmatchcase(n, p) for p in patterns))
     return f"an earlier call changes the mode of `{hit[0]}`" if hit else None
@@ -1743,6 +1810,19 @@ def _fed_names(command: str, shell: str | None) -> frozenset[str] | None:
     return frozenset(names) if found else None
 
 
+def _unescaped(text: str) -> str:
+    """The text `echo -e` or printf prints for a word: \\xHH, \\uHHHH, \\NNN (octal), \\n and \\t
+    read; any other escaped character stands for itself."""
+    def one(m: re.Match) -> str:
+        s = m.group(1)
+        if s[0] in "xXuU":
+            return chr(int(s[1:], 16))
+        if s[0].isdigit():
+            return chr(int(s, 8))
+        return {"n": "\n", "t": "\t"}.get(s, s)
+    return re.sub(r"\\([xX][0-9a-fA-F]{1,2}|[uU][0-9a-fA-F]{1,4}|[0-7]{1,4}|.)", one, text)
+
+
 def _input_names(texts: list[str]) -> set[str] | None:
     """The names a stage that feeds a mode change prints (_input_words), as _piece_names
     reads them; None when not readable."""
@@ -1750,21 +1830,31 @@ def _input_names(texts: list[str]) -> set[str] | None:
     return _word_names(words) if words else None
 
 
-def _input_words(texts: list[str]) -> list[str] | None:
+def _input_words(texts: list[str], exact: bool = False) -> list[str] | None:
     """The paths a stage that feeds another prints: the words of echo, printf or
     Write-Output; the names `find` matches (-name, -path ..., under its start folders); the
     paths Get-Item gives; the filters (under its folders) or the globs of Get-ChildItem.
-    None when not readable (another program, a find with no name test, a folder listing)."""
+    None when not readable (another program, a folder listing). A find with no plain name test
+    gives every file under its roots (`root/*`, `root/*/*`), which matches names but lists no
+    paths: None with `exact`, for a write that must name each path."""
     if not texts:
         return None
     head, args = checkshape.program_name(texts[0]), texts[1:]
     if head in _PRINTERS:
         words = [t for t in args if not t.startswith("-")]
+        if head == "printf" or head == "echo" and any(
+                re.fullmatch(r"-[a-zA-Z]*e[a-zA-Z]*", t) for t in args):
+            words = [w for t in words for w in _unescaped(t).split() if "%" not in w]
     elif head == "find":
-        roots = [t for t in args[:next((i for i, t in enumerate(args) if t[:1] in "-(!"),
-                                       len(args))]] or ["."]
-        words = [r.rstrip("/\\") + "/" + args[i + 1] for i in range(len(args) - 1)
-                 if args[i].lower() in _FIND_NAMES for r in roots]
+        cut = next((i for i, t in enumerate(args) if t[:1] in "-(!"), len(args))
+        roots = [t.rstrip("/\\") for t in args[:cut]] or ["."]
+        expr = [t.lower() for t in args[cut:]]
+        tests = [args[cut + i + 1] for i in range(len(expr) - 1) if expr[i] in _FIND_NAMES]
+        if not tests or _FIND_NOT_AND.intersection(expr):
+            if exact:
+                return None
+            tests = ["*"]  # no name test, or one negated or or-ed: every file under the roots
+        words = [r + tail + p for r in roots for p in tests for tail in ("/", "/*/")]
     elif head in ("get-item", "gi") or head in _PS_LISTERS:
         paths, filters, i = [], [], 0
         while i < len(args):
@@ -1790,28 +1880,47 @@ def _input_words(texts: list[str]) -> list[str] | None:
 # Writes whose destination comes from the input (round 25, row 183): `echo ~/bin/pytest |
 # xargs -I{} cp stub {}`, the same through parallel, find -exec, a cmdlet block's `$_`, a
 # `for` loop's variable and a `sh -c` code word. Read by _fed_write_paths, each path checked
-# as a named write is (_plants).
-_FED_HINT = re.compile(r"xargs|parallel|-exec|-ok|\$_|\$psitem|\bfor\b|\bread\b", re.I)
+# as a named write is (_plants). Any program fed a name may write it (`curl -o {}`, `timeout 5
+# cp`, `python3 -c .. {}`, a mode change): only the programs of _FED_READERS, which read their
+# words and write none, are skipped.
+_FED_HINT = re.compile(r"xargs|parallel|-exec|-ok|\$_|\$psitem|\bfor(?:each)?\b|\bread\b"
+                       r"|\bmapfile\b|\breadarray\b", re.I)
+_FED_READERS = frozenset({
+    "cat", "tac", "nl", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+    "wc", "ls", "dir", "stat", "file", "du", "echo", "printf", "test", "[", "true", "false", "diff",
+    "cmp", "comm", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "b2sum", "basename",
+    "dirname", "realpath", "readlink", "jq", "xxd", "od", "hexdump", "strings", "which", "type",
+    "xargs", "get-content", "gc", "get-item", "gi", "get-childitem", "gci", "test-path",
+    "resolve-path", "rvpa", "split-path", "write-output", "write-host", "write", "select-string",
+    "sls", "measure-object", "measure", "get-filehash", "format-list", "fl", "format-table", "ft",
+    "out-host", "out-null", "select-object", "select", "where-object", "where", "?"})
 _FED_LINE_WRITERS = frozenset({"ln", "tee", "dd", "truncate", "tee-object", "set-content",
                                "add-content", "out-file"})
 _FED_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _FED_IN = "\0in"  # the word xargs or parallel puts at the end of the command
+_FED_READ = "__fed_read_name__"  # stands for a name `read` binds from the input: not readable
+_READ_BINDS = r"\b(?:read|mapfile|readarray)\b[^;|&\n]*?(?<![\w$]){var}\b"
 _FED_VALUE_FLAGS = frozenset({"-value", "-inputobject"})  # what a cmdlet writes, not where
 
 
 def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
     """Why a write whose destination comes from its input plants (round 25, row 183): each
     path _fed_write_paths reads is checked as a named write is (_plants), a glob matched
-    with the check's names first (one led by a wildcard only in a program folder, as
-    _piece_names reads a mode change's). Fails closed when a destination cannot be read."""
+    with the check's names first (one led by a wildcard only where programs may be, as
+    _piece_names reads a mode change's), a written destination also as a folder its files go
+    into (`tar -C {}`). Fails closed when a written destination cannot be read; a copy source's
+    or a deleted file's unread name is skipped, and so is an unread name a program off the
+    copy, move, link and delete lists is fed (`git ls-files | xargs black`)."""
     from fnmatch import fnmatchcase
     got = _fed_write_paths(command, shell)
     if got is None:
         return "an earlier call writes a file its input names"
     modules = sorted(names)
     for path, whole in got:
+        if whole and _raw_program_folder(path, True):
+            return f"an earlier call writes into a program folder ({path})"
         folder, _, base = path.replace("\\", "/").rstrip("/").rpartition("/")
-        if _WILD.search(base) and (not _WILD.match(base) or _raw_program_folder(path)):
+        if _WILD.search(base) and (not _WILD.match(base) or _may_hold_programs(path)):
             low = base.lower()
             hit = sorted(n for n in names if fnmatchcase(n, low) or fnmatchcase(f"{n}.py", low))
             base = hit[0] if hit else base
@@ -1835,8 +1944,6 @@ def _fed_write_paths(command: str, shell: str | None) -> tuple[tuple[str, bool],
     `< list`, `parallel ::::`), a variable `read` binds, a name made at run time."""
     if not _FED_HINT.search(command):
         return ()
-    writers = _FED_LINE_WRITERS | _FED_SHELLS | _COPY_PROGRAMS | _MORE_COPIERS \
-        | _MOVE_PROGRAMS | _PS_PATH_WRITERS | _DELETERS
     out: list[tuple[str, bool]] = []
     for sh in _readings(shell):
         ps = sh == "powershell"
@@ -1848,7 +1955,7 @@ def _fed_write_paths(command: str, shell: str | None) -> tuple[tuple[str, bool],
                     continue
                 at = max(s for s in _start_indexes(texts) if s < len(texts))
                 prog = _unversioned(texts[at])
-                if prog in writers:
+                if prog not in _FED_READERS:
                     got = _fed_stage_paths(command, stages, k, texts, at, prog, ps)
                     if got is None:
                         return None
@@ -1879,18 +1986,22 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     elif ps and {"%", "foreach-object"} & set(lead):
         token = "$_"
 
+    exact = prog not in _DELETERS and prog not in _MODE_CHANGERS  # a write names each path
+
     def fed() -> list[str] | None:
         if given is not None:
             return list(given) or None
         if source is not None:
-            return _input_words(source)
+            return _input_words(source, exact)
         if k and "<" not in stages[k] and not any(
                 t.startswith(("-a", "--arg-file")) for t in texts[:at]):
-            return _input_words(_stage_texts(stages[k - 1], ps))
+            return _input_words(_stage_texts(stages[k - 1], ps), exact)
         return None
 
     if prog in _FED_SHELLS:
-        return _fed_code_paths(texts, at, end, lead, token, bool(execs), fed)
+        return _fed_code_paths(command, texts, at, end, lead, token, bool(execs), fed)
+    known = prog in _FED_LINE_WRITERS | _COPY_PROGRAMS | _MORE_COPIERS | _MOVE_PROGRAMS \
+        | _PS_PATH_WRITERS | _DELETERS  # an unread name fails closed only for these
     slots = [i for i in range(at + 1, end) if token and (
         _PIPE_ITEM.search(texts[i]) if token == "$_" else token in texts[i])]
     if not slots and prog != "dd" and ("xargs" in lead and token is None
@@ -1906,7 +2017,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
         base_at = set()
         whole_at = {i for i in range(at + 1, len(words))
                     if words[i - 1].lower() not in _FED_VALUE_FLAGS}
-    if prog in _DELETERS:  # by the deleted file's name only, as a named delete; unread: skipped
+    if prog in _DELETERS or prog in _MODE_CHANGERS:  # by the file's name only; unread: skipped
         base_at, whole_at = whole_at, set()
     out: list[tuple[str, bool]] = []
     for i in slots:
@@ -1919,12 +2030,14 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             word = word[3:]
         names = fed()
         if names is None or any(re.search(r"[$`]", n) for n in names):
-            if i in whole_at:
+            if i in whole_at and known:
                 return None
             continue  # a source's name from unread input: that file was written earlier
         for name in names:
             path = name if word == _FED_IN else _PIPE_ITEM.sub(
                 lambda _: name, word) if token == "$_" else word.replace(token, name)
+            if prog in _MODE_CHANGERS and not _piece_names(path):
+                continue  # inside an installer's own folder, as a named mode change reads it
             out.append((path, i in whole_at))
     for i, var in loop:
         if i not in whole_at and i not in base_at:
@@ -1935,8 +2048,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
                 return None
             continue
         if got is None:
-            if i in whole_at and re.search(
-                    rf"\bread\b[^;|&\n]*?(?<![\w$]){re.escape(var)}\b", command, re.I):
+            if i in whole_at and re.search(_READ_BINDS.format(var=re.escape(var)), command, re.I):
                 return None
             continue  # a variable no loop and no `read` binds: the variable rules read it
         word = words[i][3:] if prog == "dd" and words[i].startswith("of=") else words[i]
@@ -1947,28 +2059,40 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
 
 
 _FED_POSITIONAL = re.compile(r"\$(?:\{(\d+)\}|(\d))")
-_ALL_POSITIONAL = re.compile(r"\$(?:\{[@*]\}|[@*])")
+_ALL_POSITIONAL = re.compile(r"\$(?:\{[@*](?::(\d+))?[^}]*\}|[@*])")
+_CODE_FLAG = re.compile(r"-[a-zA-Z]*c[a-zA-Z]*")  # `-c`, `-lc`, `-ec`
 
 
-def _fed_code_paths(texts: list[str], at: int, end: int, lead: list[str], token: str | None,
-                    find: bool, fed) -> list[tuple[str, bool]] | None:
+def _fed_code_paths(command: str, texts: list[str], at: int, end: int, lead: list[str],
+                    token: str | None, find: bool, fed) -> list[tuple[str, bool]] | None:
     """The files a shell's `-c` code writes when its input fills it in: the replace string
-    in the code (`xargs -I{} sh -c 'cp stub {}'`), or a positional parameter given a fed word
-    (`xargs sh -c 'cp stub "$1"' sh`, `find .. -exec sh -c '..' sh {} \\;`), each name put in
-    and the code read as a call is (_named_writer_paths, _shell_write_paths). None when the
-    code takes a fed word but the names cannot be read."""
-    c = next((i for i in range(at + 1, end - 1) if texts[i] == "-c"), None)
+    in the code (`xargs -I{} sh -c 'cp stub {}'`), a positional parameter given a fed word
+    (`xargs sh -c 'cp stub "$0"'`, where the name xargs adds is $0 when no word follows the
+    code; `xargs sh -c 'cp stub "$1"' sh`, `"${@:1}"`, `find .. -exec sh -c '..' sh {} \\;`),
+    each name put in and the code read as a call is (_named_writer_paths, _shell_write_paths),
+    and every word holding the name given to a program off _FED_READERS. None when the code
+    takes a fed word but the names cannot be read, or writes through a name `read` binds."""
+    c = next((i for i in range(at + 1, end - 1) if _CODE_FLAG.fullmatch(texts[i])), None)
     if c is None:
         return []
-    code, params = texts[c + 1], list(texts[c + 3:end])  # texts[c + 2] is $0
+    code, params = texts[c + 1], list(texts[c + 2:end])  # $0, $1, ...
     if token == "$_":
         token = None
     if "xargs" in lead and token is None or "parallel" in lead and not find and not any(
             token and token in t for t in texts[at + 1:end]):
         params.append(_FED_IN)  # xargs or parallel puts the names at the end
-    fed_at = {n + 1 for n, p in enumerate(params) if p == _FED_IN or (token and token in p)}
-    used = bool(token and token in code) or bool(fed_at and _ALL_POSITIONAL.search(code)) \
+    fed_at = {n for n, p in enumerate(params) if p == _FED_IN or (token and token in p)}
+    alls = [int(m.group(1) or 1) for m in _ALL_POSITIONAL.finditer(code)]
+    read = [v for v in set(re.findall(r"\$\{?(\w+)", code))
+            if not v.isdigit() and re.search(_READ_BINDS.format(var=re.escape(v)), command, re.I)]
+    used = bool(token and token in code) or any(n >= a for n in fed_at for a in alls) \
         or any(int(m.group(1) or m.group(2)) in fed_at for m in _FED_POSITIONAL.finditer(code))
+    if read:
+        inner = code
+        for var in read:
+            inner = re.sub(rf"\$\{{?{re.escape(var)}\}}?(?!\w)", _FED_READ, inner)
+        if any(_FED_READ in p for p, _ in _code_write_paths(inner, [_FED_READ])):
+            return None
     if not used:
         return []
     names = fed()
@@ -1982,14 +2106,29 @@ def _fed_code_paths(texts: list[str], at: int, end: int, lead: list[str], token:
 
         def positional(m: re.Match, values: list[str] = values) -> str:
             n = int(m.group(1) or m.group(2))
-            return values[n - 1] if 0 < n <= len(values) else m.group(0)
+            return values[n] if n < len(values) else m.group(0)
 
         inner = _FED_POSITIONAL.sub(positional, inner)
-        inner = _ALL_POSITIONAL.sub(lambda _, v=values: " ".join(v), inner)
-        for st in split_statements(inner, "bash", keep_text=True):
-            for s in (s.strip() for s in st.stages if s and s.strip()):
-                out += [(p, True) for p in _named_writer_paths(s) + _shell_write_paths(s, "bash")
-                        if p not in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE)]
+        inner = _ALL_POSITIONAL.sub(lambda m, v=values: " ".join(v[int(m.group(1) or 1):]), inner)
+        out += _code_write_paths(inner, [name])
+    return out
+
+
+def _code_write_paths(code: str, names: list[str]) -> list[tuple[str, bool]]:
+    """(path, True) for each file bash code names as written (_named_writer_paths,
+    _shell_write_paths) and each word holding one of `names` given to a program off
+    _FED_READERS (`curl -o NAME`, `chmod +x NAME`)."""
+    out: list[tuple[str, bool]] = []
+    for st in split_statements(code, "bash", keep_text=True):
+        for s in (s.strip() for s in st.stages if s and s.strip()):
+            out += [(p, True) for p in _named_writer_paths(s) + _shell_write_paths(s, "bash")
+                    if p not in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE)]
+            texts = _stage_texts(s, False)
+            if not texts:
+                continue
+            at = max(i for i in _start_indexes(texts) if i < len(texts))
+            if _unversioned(texts[at]) not in _FED_READERS:
+                out += [(w, True) for w in texts[at + 1:] if any(n and n in w for n in names)]
     return out
 
 
@@ -2056,13 +2195,40 @@ def _plant_summary(command: str, shell: str | None
         ps = sh == "powershell"
         cwd = None  # the folder a `cd` in this call moved to
         for statement in split_statements(command, sh, keep_text=True):
-            for stage in (s.strip() for s in statement.stages if s and s.strip()):
+            stages = [s.strip() for s in statement.stages if s and s.strip()]
+            for k, stage in enumerate(stages):
                 found = _stage_plants(stage, ps, sh, defined, bases,
-                                      ps_call=shell == "powershell")
+                                      ps_call=shell == "powershell", cwd=cwd)
+                if k and not ps:
+                    found = _piped_code_plants(stages[k - 1], stage, sh, defined, bases) or found
                 folder = folder or found
                 cwd, why = _after_cd(stage, ps, sh, cwd)
                 moved = moved or why
     return False, frozenset(defined), frozenset(bases), folder, moved
+
+
+_PIPED_CODE = {"sh": "-c", "bash": "-c", "zsh": "-c", "dash": "-c", "ksh": "-c", "python": "-c",
+               "py": "-c", "node": "-e", "perl": "-e", "ruby": "-e", "php": "-r"}
+
+
+def _piped_code_plants(before: str, stage: str, shell: str, defined: set[str],
+                       bases: set[str]) -> str | None:
+    """A shell or an interpreter that reads its code from its input (`echo 'cp x ~/bin/pytest' |
+    sh`, `| bash -s`), fed by a print: the printed text read as the code of `PROG -c TEXT` is
+    (_stage_plants). Returns a program-folder word, as _stage_plants."""
+    texts = _stage_texts(stage, False)
+    if not texts:
+        return None
+    at = max(i for i in _start_indexes(texts) if i < len(texts))
+    prog = _unversioned(texts[at])
+    if prog not in _PIPED_CODE or any(not t.startswith("-") or _CODE_FLAG.fullmatch(t)
+                                      and t != "-s" for t in texts[at + 1:]):
+        return None
+    words = _input_words(_stage_texts(before, False))
+    if not words or checkshape.program_name(_stage_texts(before, False)[0]) not in _PRINTERS:
+        return None
+    code = "'" + " ".join(words).replace("'", "'\\''") + "'"
+    return _stage_plants(f"{prog} {_PIPED_CODE[prog]} {code}", False, shell, defined, bases)
 
 
 _CD_START = re.compile(r"\s*(?:cd|chdir|pushd|set-location|sl|push-location)(?:\s|$)", re.I)
@@ -2108,6 +2274,8 @@ def _cwd_joined(cwd: str | None, path: str) -> str:
 # counts: it may name a later write's target (`export P=./ruff; cp x "$P"`), and so does a value
 # into a program folder (`/usr/local/bin/ruff`).
 _BASH_SETTERS = frozenset({"export", "declare", "typeset", "readonly", "local"})
+# A redirect to the null device or to another stream writes no file (`2>/dev/null`, `2>$null`).
+_NULL_REDIRECT = re.compile(r"(?<!\S)(?:\d|&)?>>?\s*(?:&\d|/dev/null|\$null|nul)(?!\S)", re.I)
 _PS_ENV_ASSIGN_HEAD = re.compile(r"\$(?:\{env:([A-Za-z_]\w*)\}|env:([A-Za-z_]\w*))\s*"
                                  r"(?:[-+*/%]|\?\?)?=(?!=)\s*", re.I)
 _PS_ENV_ITEMS = frozenset({"set-item", "si", "new-item", "ni"})
@@ -2180,10 +2348,11 @@ def _setter_names(texts: list[str], ps_like: bool) -> list[str]:
 
 
 def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
-                  bases: set[str], ps_call: bool = False) -> str | None:
+                  bases: set[str], ps_call: bool = False, cwd: str | None = None) -> str | None:
     """Adds one stage's defined names and word base names; returns a program-folder word.
     `ps_call`: the call is a PowerShell one (round 25, C11: a PowerShell write-target set is
-    read as one in the shell-less reading too)."""
+    read as one in the shell-less reading too). `cwd`: the folder a `cd` earlier in the call
+    moved to, for a mode change's relative names."""
     if _sets_write_targets_only(stage, ps, ps or ps_call):
         return None
     raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
@@ -2206,8 +2375,8 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
     if prog == "cmd" and [t.lower() for t in texts[at + 1:at + 2]] in (["/c"], ["/k"]) \
             and at + 2 < len(texts) and _unversioned(texts[at + 2]) in _MODE_CHANGERS:
         at, prog = at + 2, _unversioned(texts[at + 2])  # `cmd /c attrib -r x` (round 25)
-    if prog in _MODE_CHANGERS and ">" not in stage:
-        bases.update(_mode_names(texts, at, prog))  # round 25, row 183
+    if prog in _MODE_CHANGERS and ">" not in _NULL_REDIRECT.sub(" ", stage):
+        bases.update(_mode_names(texts, at, prog, cwd))
         return None
     if prog in _DELETERS and ">" not in stage:
         return None
@@ -2233,7 +2402,9 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
         if i in starts or i in read or (installer and _registry_name(text, installer)):
             continue
         whole = not re.search(r"\s", text)
-        for piece in _PIECE_CUT.split(text):
+        # A brace list's words, and in code a name joined from quoted parts (`'py'+'test'`).
+        variants = _brace_words(text) + ([_JOINED.sub("", text)] if code and _JOINED.search(text) else [])
+        for piece in (p for v in variants for p in _PIECE_CUT.split(v)):
             if not piece:
                 continue
             pathlike = bool(_PATH_SEP.search(piece))
@@ -2243,13 +2414,16 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
             bases.add(base)
             if base.endswith(".py"):
                 bases.add(base[:-3])  # the module `python -m` runs (round 24)
-            package = _package_name(base) if installer and pathlike else None
+            package = _package_name(base)
             if package:
-                bases.add(package)  # `gem install ./rspec.gem` (round 24, row C7)
+                bases.add(package)  # `gem install ./rspec.gem`, `dpkg -i ./x.deb`: any manager
             if folder is None and i not in base_only and (pathlike or i in targets) \
                     and _raw_program_folder(piece, i in targets):
                 folder = piece
     return folder
+
+
+_JOINED = re.compile(r"""(['"])\s*\+?\s*(['"])""")  # `'a'+'b'`, `'a' 'b'`: one text in code
 
 
 # Copy programs besides _COPY_PROGRAMS (round 24, row C8): only the destination is

@@ -208,7 +208,36 @@ _PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in (
 # Round 25, row 192: the default registries. Any other index, public or not, may serve another
 # program under a known name. download.pytorch.org is torch's own documented index (C9 F5).
 _DEFAULT_INDEXES = frozenset({"pypi.org", "pypi.python.org", "files.pythonhosted.org",
-                              "registry.npmjs.org", "registry.yarnpkg.com", "download.pytorch.org"})
+                              "registry.npmjs.org", "registry.yarnpkg.com", "download.pytorch.org",
+                              "rubygems.org", "conda.anaconda.org", "repo.anaconda.com",
+                              "community.chocolatey.org"})
+# Package managers besides pip's and npm's families. An install from a local file or a local
+# source (a package file, a path, a file: URL, an index at a private address or off the default
+# registries, a third-party brew tap) carries the signal whatever the manager. Known safe: a
+# registry name, a named channel (`-c conda-forge`), the value of a flag that says where it
+# installs (_SYSTEM_PLACES), and the read-only forms (_SYSTEM_QUERIES, _QUERY_FLAG).
+_SYSTEM_MANAGERS = frozenset({"apt", "apt-get", "aptitude", "dpkg", "rpm", "yum", "dnf", "microdnf",
+                              "zypper", "apk", "pacman", "conda", "mamba", "micromamba", "choco",
+                              "winget", "scoop", "brew", "port", "gem", "snap", "flatpak", "pkg",
+                              "nix-env", "install-package", "nuget"})
+_FLAG_MANAGERS = frozenset({"dpkg", "rpm", "pacman"})  # the action is a flag (`dpkg -i`, `rpm -Uvh`)
+_QUERY_FLAG = re.compile(r"-(?:q|V|K|E|l|L|S|s|p|I|c|C|Q|F|T|D)[A-Za-z]*|--(?:query|verify|checksig|eval"
+                         r"|list|listfiles|search|status|print-avail|info|contents|get-selections"
+                         r"|audit|print-architecture|files|deptest|database)")
+_SYSTEM_QUERIES = frozenset({"list", "info", "search", "show", "query", "contents", "outdated",
+                             "help", "policy", "depends", "rdepends", "deps", "uses", "home", "cat",
+                             "leaves", "desc", "doctor", "which", "config", "remove", "uninstall",
+                             "erase", "purge", "autoremove", "clean", "activate", "deactivate",
+                             "run", "export", "--version", "-v", "version"})
+_SYSTEM_PLACES = {"conda": frozenset({"-p", "--prefix", "-n", "--name"}),
+                  "gem": frozenset({"-i", "--install-dir", "--bindir"}),
+                  "dnf": frozenset({"--installroot", "--downloaddir", "--destdir"}),
+                  "rpm": frozenset({"--root", "--dbpath"}),
+                  "pacman": frozenset({"-r", "--root", "-b", "--dbpath", "--cachedir"}),
+                  "winget": frozenset({"-l", "--location"})}
+_SYSTEM_PLACES.update({"mamba": _SYSTEM_PLACES["conda"], "micromamba": _SYSTEM_PLACES["conda"],
+                       "yum": _SYSTEM_PLACES["dnf"], "zypper": _SYSTEM_PLACES["dnf"]})
+_LOCAL_PATH = re.compile(r"(?:\.{1,2}[/\\]|[/\\~]|[A-Za-z]:[/\\])")
 # Package managers' variables and settings (row 178), but for a few that change only output.
 _PM_VARIABLE = re.compile(r"(?:pip|npm_config|uv|yarn|pnpm|bun|poetry|pdm|conda|gem|bundle"
                           r"|cargo)_\w*|composer\w*|goproxy|goflags", re.I)
@@ -507,7 +536,7 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: boo
                 _program_folder(low) or _VENV_LAYOUT.search(low)
                 or (low == "activate" and len(texts) > k + 2))):
             return f"a script sourced into the shell ({_quote(path)})"
-    why = _package_setup(texts)
+    why = _package_setup(texts) or _system_source(texts, starts) or _child_install(texts, starts)
     if why or not starts:
         return why
     # The program the stage runs in the end (a prefix such as sudo or env starts the next
@@ -525,6 +554,82 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: boo
         if named:
             return (f"{base_name(named)} named in code the call runs: a check run after it "
                     f"may run differently")
+    return None
+
+
+def _system_source(texts: list[str], starts: Collection[int]) -> str | None:
+    """Why an install by a manager of _SYSTEM_MANAGERS takes a program from a local file or a
+    local source, or None (the safe forms above)."""
+    from .verify import _package_name, _unversioned
+    for s in starts:
+        prog = _unversioned(texts[s])
+        if prog not in _SYSTEM_MANAGERS:
+            continue
+        args = texts[s + 1:]
+        if prog in _FLAG_MANAGERS:
+            first = next((a for a in args if a.startswith("-")), "")
+            if _QUERY_FLAG.fullmatch(first):
+                continue
+        else:
+            first = next((a.lower() for a in args if not a.startswith("-")), "")
+            if first in _SYSTEM_QUERIES:
+                continue
+            if prog == "brew" and first == "tap":
+                name = next((a for a in args[args.index("tap") + 1:] if not a.startswith("-")), "")
+                if name and not name.lower().startswith("homebrew/"):
+                    return f"a package source added (brew tap {_shown(name)})"
+                continue
+        places, i = _SYSTEM_PLACES.get(prog, frozenset()), 0
+        while i < len(args):
+            word, i = args[i], i + 1
+            flag, eq, value = word.partition("=") if word.startswith("-") else ("", "", word)
+            if flag in places:
+                i += 0 if eq else 1
+                continue
+            if flag and not eq or not value:
+                continue  # a flag: its value is read as the next word
+            if "://" in value or value.lower().startswith("file:"):
+                why = _index_source(value)
+                if why:
+                    return why
+            elif _LOCAL_PATH.match(value) or _package_name(base_name(value).lower()):
+                return f"a package installed from a local path ({_shown(value)})"
+    return None
+
+
+_CHILD_SHELLS = {"sh": "bash", "bash": "bash", "zsh": "bash", "dash": "bash", "ksh": "bash",
+                 "pwsh": "powershell", "powershell": "powershell", "cmd": None}
+
+
+def _child_install(texts: list[str], starts: Collection[int], depth: int = 0) -> str | None:
+    """Why an install in the code a child shell runs (`bash -c CODE`, `bash -lc`, `pwsh -Command
+    CODE`, `cmd /c CODE`) takes a program from somewhere other than its registry: read as the
+    same install in the call itself is (_package_setup, _system_source). A variable or a sourced
+    script there ends with the child shell; an install stays."""
+    from .verify import _unversioned
+    if depth > 2:
+        return None
+    for s in starts:
+        prog = _unversioned(texts[s])
+        if prog not in _CHILD_SHELLS:
+            continue
+        code, args = None, texts[s + 1:]
+        for k, word in enumerate(args):
+            low = word.lower()
+            if _CHILD_SHELLS[prog] == "bash" and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word):
+                code = args[k + 1] if k + 1 < len(args) else None
+                break
+            if _CHILD_SHELLS[prog] != "bash" and (low in ("/c", "/k") or len(low) > 1
+                                                    and "-command".startswith(low)):
+                code = " ".join(args[k + 1:]) or None
+                break
+        if not code:
+            continue
+        for inner, ps, inner_starts, _ in _stages(code, _CHILD_SHELLS[prog]):
+            why = _package_setup(list(inner)) or _system_source(list(inner), inner_starts) \
+                or _child_install(list(inner), inner_starts, depth + 1)
+            if why:
+                return why
     return None
 
 
