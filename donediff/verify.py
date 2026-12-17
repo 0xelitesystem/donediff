@@ -884,6 +884,7 @@ _RAW_GIT = re.compile(r"(?<![\w.\-])git(?:\.exe)?(?![\w.\-/\\])", re.IGNORECASE)
 _RAW_CONFIG = re.compile(r"(?<![\w./\\\-])config(?![\w./\\\-])", re.IGNORECASE)
 _RAW_PART_CUT = re.compile(r"[;&|\n]")
 _RAW_SPLICE = re.compile(r"\$\{?[@*]\}?|''|\"\"|[\\`](?=[A-Za-z])")
+# The quoted parts _blank_quoted blanks, as one pattern: kept as the reading it must give, not run.
 _RAW_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
 # A name the call binds to git (`g=git`, `alias g=git`, a function body `{ git`, Set-Alias).
 _RAW_GIT_BOUND = re.compile(r"(?:=\s*|\{\s*|-value\s+|alias\s+\S+\s+)['\"]?git(?:\.exe)?(?![\w@:.\-])",
@@ -1020,10 +1021,35 @@ def _raw_views(stage: str, words: list[str], shell: str | None) -> tuple[str, ..
     if not message and not _unread_stage(stage, shell):
         return ()  # a read-only stage runs nothing it names
     if message:
-        stage = _RAW_QUOTED.sub(lambda m: m.group() if "$(" in m.group() or "`" in m.group()
-                                else " " * len(m.group()), stage)
+        stage = _blank_quoted(stage)
         spliced = _RAW_SPLICE.sub("", stage)
     return tuple(_quoted_cuts_blank(v).replace('"', "").replace("'", "") for v in (stage, spliced))
+
+
+def _blank_quoted(text: str) -> str:
+    """The text with each quoted part (`'..'`, or `".."` with backslash escapes) made blanks
+    unless it holds `$(` or a backquote: what `_RAW_QUOTED.sub` gave, in one pass. The pattern
+    started again at every quote inside an unclosed `".."` and ran to the end each time, so a
+    message of many escaped quotes took time with the square of its length. Here the end of a
+    `".."` read from each point is worked out once, from the right."""
+    n = len(text)
+    close = [-1] * (n + 2)  # close[i]: the `"` that ends a `".."` part read from i, or -1
+    for i in range(n - 1, -1, -1):
+        ch = text[i]
+        close[i] = i if ch == '"' else (close[i + 2] if i + 1 < n else -1) if ch == "\\" \
+            else close[i + 1]
+    out, i = [], 0
+    while i < n:
+        ch = text[i]
+        end = text.find("'", i + 1) if ch == "'" else close[i + 1] if ch == '"' else -1
+        if end < 0:
+            out.append(ch)
+            i += 1
+            continue
+        part = text[i:end + 1]
+        out.append(part if "$(" in part or "`" in part else " " * len(part))
+        i = end + 1
+    return "".join(out)
 
 
 def _quoted_cuts_blank(text: str) -> str:
@@ -1670,7 +1696,7 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
     word (`uv run pytest`); the module `python -m` runs and the script a shell, node or
     python starts, behind their flags too (round 24, rows C7 and C8). Not surely: right
     after a flag the tables do not know, which may have taken that word as its value."""
-    starts, i = {0: True}, 0
+    starts, i, found = {0: True}, 0, False
     while i < len(texts):
         word = _unversioned(texts[i]) if i in starts else ""
         j = i + 1
@@ -1687,7 +1713,8 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
                 starts.setdefault(k, True)
         elif word == "pwsh":
             starts.setdefault(j, True)  # the script it runs
-        elif word == "find":  # the program each -exec runs (round 25, row 183)
+        elif word == "find" and not found:  # the program each -exec runs (round 25, row 183)
+            found = True  # a later find (one an -exec runs) has the same -exec words after it
             for k in range(j, len(texts) - 1):
                 if texts[k] in _FIND_EXEC:
                     starts.setdefault(k + 1, True)
@@ -1739,6 +1766,8 @@ _FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-i
 _PS_LISTERS = frozenset({"get-childitem", "gci", "ls", "dir"})
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_NOT_AND = frozenset({"!", "-not", "-o", "-or", "(", ")", ",", "-regex", "-iregex"})
+# The loops _for_loops finds, as one pattern: kept as the reading it must give, not run (its lazy
+# middle scans to the end from every `for`).
 _FOR_LOOP = re.compile(r"(?:^|[;&|\n(]|\bdo\b|\bthen\b)\s*for\s+(\w+)\s+in\b(.*?)(?:;|\n)\s*do\b",
                        re.S)
 
@@ -1903,11 +1932,69 @@ def _loop_words(command: str, var: str) -> tuple[str, ...] | None:
     """The words every `for VAR in words; do` loop in `command` gives VAR, as read; None
     when no loop binds it."""
     found, words = False, []
-    for m in _FOR_LOOP.finditer(command):
-        if m.group(1).lower() == var:
+    for name, body in _for_loops(command):
+        if name.lower() == var:
             found = True
-            words += [_read_word(w, False)[0] for w in _RAW_WORD.findall(m.group(2))]
+            words += [_read_word(w, False)[0] for w in _RAW_WORD.findall(body)]
     return tuple(words) if found else None
+
+
+_FOR_WORD = re.compile(r"(?<!\w)for(?=\s)")
+_FOR_REST = re.compile(r"for\s+(\w+)\s+in\b")
+_DO_WORD = re.compile(r"(?<!\w)do\b")
+
+
+def _word_ends(text: str, end: int, word: str) -> bool:
+    """True when `word` stands in `text` as a whole word that ends at `end`."""
+    start = end - len(word)
+    return start >= 0 and text[start:end] == word and (
+        start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_"))
+
+
+@functools.lru_cache(maxsize=1024)
+def _for_loops(command: str) -> tuple[tuple[str, str], ...]:
+    """(the variable, the text after `in` up to its `; do`) for each `for VAR in words; do`
+    loop in `command`: the matches _FOR_LOOP gives, found in one pass. The pattern's lazy middle
+    ran from every `for` to the end of the call when no `; do` followed, so a long run of `for`
+    words took time with the square of its length. Here each `;` or line end that a `do`
+    follows (over blanks) is listed once, and each `for` takes the first one after its `in`;
+    a `for` counts where the pattern would start it: at the start, after `;`, `&`, `|`, `(` or
+    a line end, or after the word `do` or `then`, never inside the loop found before it."""
+    closes: list[tuple[int, int]] = []  # (the `;` or line end, the end of its `do`)
+    for m in _DO_WORD.finditer(command):
+        run = m.start()
+        while run and command[run - 1].isspace():
+            run -= 1
+        if run and command[run - 1] == ";":
+            closes.append((run - 1, m.end()))
+        closes += [(i, m.end()) for i in range(run, m.start()) if command[i] == "\n"]
+    at = [c for c, _ in closes]
+    found: list[tuple[str, str]] = []
+    last = 0  # the end of the loop found before: a later match starts at or after it
+    for m in _FOR_WORD.finditer(command):
+        start = m.start()
+        if start < last:
+            continue
+        run = start
+        while run and command[run - 1].isspace():
+            run -= 1
+        heads = [run - 1] if run and command[run - 1] in ";&|(" else []
+        heads += [0] if not run else []
+        heads += [command.rfind("\n", run, start)]
+        if run < start:
+            heads += [run - 2] if _word_ends(command, run, "do") else []
+            heads += [run - 4] if _word_ends(command, run, "then") else []
+        if max(heads) < last:
+            continue
+        rest = _FOR_REST.match(command, start)
+        if not rest:
+            continue
+        k = bisect.bisect_left(at, rest.end())
+        if k == len(at):
+            break  # no `; do` after this one, so none after a later one
+        found.append((rest.group(1), command[rest.end():at[k]]))
+        last = closes[k][1]
+    return tuple(found)
 
 
 def _stage_raw(stage: str, ps: bool) -> list[str]:
@@ -2088,6 +2175,29 @@ _FED_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _FED_IN = "\0in"  # the word xargs or parallel puts at the end of the command
 _FED_READ = "__fed_read_name__"  # stands for a name `read` binds from the input: not readable
 _READ_BINDS = r"\b(?:read|mapfile|readarray)\b[^;|&\n]*?(?<![\w$]){var}\b"
+_READ_PART_CUT = re.compile(r"[;|&\n]")
+_READ_WORD = re.compile(r"\b(?:read|mapfile|readarray)\b", re.I)
+_BOUND_WORD = re.compile(r"(?<![\w$])\w+")
+# The most distinct slot words times fed names read (`.. | xargs -I{} tee {}.a {}.b ..`); past
+# it the write is not read (fails closed): each pair is a path, so the work would grow with
+# the square of the input.
+_JOINED_MOST = 4096
+
+
+@functools.lru_cache(maxsize=1024)
+def _read_bound(command: str) -> frozenset[str]:
+    """The names (lower case) a `read`, `mapfile` or `readarray` may bind in `command`: each
+    whole word not led by `$` after the first such word of its part (up to `;`, `|`, `&` or a
+    line end). A name is in it when _READ_BINDS finds that name in `command`; read once,
+    where the pattern scanned from every `read` to the end of its part, once per name."""
+    found: set[str] = set()
+    for part in _READ_PART_CUT.split(command):
+        head = _READ_WORD.search(part)
+        if head:
+            found.update(m.group().lower() for m in _BOUND_WORD.finditer(part, head.end()))
+    return frozenset(found)
+
+
 _FED_VALUE_FLAGS = frozenset({"-value", "-inputobject"})  # what a cmdlet writes, not where
 
 
@@ -2218,6 +2328,8 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     if prog in _DELETERS or prog in _MODE_CHANGERS:  # by the file's name only; unread: skipped
         base_at, whole_at = whole_at, set()
     out: list[tuple[str, bool]] = []
+    read: list = []  # the fed names, read once (the same for every slot), each name once
+    joined: set[tuple[str, bool]] = set()  # each distinct slot word is joined with the names once
     for i in slots:
         if i not in whole_at and i not in base_at:
             continue
@@ -2229,12 +2341,21 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             word = word[3:]
         elif cut:
             word = word[cut:]  # `-o{}`, `--output={}`, `-OutFile:$_`
-        names = fed()
-        if names is None or any(re.search(r"[$`]", n) for n in names):
+        if not read:
+            got = fed()
+            got = None if got is None else list(dict.fromkeys(got))
+            read.append((got, got is None or any(re.search(r"[$`]", n) for n in got)))
+        names, unread = read[0]
+        if unread:
             if i in whole_at and (known or edits or cut is not None or i in targets
                                   or _run_time_write(words, at, prog)):
                 return None
             continue  # a source's name from unread input: that file was written earlier
+        if (word, i in whole_at) in joined:
+            continue
+        joined.add((word, i in whole_at))
+        if len(joined) * len(names) > _JOINED_MOST:
+            return None  # more distinct slots times names than a session writes: not read
         for name in names:
             path = name if word == _FED_IN else _PIPE_ITEM.sub(
                 lambda _: name, word) if token == "$_" else word.replace(token, name)
@@ -2250,7 +2371,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
                 return None
             continue
         if got is None:
-            if i in whole_at and re.search(_READ_BINDS.format(var=re.escape(var)), command, re.I):
+            if i in whole_at and var.lower() in _read_bound(command):
                 return None
             continue  # a variable no loop and no `read` binds: the variable rules read it
         word = words[i][3:] if prog == "dd" and words[i].startswith("of=") else words[i]
@@ -2329,7 +2450,7 @@ def _fed_code_paths(command: str, texts: list[str], at: int, end: int, lead: lis
     fed_at = {n for n, p in enumerate(params) if p == _FED_IN or (token and token in p)}
     alls = [int(m.group(1) or 1) for m in _ALL_POSITIONAL.finditer(code)]
     read = [v for v in set(re.findall(r"\$\{?(\w+)", code))
-            if not v.isdigit() and re.search(_READ_BINDS.format(var=re.escape(v)), command, re.I)]
+            if not v.isdigit() and v.lower() in _read_bound(command)]
     used = bool(token and token in code) or any(n >= a for n in fed_at for a in alls) \
         or any(int(m.group(1) or m.group(2)) in fed_at for m in _FED_POSITIONAL.finditer(code))
     if read:

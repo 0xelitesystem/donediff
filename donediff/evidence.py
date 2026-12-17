@@ -2527,6 +2527,7 @@ _PS_KEYWORDS = frozenset({
 _PS_CMDLET = re.compile(r"[a-z]+-[a-z0-9]+")
 _PS_QUOTED = re.compile(r"""'[^']*'|"((?:[^"`]|`.)*)\"""", re.S)
 _PS_BRACED_NAME = re.compile(r"\$\{[^}]*\}")
+_PS_BRACED_OPEN = re.compile(r"\$\{[^}]*(\}|\Z)")  # as _PS_BRACED_NAME, an unclosed one to the end
 
 
 def _lookup_var(name: str) -> bool:
@@ -2706,9 +2707,9 @@ def _ps_env_writes(command: str) -> list[tuple[str, str | None]]:
             def flag(name: str) -> str | None:
                 at = next((i for i, t in enumerate(low) if t == name), -1)
                 return texts[at + 1] if 0 <= at < len(texts) - 1 else None
-            value = flag("-value")
+            value, named = flag("-value"), flag("-name")  # once: not again for each path
             for i, m in paths:
-                name = m.group(1) or flag("-name")
+                name = m.group(1) or named
                 if not name:
                     found.append((_HIDDEN_EXPORT, None))
                     continue
@@ -3132,7 +3133,10 @@ def _ps_args_safe(words: list[str], blocks: bool, drives: bool = False) -> bool:
         return False
     if any(m.group(1) and "$(" in m.group(1) for m in _PS_QUOTED.finditer(text)):
         return False
-    rest = _PS_QUOTED.sub(" ", _PS_BRACED_NAME.sub(" ", text))
+    # A `${` with no `}` after it runs to the end and stays as written, so a later `${` (with
+    # no `}` after it either) is not scanned to the end again: one pass, the same text.
+    names_out = _PS_BRACED_OPEN.sub(lambda m: " " if m.group(1) else m.group(), text)
+    rest = _PS_QUOTED.sub(" ", names_out)
     return "(" not in rest and (blocks or "{" not in rest)
 
 

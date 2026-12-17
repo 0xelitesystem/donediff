@@ -127,6 +127,9 @@ _PATH_WORDS = frozenset({"path", "paths", "file", "filename", "filepath", "dir",
 _SOURCE_KEYS = frozenset({"url", "urls", "uri", "path", "paths", "filepath", "src", "source",
                           "from", "link", "href"})
 _DEEP = 32  # how deep an input is read; past it a read-named tool's input is not read (TOO_DEEP)
+# The most folder and source pairs a save names (_saved_names); past it the save names None (not
+# read, fails closed): each pair is a name, so the work would grow with the square of the input.
+_JOINED_MOST = 4096
 _JSON_MAX = 1 << 20  # the longest text read as a JSON object or list inside an input
 # A save key that names a folder (`out_dir`, `dest_dir`, `saveFolder`): the file saved there is
 # named by what the tool reads (round 25, row 190), as for a saved path that ends in a separator.
@@ -324,12 +327,15 @@ def _saved_names(key, value, sources: list) -> list:
     texts = _texts(value)
     words = key_words(key)
     folder_key = bool(words) and (words[-1] in _FOLDER_TAILS or "".join(words) in _FOLDER_TAILS)
-    joined = []
-    for text in texts:
-        if isinstance(text, str) and (folder_key or text.endswith(("/", "\\"))):
+    joined: list = []
+    names = list(dict.fromkeys(sources))  # each folder and each source joined once
+    for text in dict.fromkeys(t for t in texts if isinstance(t, str)):
+        if folder_key or text.endswith(("/", "\\")):
+            if len(joined) + len(names) > _JOINED_MOST:
+                return texts + [None]  # more folders times sources than a tool saves: not read
             base = text.rstrip("\\/")
             sep = "\\" if "\\" in base and "/" not in base else "/"
-            joined.extend(base + sep + name for name in sources)
+            joined.extend(base + sep + name for name in names)
     return texts + joined
 
 
