@@ -1979,12 +1979,20 @@ def _input_names(texts: list[str]) -> set[str] | None:
     reads them; None when not readable. A find whose names are not read (_find_reach) reaches
     every file under its start folders at any depth: read as their globs only when each is a
     named project folder (_project_folder); else None, and the change fails closed."""
-    if texts and checkshape.program_name(texts[0]) == "find":
-        roots, tests = _find_reach(texts[1:])
-        if tests is None and not all(_project_folder(r) for r in roots):
-            return None
+    if _find_unread(texts):
+        return None
     words = _input_words(texts)
     return _word_names(words) if words else None
+
+
+def _find_unread(texts: list[str]) -> bool:
+    """True when the stage `texts` is a find whose names are not read (_find_reach) and one of
+    its start folders is not a named project folder (_project_folder): it reaches every file
+    there, programs too, so a mode change or an in-place edit it feeds fails closed."""
+    if not texts or checkshape.program_name(texts[0]) != "find":
+        return False
+    roots, tests = _find_reach(texts[1:])
+    return tests is None and not all(_project_folder(r) for r in roots)
 
 
 def _find_reach(args: list[str]) -> tuple[list[str], list[str] | None]:
@@ -2175,11 +2183,17 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
         if given is not None:
             return list(given) or None
         if source is not None:
-            return _input_words(source, exact)
-        if k and "<" not in stages[k] and not any(
+            src = source
+        elif k and "<" not in stages[k] and not any(
                 t.startswith(("-a", "--arg-file")) for t in texts[:at]):
-            return _input_words(_stage_texts(stages[k - 1], ps), exact)
-        return None
+            src = _stage_texts(stages[k - 1], ps)
+        else:
+            return None
+        # An editor that rewrites the text of every file a find reaches outside a named project
+        # folder may rewrite a program: not read. touch changes no text and keeps its reading.
+        if edits and prog != "touch" and _find_unread(src):
+            return None
+        return _input_words(src, exact)
 
     if prog in _FED_SHELLS:
         return _fed_code_paths(command, texts, at, end, lead, token, bool(execs), fed)
@@ -2324,8 +2338,9 @@ def _fed_code_paths(command: str, texts: list[str], at: int, end: int, lead: lis
             inner = re.sub(rf"\$\{{?{re.escape(var)}\}}?(?!\w)", _FED_READ, inner)
         if any(_FED_READ in p for p, _ in _code_write_paths(inner, [_FED_READ])):
             return None
-    if not used:
-        return []
+    if not used:  # no name of the input reaches the code: its own feeds, one layer down
+        inner_paths = _fed_write_paths(code, "bash")
+        return None if inner_paths is None else list(inner_paths)
     names = fed()
     if names is None or any(re.search(r"[$`]", n) for n in names):
         return None
