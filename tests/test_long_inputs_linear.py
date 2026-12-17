@@ -5,8 +5,8 @@ Several readers took time with the square of a long input:
   name (`echo a a .. | xargs -I{} tee {} {} ..`);
 - a PowerShell command with many env drive paths and no name looked for `-Name` once per path;
 - a `find` that an -exec starts looked through the rest of the words for -exec again;
-- in a commit message, the quoted-text pattern started again at every escaped quote inside an
-  unclosed `".."` and ran to the end each time;
+- in a commit message, the quoted-text patterns (and the PowerShell one, with backtick escapes)
+  started again at every escaped quote inside an unclosed `".."` and ran to the end each time;
 - the `for VAR in words; do` pattern's lazy middle ran from every `for` to the end of the call
   when no `; do` followed;
 - a tool saving many sources into many folders joined every folder with every source.
@@ -31,7 +31,7 @@ import time
 import pytest
 
 from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
-from donediff import cli, verify
+from donediff import cli, evidence, verify
 
 PASS = "5 passed in 0.12s"
 BOUND = 2.2  # two times the input: linear about 2, square about 4
@@ -177,3 +177,52 @@ def test_quoted_parts_blanked_in_one_pass_as_the_pattern_did():
                                       else " " * len(m.group()), text)
     texts = QUOTED + _fuzz(_QUOTE_PARTS, 20000, 11)
     assert [t for t in texts if verify._blank_quoted(t) != old(t)] == []
+
+
+# Every quoted-part pattern of the form `'..'` or `".."` with an escape, read in one pass:
+# (name, the one-pass reader).
+QUOTED_READERS = [
+    ("quoted text", lambda: evidence._QUOTED_TEXT),
+    ("quoted spans of a write", lambda: verify._QUOTED_SPAN),
+    ("PowerShell quoted parts", lambda: evidence._PS_QUOTED),
+]
+_PS_QUOTE_PARTS = ['"', "'", "`", '`"', "a", " ", "$(", "\\", "\n", "x'y", '"a"', "``"]
+
+
+def _spans(matches):
+    return [(m.span(), m.groups()) for m in matches]
+
+
+@pytest.mark.parametrize("name,reader", QUOTED_READERS, ids=[r[0] for r in QUOTED_READERS])
+def test_quoted_parts_found_in_one_pass_are_the_pattern_s(name, reader):
+    parts = reader()
+    texts = QUOTED + _fuzz(_QUOTE_PARTS, 10000, 13) + _fuzz(_PS_QUOTE_PARTS, 10000, 17)
+    assert [t for t in texts if _spans(parts.finditer(t)) != _spans(parts.regex.finditer(t))] == []
+    assert [t for t in texts if parts.sub(" ", t) != parts.regex.sub(" ", t)] == []
+    blank = lambda m: " " * len(m.group())  # noqa: E731
+    assert [t for t in texts if parts.sub(blank, t) != parts.regex.sub(blank, t)] == []
+
+
+def _best_call(fn, arg, runs=5):
+    best = float("inf")
+    for _ in range(runs):
+        started = time.perf_counter()
+        fn(arg)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize("name,reader", QUOTED_READERS, ids=[r[0] for r in QUOTED_READERS])
+def test_a_long_unclosed_quote_is_read_in_linear_time(name, reader):
+    # A run of escaped quotes after an unclosed `"`: the pattern started again at every
+    # escaped quote and ran to the end each time.
+    parts = reader()
+    escaped = ("`" if parts is evidence._PS_QUOTED else "\\") + '"'
+    one, two = 'a "' + escaped * 4000, 'a "' + escaped * 8000
+    ratio = float("inf")
+    for _ in range(3):  # a try over the bound is taken again, up to three times
+        ratio = min(ratio, _best_call(lambda t: parts.sub(" ", t), two)
+                    / _best_call(lambda t: parts.sub(" ", t), one))
+        if ratio < BOUND:
+            break
+    assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
