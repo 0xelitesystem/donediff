@@ -45,7 +45,9 @@ _RUNNERS = {
 _SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "pwsh", "powershell", "cmd"})
 _WRAPPER_FLAGS = frozenset({"-c", "-lc", "-ic", "-command", "/c", "/k"})
 
-_WORD = re.compile(r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'])+""")
+# A quoted body is read once and never given back (nothing after the loop can fail, so the words
+# are the same): a long body keeps no saved state for each of its characters.
+_WORD = re.compile(r"""(?:"[^"\\]*+(?:\\.[^"\\]*+)*+"?|'[^']*'?|[^\s"'])+""")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _PY_HEAD = re.compile(r"(?:python[0-9.]*|py)", re.IGNORECASE)
 _EXE_SUFFIX = re.compile(r"\.(?:exe|cmd|bat)$", re.IGNORECASE)
