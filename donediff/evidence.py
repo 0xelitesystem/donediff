@@ -70,12 +70,23 @@ CHECK_TYPES = frozenset({
     ClaimType.LINT_OK, ClaimType.TYPECHECK_OK,
 })
 
-# "N failed" with N > 0, or framework-specific hard failure markers.
-# A bare FAILED counts only in capitals (pytest's marker): a passing cargo
-# run prints "0 failed", and ctest "0 tests failed", which must not read as a
-# failure. mocha's "N failing", and a capital FAIL at a line start followed
-# by ":", a space or the line end (go test "--- FAIL:" and "FAIL pkg", jest
+# Framework-specific hard failure markers. A bare FAILED counts only in
+# capitals (pytest's marker); a capital FAIL at a line start followed by ":",
+# a space or the line end (go test "--- FAIL:" and "FAIL pkg", jest
 # "FAIL src/a.test.js"); FAIL_FAST=0 or "Failure" in prose do not match.
+#
+# A count of failed tests ("N failed", "N failures", "N failing") is a failure
+# only in the line a runner writes itself, at a line start, as for errors
+# below: tested code, a test title, a commit subject or a report print such
+# words beside a number in a passing run ("retries 2 failed requests"), and
+# none of that is a failure. The runner lines read: a whole line of counts
+# (pytest's summary, mocha's "N failing", playwright's "N failed"), jest's and
+# vitest's Tests lines, the rspec, jasmine, mix and XCTest counts ("5
+# examples, 1 failure"), gradle's "N tests completed, N failed", cargo
+# nextest's Summary line, cypress's "N of M failed", ctest's "N tests failed
+# out of M", AVA's "N tests failed" line and swift-testing's "Test run with N
+# tests failed". A zero count is no failure (cargo "0 failed", ctest "0 tests
+# failed"); "Tests failed" with no count before it reads anywhere.
 #
 # A count of errors is a failure only in the line a runner writes itself, at a
 # line start: the code under test, a test title, a commit subject or a compiler
@@ -108,9 +119,22 @@ _RUNNER_ERROR_LINE = (
     r"|^Failed![ \t]+-[ \t]+Failed:[ \t]*[1-9]"
     r"|^make(?:\[\d+\])?: \*\*\* .*\bError [1-9]\d*"
 )
+_RUNNER_FAILED_LINE = (
+    r"^[ \t]*=*[ \t]*(?:\d+ \w+, )*[1-9]\d* (?:failed|failing)(?:, \d+ \w+)*"
+    r"(?:[ \t]+in \d+(?:\.\d+)? ?s(?:econds)?\b.*|[ \t]+\([^()\n]*\))?[ \t=\r]*$"
+    r"|^[ \t]*(?:Test Suites|Test Files|Tests):?[ \t]+(?:\d+ \w+(?:,| \|) )*[1-9]\d* failed\b"
+    r"|^[ \t]*(?:\d+ \w+, )*\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?\b"
+    r"|^[ \t]*Executed \d+ tests?, with [1-9]\d* failures?\b"
+    r"|^[ \t]*\d+ tests? completed, [1-9]\d* failed\b"
+    r"|^[ \t]*Summary \[[^\]\n]*\] \d+ tests? run: (?:\d+ \w+, )*[1-9]\d* failed\b"
+    r"|^[^\w\n]*[1-9]\d* of \d+ failed\b"
+    r"|^\d+% tests passed, [1-9]\d* tests? failed out of \d+"
+    r"|^[ \t]*[1-9]\d* tests? failed[ \t\r]*$"
+    r"|^[^\w\n]*Test run with \d+ tests? failed after\b"
+)
 FAILURE_IN_OUTPUT = re.compile(
-    r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
-    r"|(?-i:\bFAILED\b)|(?<!\b0 )\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
+    r"(?-i:" + _RUNNER_FAILED_LINE + r")"
+    r"|(?-i:\bFAILED\b)|(?<!\d[ \t])\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
     r"|test result: FAILED"
     r"|^\S*\s*fail\s+[1-9]\d*\s*$"
     r"|(?-i:^(?:--- )?FAIL(?::|\s|$))"
