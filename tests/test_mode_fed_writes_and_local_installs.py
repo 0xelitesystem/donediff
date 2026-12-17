@@ -186,7 +186,9 @@ CASES = [
      [ps('powershell -NoProfile -Command "pip install -e ./x"'), PSOK], V92),
     ("child: bash -c npm i a local folder", [sh("bash -c 'npm i ./tools/shim'"), OK], V92),
     ("child: in the call itself", [sh("pip install -e ./x"), OK], V92),
-    ("safe: bash -c source a script", [sh('bash -c "source scripts/env.sh"'), OK], V100),
+    # The script a child shell is handed is read as its code written out, so a script sourced
+    # there carries the setup signal a script sourced in the call itself does.
+    ("safe: bash -c source a script", [sh('bash -c "source scripts/env.sh"'), OK], V92),
     ("safe: bash -c pip install a registry name", [sh('bash -c "pip install requests"'), OK], V100),
 ]
 
