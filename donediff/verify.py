@@ -545,11 +545,13 @@ class Timeline:
         # keep one shell for the whole session, so any earlier call counts).
         exported: frozenset[str] = frozenset()
         outside: frozenset[str] = frozenset()  # round 25, C11: write targets set outside the tree
+        links = False  # a link made earlier: no path is surely outside the tree after it
         for _, event in shells:
             event.exported_before, event.outside_before = exported, outside
             sets = variable_sets(event.command, event.run_shell, exported)
             exported = exported | frozenset(name for name, _ in sets)
-            outside = _outside_after(outside, sets, event.cwd)
+            links = links or _makes_link(event.command)
+            outside = _outside_after(outside, sets, event.cwd, links)
         self._shell_keys = [k for k, _ in shells]
         self._shells = [e for _, e in shells]
         for claim_type, items in entries.items():
@@ -5279,12 +5281,18 @@ _OUTPUT_PATH_VARS = {
     ("jest",): frozenset({"jest_junit_output_file"}), ("mocha",): frozenset({"mocha_file"}),
 }
 _OUTPUT_PATH_NAMES = frozenset().union(*_OUTPUT_PATH_VARS.values())
+# Of those, a folder the program also reads code from: the go command builds and runs the modules
+# it finds in GOMODCACHE, so a value outside the tree is no safe value (a cache filled before).
+_READS_CODE_FROM = frozenset({"gomodcache"})
 _NULL_DEVICES = frozenset({"/dev/null", "nul", "nul:", "$null"})
 
 
-def _outside_tree(value: str | None, cwd: str) -> bool:
+def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
     """True when a write-target value surely points outside the working folder `cwd` (round
-    25, C11): a null device, or an absolute plain path neither under that folder nor above it.
+    25, C11): a null device, or an absolute plain path that no spelling puts under that folder
+    or above it. A path is inside if any reading of it can resolve inside: a rooted path with no
+    drive is also read on the folder's drive, `/mnt/<x>/` as drive x, a path under /proc or
+    /dev/fd as inside, and after the session made a link (`links`) no path is surely outside.
     A relative path, one with a variable or `~`, a value that cannot be read, or a call with no
     working folder recorded: inside (fail closed)."""
     if value is None:
@@ -5293,19 +5301,40 @@ def _outside_tree(value: str | None, cwd: str) -> bool:
     if raw.lower() in _NULL_DEVICES:
         return True
     base = norm_path(cwd) if cwd else None
-    if base is None or not re.match(r"/|[A-Za-z]:[\\/]", raw):
+    if base is None or links or not re.match(r"/|[A-Za-z]:[\\/]", raw):
         return False
-    path = norm_path(raw)
-    return path is not None and not (path == base or path.startswith(base.rstrip("/") + "/")
-                                     or base.startswith(path.rstrip("/") + "/"))
+    low = raw.strip("'\"").replace("\\", "/").lower()
+    if re.match(r"/(?:proc|dev/fd)(?:/|$)", low):
+        return False
+    path = norm_path(re.sub(r"^/mnt/([a-z])(?=/|$)", r"\1:", low))
+    if path is None:
+        return False
+    readings = [path] + ([base[:2] + path] if path.startswith("/") and base[1:2] == ":" else [])
+    return not any(p == base or p.startswith(base.rstrip("/") + "/") or base.startswith(p.rstrip("/") + "/")
+                   for p in readings)
 
 
-def _outside_after(outside: frozenset[str], sets, cwd: str) -> frozenset[str]:
+# A command that makes a link (ln, mklink, a link by cp, New-Item -ItemType SymbolicLink/Junction/
+# HardLink): after it, a path outside the folder may lead back into it.
+_MAKES_LINK = re.compile(r"(?<![\w.-])(?:ln|mklink)(?:\.exe)?(?=\s)|-itemtype\s+['\"]?(?:symboliclink|junction"
+                         r"|hardlink)|(?<![\w.-])cp\s+(?:-\S+\s+)*?(?:-[a-z]*[sl][a-z]*|--(?:symbolic-)?link)(?=\s)")
+
+
+def _makes_link(command: str | None) -> bool:
+    return bool(command) and bool(_MAKES_LINK.search(command.lower()))
+
+
+def _outside_value(name: str, value: str | None, cwd: str, links: bool) -> bool:
+    """True when write-target variable `name` set to `value` surely leaves the tree alone."""
+    return name not in _READS_CODE_FROM and _outside_tree(value, cwd, links)
+
+
+def _outside_after(outside: frozenset[str], sets, cwd: str, links: bool = False) -> frozenset[str]:
     """`outside` after the variable_sets of one call (in order) run in folder `cwd`."""
     out = set(outside)
     for name, value in sets:
         if name in _OUTPUT_PATH_NAMES:
-            (out.add if _outside_tree(value, cwd) else out.discard)(name)
+            (out.add if _outside_value(name, value, cwd, links) else out.discard)(name)
     return frozenset(out)
 
 
@@ -5340,6 +5369,7 @@ def _var_write_in(command: str, shell: str | None, live: set[str], every: set[st
                   depth: int) -> bool:
     """_writes_by_variable for one reading: `live` the names whose value may point inside,
     `every` the names exported at all (a bare re-assignment of one exports it again)."""
+    links = _makes_link(command)
     for statement in split_statements(command, shell):
         for stage in (s for s in statement.stages if s):
             names = _output_path_vars(stage)
@@ -5352,7 +5382,7 @@ def _var_write_in(command: str, shell: str | None, live: set[str], every: set[st
         for name, value in variable_sets(command[statement.start:statement.end], shell,
                                          frozenset(every)):
             every.add(name)
-            (live.discard if name in _OUTPUT_PATH_NAMES and _outside_tree(value, cwd)
+            (live.discard if name in _OUTPUT_PATH_NAMES and _outside_value(name, value, cwd, links)
              else live.add)(name)
     return False
 

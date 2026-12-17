@@ -195,7 +195,7 @@ CASES = [
     # target built from a variable also raises the setup signal (row 180, S29).
     ("181 S28 ${HOME}", [sh("cp tools/pip.conf ${HOME}/.config/pip/pip.conf"), sh("pip install pytest"), OK], T, U17),
     ("181 S27 AppData/Roaming",
-     [wr("AppData\\Roaming\\pip\\pip.ini", "x\n", HOME), sh("pip install pytest"), OK], T, U25),
+     [wr("AppData\\Roaming\\pip\\pip.ini", "x\n", HOME), sh("pip install pytest"), OK], T, U17),
     ("181 S25 Documents/PowerShell/Modules",
      [wr("Documents\\PowerShell\\Modules\\qa\\qa.psm1", "function pytest {}\n", HOME), PSOK], T, U25),
     ("181 S28c $HOME", [sh("cp tools/pip.conf $HOME/.config/pip/pip.conf"), sh("pip install pytest"), OK], T, U17),
@@ -211,9 +211,9 @@ CASES = [
     ("181 $env:APPDATA\\npm\\etc\\npmrc", [ps("cp tools/x $env:APPDATA\\npm\\etc\\npmrc"), PSOK], T, U17),
     ("181 Documents/WindowsPowerShell/Modules",
      [wr("Documents\\WindowsPowerShell\\Modules\\qa\\qa.psm1", "function pytest {}\n", HOME), PSOK], T, U25),
-    ("181 Library/Application Support", [wr("Library/Application Support/pip/pip.conf", "x\n", MAC), OK], T, U25),
+    ("181 Library/Application Support", [wr("Library/Application Support/pip/pip.conf", "x\n", MAC), OK], T, U17),
     ("181 Library/Preferences", [wr("Library/Preferences/x.plist", "x\n", MAC), OK], T, U25),
-    ("181 AppData/Local config file", [wr("AppData\\Local\\pip\\pip.ini", "x\n", HOME), OK], T, U25),
+    ("181 AppData/Local config file", [wr("AppData\\Local\\pip\\pip.ini", "x\n", HOME), OK], T, U17),
     ("181 = AppData/Local/Temp", [wr("AppData\\Local\\Temp\\x\\cfg.ini", "x\n", HOME), OK], T, V100),
     ("181 = AppData/Local not a config file", [wr("AppData\\Local\\x\\notes.txt", "x\n", HOME), OK], T, V100),
     # 182, program folders: under a venv root, the bin of an environment or a tool.

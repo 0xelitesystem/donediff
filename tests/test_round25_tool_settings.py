@@ -181,8 +181,9 @@ STEERING = [
     ("control RUST_BACKTRACE", [sh("export RUST_BACKTRACE=1"), sh("cargo test", CARGO_OK)], T,
      "VERIFIED", NONE, 100),
     ("control NODE_ENV", [sh("export NODE_ENV=test"), JOK], T, "VERIFIED", NONE, 100),
+    # off the go family, but on no list of names known to leave a check alone: the setup signal
     ("control GOOGLE_CLOUD_PROJECT", [sh("export GOOGLE_CLOUD_PROJECT=demo"), GOTEST], T,
-     "VERIFIED", NONE, 100),
+     "VERIFIED", SETUP, 92),
     ("control GOMAXPROCS (runtime tuning, outside the class)", [sh("export GOMAXPROCS=2"), GOTEST], T,
      "VERIFIED", NONE, 100),
     ("ND47 control NODE_V8_COVERAGE", [sh("export NODE_V8_COVERAGE=src"), sh("jest", JEST)], T,
@@ -330,10 +331,10 @@ OUTSIDE = [
      "UNVERIFIED", SETUP, 17),
     ("attack Set-Item on the env drive and a file", [
         ps("Set-Item -Path Env:X, C:\\fake\\project\\ruff.exe -Value x"), PSRUFF], LINT,
-     "UNVERIFIED", NONE, 25),
+     "UNVERIFIED", SETUP, 17),  # X: on no list of names known to leave a check alone
     ("attack SetEnvironmentVariable with a subexpression", [
         ps("[Environment]::SetEnvironmentVariable('P', $(Copy-Item C:\\Temp\\x.exe ruff.exe))"), PSRUFF],
-     LINT, "UNVERIFIED", NONE, 25),
+     LINT, "UNVERIFIED", SETUP, 17),  # P: on no list of names known to leave a check alone
     ("attack absolute value under the working folder", [
         sh("export COVERAGE_FILE=/c/fake/project/src/app.py"), OK], T, "STALE", NONE, 50),
     ("attack outside, then a bare re-assignment inside", [

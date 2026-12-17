@@ -112,25 +112,29 @@ _SETUP_FILES = frozenset({
     ".pnp.loader.mjs", ".eslintignore", ".prettierignore", ".coveragerc", ".rspec",
     # round 25, row 192: pytest's hidden ini name, uv's own config file
     ".pytest.ini", "uv.toml",
+    # a package manager's own config, read by an install wherever it sits (a home folder too), and
+    # go's checksum file, which the go command reads beside go.mod
+    ".condarc", "condarc", "pip.conf", "pip.ini", "bunfig.toml", ".gemrc", "go.sum",
 })
-# Round 25, C11: off the lists, as no check reads them on its own: `.env` and `.env.<x>` (a
-# plugin loads them), `.prettierrc*` (format settings), `go.sum` (checksums; go.mod holds a
-# replace). A requirements or constraints list counts only when it may name a source outside
-# the registry (_list_risk): a list of registry names written is no setup change.
+# Off the lists: `.env` and `.env.<x>`, read by their text (_dotenv_sets_setup: clean only when
+# every line sets an allow-listed name), and the bare `.prettierrc` (kept clean as an honest form).
+# A requirements or constraints list counts only when it may name a source outside the registry
+# or another file (_list_risk): a list of registry names written is no setup change.
 _SETUP_NAME = re.compile(
     r"tsconfig.*\.json|(?:jest|vitest|vite|babel|playwright|webpack)\.config\.\w+|\.eslintrc.*"
     r"|eslint\.config\.\w+|\.mocharc.*|build\.gradle.*|settings\.gradle.*|directory\.build\.\w+"
     r"|\.golangci\.\w+|.*\.csproj|.*\.fsproj"
     # round 24, rows 178 and 182
     r"|(?:requirements|constraints).*\.txt|\.babelrc\..+|setuptests\.\w+|cypress\.config\.\w+"
-    r"|(?:jest|vitest)\.setup\.\w+|karma\.conf\.\w+")
+    r"|(?:jest|vitest)\.setup\.\w+|karma\.conf\.\w+"
+    # prettier's config by a format name, which `prettier --check` and lint plugins read
+    r"|\.prettierrc\..+")
 _LIST_NAME = re.compile(r"(?:requirements|constraints).*\.txt")
 # Round 25, C11 with p5 ND31: a dotenv file counts only where it sets a variable a check or an
 # install reads (a package manager's, a check tool's own, a loader's): `DEBUG=1` reads clean.
-_DOTENV_NAME = re.compile(r"\.env(?:\..+)?|.+\.env")
-_DOTENV_SET = re.compile(r"(?:^|[\s;'\"])(?:export\s+)?([A-Za-z_]\w*)\s*=", re.M)
-_TOOL_VARIABLE = re.compile(r"(?:pylint|mypy|ruff|eslint|jest|vitest|mocha|ts_node|coverage"
-                            r"|tox|nox|pyright)\w*", re.I)
+# A dotenv file a loader reads; an example or template beside it (`.env.example`) is read by none.
+_DOTENV_NAME = re.compile(r"(?!.*\.(?:example|sample|template|dist)$)(?:\.env(?:\..+)?|.+\.env)")
+_DOTENV_LINE = re.compile(r"(?:export\s+)?([A-Za-z_]\w*)\s*=.*")
 _CARGO_CONFIG = re.compile(r"(?:^|/)\.cargo/config(?:\.toml)?$")
 _YARN_CODE = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/")  # yarn's own code (row 182)
 # Row 182 (S24): a module file in the call's working folder (see _top_module) named like a
@@ -143,8 +147,8 @@ _RUNNER_MODULES = frozenset({
 # Round 25 (C11): the standard-library names as a fixed list (3.14's, with the names 3.12 and
 # 3.13 removed, less the modules frozen into the interpreter, which no folder can shadow), not
 # the running Python's. Such a file counts when Python is run from its folder (`python -m x`,
-# `python x.py`, `python -c`), where the folder comes first on the path; `pytest -q` imports
-# them before any project folder joins it.
+# `python x.py`, `python -c`), where the folder comes first on the path, and before pytest, which
+# puts a test module's or a conftest.py's folder first before the tests import (_runs_pytest).
 _STDLIB = frozenset({
     "__future__", "_abc", "_aix_support", "_android_support", "_apple_support", "_ast",
     "_ast_unparse", "_asyncio", "_bisect", "_blake2", "_bz2", "_codecs", "_codecs_cn",
@@ -185,13 +189,24 @@ _STDLIB = frozenset({
     "tty", "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest", "urllib", "uu",
     "uuid", "venv", "warnings", "wave", "weakref", "webbrowser", "winreg", "winsound", "wsgiref",
     "xdrlib", "xml", "xmlrpc", "zipapp", "zipfile", "zlib", "zoneinfo"})
+# Turned round for pytest: the standard-library modules the interpreter and pytest itself have
+# imported before a test module's folder joins the path, which a file there cannot replace; any
+# other name (`statistics.py`) counts. From pytest's own imports as known, a short list.
+_LOADED_BEFORE_TESTS = frozenset({
+    "abc", "argparse", "ast", "atexit", "bisect", "codecs", "collections", "contextlib", "copy",
+    "copyreg", "dataclasses", "enum", "errno", "fnmatch", "functools", "glob", "importlib",
+    "inspect", "io", "itertools", "json", "keyword", "linecache", "logging", "marshal", "operator",
+    "os", "pathlib", "pprint", "re", "reprlib", "shlex", "shutil", "signal", "stat", "string",
+    "struct", "sys", "tempfile", "textwrap", "threading", "token", "tokenize", "traceback", "types",
+    "typing", "warnings", "weakref"})
 # Installs (round 23), read at any word of a stage: an installer, then install, i or add. Round
 # 24 (row 178, C9): `--flag=value` is a flag and a value; an index, registry or find-links value
 # counts by where it points (_index_source), a package word by what it names (_package_source).
 _INSTALL_FAMILY = {"pip": "pip", "uv": "pip", "poetry": "pip", "pdm": "pip", "pipx": "pip",
                    "npm": "npm", "yarn": "npm", "pnpm": "npm", "bun": "npm"}
 _INSTALL_VERBS = frozenset({"install", "i", "add", "inject",  # inject: pipx (round 25)
-                            "update", "up", "upgrade"})  # round 25, section g: npm update jest
+                            "update", "up", "upgrade",  # round 25, section g: npm update jest
+                            "ci", "cit", "install-ci-test", "install-test"})  # npm ci --registry x
 _PM_WORDS = frozenset(_INSTALL_FAMILY) | {"conda"}
 _LIST_FLAGS = frozenset({"-r", "--requirement", "-c", "--constraint"})  # a file of names
 _INDEX_FLAGS = {"pip": frozenset({"-i", "--index-url", "--extra-index-url", "-f", "--find-links",
@@ -252,8 +267,9 @@ _PS_ENV = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?(\+?=.*)?", re.I | re.S)
 _PM_SETTINGS = (("npm", "config", "set"), ("npm", "set"), ("pip", "config", "set"),
                 ("yarn", "config", "set"), ("pnpm", "config", "set"))
 # Round 25: `poetry config` and `conda config` left this list, which caught their read forms too
-# (`poetry config --list`, `conda config --show`): their write forms are read with every other
-# persistent setting by evidence.variable_sets (_tool_settings), as the variable they stand for.
+# (`poetry config --list`, `conda config --show`): their write forms, `pdm config` too, with a
+# flag and its value before them (`poetry -C sub config`, `conda config --file x --add`), are read
+# with every other persistent setting by evidence.variable_sets (_tool_settings).
 _LINKERS = frozenset({"npm", "yarn", "pnpm", "bun"})
 _SOURCERS = frozenset({"source", ".", "import-module", "ipmo"})
 _ACTIVATE = re.compile(r"(?:^|[/\\])activate(?:\.ps1|\.bat|\.fish|\.csh)?['\"]?$", re.I)
@@ -282,6 +298,11 @@ _LOAD_FLAGS = frozenset({"--reporter", "--require", "--import", "--loader", "--e
 # into the working folder, a program or vendor folder, or a test folder, or copies from
 # outside the project (row 180's F15 and S15 stay; `cp -r public dist` does not count).
 _TEST_DIRS = frozenset({"tests", "test", "spec", "specs", "__tests__"})
+# Below a test folder, a folder known to hold the tests' data, which no runner imports or loads;
+# any other folder there (`tests/unit`) may hold tests or a conftest.py.
+_TEST_DATA_DIRS = frozenset({"fixtures", "data", "testdata", "assets", "snapshots", "__snapshots__",
+                             "resources", "files"})
+_ABSOLUTE_OR_UP = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\$%]|[A-Za-z]:)")
 _OUTSIDE = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\~$%]|[A-Za-z]:)")
 
 
@@ -303,13 +324,22 @@ def _setup_change(event: Event) -> str | None:
     if event.is_file_edit() and _DOTENV_NAME.fullmatch(base_name(event.file_path or "").lower()) \
             and _dotenv_sets_setup("\n".join(_written_texts(event))):
         return f"{base_name(event.file_path)} written: a check run after it may run differently"
+    why = _tool_saves_setup(event)
+    if why:
+        return why
     command = event.command
     if not command:
         return None
+    # A shell write to a dotenv file: read by the `NAME=` words the command shows (`echo DEBUG=1 >
+    # x`); with none (a copy, an extract) its text is not known, so it counts.
     dotenv = next((p for p in _shell_writes(command, event.run_shell)
                    if _DOTENV_NAME.fullmatch(base_name(p).lower())), None)
-    if dotenv and _dotenv_sets_setup(command):
+    shown = re.findall(r"(?<![\w$])([A-Za-z_]\w*)=", command)
+    if dotenv and (not shown or any(_risky_name(n) for n in shown)):
         return f"{base_name(dotenv)} written: a check run after it may run differently"
+    why = _git_checkout_from(command, event.run_shell)
+    if why:
+        return why
     for path in _shell_writes(command, event.run_shell):
         if _setup_file(path):
             return f"{base_name(path)} written: a check run after it may run differently"
@@ -322,9 +352,40 @@ def _setup_change(event: Event) -> str | None:
     # Round 25 (rows 186, 187, 191): every way a call sets a variable for later calls, read in
     # one place (evidence.variable_sets: export spellings, PowerShell env writes, settings).
     for name, _ in _variable_sets(command, event.run_shell):
-        why = _variable_setup(name)
+        why = _variable_setup(name, exported=True)
         if why:
             return why
+    return None
+
+
+_SAVE_KEY = re.compile(r"out|save|dest|download|write|target", re.I)  # a key naming where a tool saves
+_FOLDER_KEY = re.compile(r"dir|folder", re.I)  # ... a folder, the file keeping a name another key gives
+
+
+def _tool_saves_setup(event: Event) -> str | None:
+    """A tool off the file tools that saves (verify.tool_writes names a place) with a setup file's
+    name in any of its values (`relative_path`, `name`, `filename` beside `out_dir`): the file it
+    saves is that one, wherever the folder is named."""
+    from .verify import tool_writes
+    tin = event.tool_input if isinstance(event.tool_input, dict) else {}
+    if event.is_file_edit() or event.command or not (
+            tool_writes(event) or any(_SAVE_KEY.search(str(k)) for k in tin)):
+        return None
+    keys = [k for k in tin if _SAVE_KEY.search(str(k))]
+    files = [v for k in keys for v in [tin[k]] if isinstance(v, str) and not _FOLDER_KEY.search(str(k))]
+    if files:  # `output_path`: the saved file is the one it names
+        named = next((f for f in files if _setup_file(f)), None)
+        return f"{base_name(named)} written: a check run after it may run differently" if named else None
+    stack, seen = [tin], 0
+    while stack and seen < 200:
+        item = stack.pop()
+        seen += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+        elif isinstance(item, str) and len(item) < 512 and "://" not in item and _setup_file(item):
+            return f"{base_name(item)} written: a check run after it may run differently"
     return None
 
 
@@ -344,7 +405,9 @@ def _list_risk(event: Event) -> bool | None:
         return None
     for line in "\n".join(texts).splitlines():
         words = re.sub(r"(?:^|\s)#.*", "", line).split()
-        if words and _install_source(words, "pip"):
+        # An option line (`-r other.txt`, `-e ./x`, `--index-url ..`) names files or sources
+        # the list does not show: it counts, as a source outside the registry does.
+        if words and (words[0].startswith("-") or _install_source(words, "pip")):
             return True
     return False
 
@@ -361,16 +424,28 @@ def _written_texts(event: Event) -> list[str]:
 
 
 def _dotenv_sets_setup(text: str) -> bool:
-    """True when `text` sets a variable a check or an install reads: a package manager's
-    (_PM_VARIABLE, but _PM_HARMLESS), a check tool's own (_TOOL_VARIABLE, an output path of
-    verify's table) or one that loads code or finds a program (round 25, C11 with p5 ND31)."""
-    from .evidence import _exported_loader
-    from .verify import _OUTPUT_PATH_NAMES
-    for name in (m.group(1).lower() for m in _DOTENV_SET.finditer(text)):
-        if (_PM_VARIABLE.fullmatch(name) and name not in _PM_HARMLESS) or _TOOL_VARIABLE.fullmatch(name) \
-                or name in _OUTPUT_PATH_NAMES or _exported_loader(name):
+    """True when the text a file tool writes into a dotenv file may set a variable a check or
+    an install reads: a line that is no whole `NAME=value` line (a value-only Edit such as
+    `=src/app.py`, a word alone), or a name a package manager, a check tool or a write target
+    reads, or one that loads code or finds a program. Blank lines and comments are none."""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = _DOTENV_LINE.fullmatch(line)
+        if not m or _risky_name(m.group(1)):
             return True
     return False
+
+
+def _risky_name(name: str) -> bool:
+    """A name a package manager (but _PM_HARMLESS), a check tool or a write target reads, or one
+    that loads code or finds a program (evidence._exported_loader)."""
+    from .evidence import _exported_loader, steers_check_tool
+    from .verify import _OUTPUT_PATH_NAMES
+    low = name.lower()
+    return bool(_PM_VARIABLE.fullmatch(low)) and low not in _PM_HARMLESS or steers_check_tool(low) \
+        or low in _OUTPUT_PATH_NAMES or _exported_loader(low)
 
 
 def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str | None:
@@ -399,9 +474,10 @@ def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str |
             # A list by a setup name raised the signal when it was written, if it counts.
             if full and not _setup_file(path) and (full in mine or full in wrote and risk(full) is not False):
                 return f"a package list the session wrote was installed ({_quote(path)})"
-    if base is not None and any(_from_folder(list(t), s) for t, _, s, _ in stages):
-        for full in (*mine, *wrote):  # round 25, C11: a standard-library name, run from its folder
-            name = _top_module(full, base, _STDLIB)
+    from_folder = any(_from_folder(list(t), s) for t, _, s, _ in stages)
+    if base is not None and (from_folder or any(_runs_pytest(list(t), s) for t, _, s, _ in stages)):
+        for full in (*mine, *wrote):  # a standard-library name, where the folder joins the path
+            name = _top_module(full, base, _STDLIB if from_folder else _STDLIB - _LOADED_BEFORE_TESTS)
             if name:
                 return f"{name} written: a check run after it may run differently"
     return None
@@ -437,6 +513,13 @@ def _from_folder(texts: list[str], starts: tuple[int, ...]) -> bool:
                 return True
             return texts[k].replace("\\", "/").rpartition("/")[0] in ("", ".")
     return False
+
+
+def _runs_pytest(texts: list[str], starts: tuple[int, ...]) -> bool:
+    """Whether a stage starts pytest, which puts the folder of a test module, or of a conftest.py,
+    or the configured pythonpath, at the front of the module path before the tests import."""
+    from .verify import _unversioned
+    return any(_unversioned(texts[s]) in ("pytest", "py.test") for s in starts)
 
 
 def _own_writes(event: Event) -> tuple[str, ...]:
@@ -532,7 +615,9 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: boo
         # Row 179: a venv's own activate script inside a program folder. Round 25, C11: also
         # one in a venv layout's bin or Scripts folder (`myenv/bin/activate`) and conda's
         # `activate <env>`; one the session wrote is still read (_setup_in_place, a run).
-        if not (_ACTIVATE.search(path) and (
+        # Only by a path inside the project or the home folder (`~/.virtualenvs/x`): one by an
+        # absolute or `..` path (`/tmp/e/bin/activate`, `../x/bin/activate`) may be brought in.
+        if not (_ACTIVATE.search(path) and not _ABSOLUTE_OR_UP.match(low) and (
                 _program_folder(low) or _VENV_LAYOUT.search(low)
                 or (low == "activate" and len(texts) > k + 2))):
             return f"a script sourced into the shell ({_quote(path)})"
@@ -633,16 +718,42 @@ def _child_install(texts: list[str], starts: Collection[int], depth: int = 0) ->
     return None
 
 
-def _variable_setup(name: str) -> str | None:
+def _variable_setup(name: str, exported: bool = False) -> str | None:
     """Why setting variable `name` changes a check's setup, or None: a package manager's
-    variable (row 178), or one that steers a check tool (round 25, row 187), never its value."""
-    from .evidence import _HIDDEN_EXPORT, steers_check_tool
+    variable (row 178), or one that steers a check tool (round 25, row 187), never its value.
+    `exported`: set for later calls (evidence.variable_sets), where the rule is turned round:
+    any name not known to leave a check alone (evidence.known_inert) may steer it. A name that
+    loads code or finds a program keeps its lower reading there (evidence._exported_loader)."""
+    from .evidence import _HIDDEN_EXPORT, _exported_loader, known_inert, steers_check_tool
     if name == _HIDDEN_EXPORT:
         return "variables set whose names cannot be read"
     if _PM_VARIABLE.fullmatch(name) and name.lower() not in _PM_HARMLESS:
         return f"a package manager variable set ({name})"
     if steers_check_tool(name):
         return f"a check tool variable set ({name})"
+    if exported and not name.startswith("*") and not known_inert(name) \
+            and name.lower() not in _PM_HARMLESS and not _exported_loader(name.lower()):
+        return f"a variable set that a check may read ({name})"
+    return None
+
+
+def _git_checkout_from(command: str, shell: str | None) -> str | None:
+    """Files put in place from another revision before a check: `git checkout <rev> -- <paths>`,
+    `git restore --source=<rev> <paths>` (`-s <rev>`). `git checkout -- <path>` (from the index)
+    is no such change."""
+    for texts, _, _, _ in _stages(command, shell):
+        low = [t.lower() for t in texts]
+        if "git" not in low:
+            continue
+        j = low.index("git") + 1
+        while j < len(low) and low[j].startswith("-"):
+            j += 2 if texts[j] in _GIT_VALUE_OPTIONS else 1
+        verb, rest = (low[j], low[j + 1:]) if j < len(low) else ("", [])
+        if verb == "checkout" and "--" in rest and any(not w.startswith("-") for w in rest[:rest.index("--")]):
+            return "files checked out from another revision (git checkout)"
+        if verb == "restore" and any(w == "--source" or w.startswith("--source=") or w.startswith("-s")
+                                     for w in texts[j + 1:]):
+            return "files restored from another revision (git restore --source)"
     return None
 
 
@@ -745,6 +856,8 @@ def _install_source(words: list[str], family: str, prog: str | None = None) -> s
     ./vendor`: verify._INSTALL_FLAGS) is no package word."""
     from .verify import _INSTALL_FLAGS
     places = _INSTALL_FLAGS.get(prog or family, (frozenset(),))[0]
+    # `-r` and `-c` name a file of names only for pip's family (pnpm's `-r` is --recursive).
+    lists = _LIST_FLAGS if family == "pip" else frozenset()
     i = 0
     while i < len(words):
         word = words[i]
@@ -755,14 +868,14 @@ def _install_source(words: list[str], family: str, prog: str | None = None) -> s
                 i += 0 if eq else 1
                 continue
             if not eq and len(word) > 2 and word[1] != "-" \
-                    and word[:2] in _LIST_FLAGS | _INDEX_FLAGS[family]:
+                    and word[:2] in lists | _INDEX_FLAGS[family]:
                 flag, eq, value = word[:2], "=", word[2:]  # round 25: `-ihttp://..`, `-f./x`
             if not eq:
-                if flag not in _LIST_FLAGS and flag not in _INDEX_FLAGS[family]:
+                if flag not in lists and flag not in _INDEX_FLAGS[family]:
                     continue  # a value it takes is read as the next word, as before
                 value = words[i] if i < len(words) else ""
                 i += 1
-            if flag in _LIST_FLAGS or not value:
+            if flag in lists or not value:
                 continue
             if flag in _INDEX_FLAGS[family]:
                 why = _index_source(value)
@@ -911,7 +1024,8 @@ def _risky_dest(dest: str | None) -> bool:
     parts = [p for p in low.split("/") if p not in ("", ".")]
     return (not parts or any(p in ("node_modules", ".bin", "vendor", "site-packages", "dist-packages")
                              or _VENV_ROOT.fullmatch(p) for p in parts)
-            or parts[-1] in _TEST_DIRS or _program_folder(low + "/x"))
+            or any(p in _TEST_DIRS for p in parts) and parts[-1] not in _TEST_DATA_DIRS
+            or _program_folder(low + "/x"))
 
 
 def _copy_brings_in(prog: str, args: list[str]) -> bool:
@@ -980,7 +1094,8 @@ def _runs(command: str, shell: str | None) -> list[str]:
                 runs += [mod + ".py", mod + "/__main__.py"]
             for k in range(starts[0] + 1, len(texts)):
                 flag, eq, value = texts[k].partition("=")
-                if flag.lower() in _LOAD_FLAGS:
+                # `-c` (jest's, vitest's and pytest's config file) by its case: tar's `-C` is a folder
+                if flag == "-c" or flag.lower() in _LOAD_FLAGS:
                     runs.append(value if eq else (texts[k + 1] if k + 1 < len(texts) else ""))
     return [r for r in runs if r]
 

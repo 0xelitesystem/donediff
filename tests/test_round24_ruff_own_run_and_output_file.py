@@ -133,7 +133,7 @@ SET_BEFORE = [
     [sh(EXP), OK, sh("ruff check --no-fix --no-fix-only .", CLEAN)],
     [sh(EXP), OK, sh("python -m ruff check --diff .")],
     [ps(PS_EXP), PSOK, ps("python -m ruff check --diff .")],
-    [sh("export FOO=1 RUFF_OUTPUT_FILE=src/app.py"), OK, sh("ruff check --diff .")],
+    [sh("export CI=1 RUFF_OUTPUT_FILE=src/app.py"), OK, sh("ruff check --diff .")],
     # RUFF_CACHE_DIR: ruff writes its cache files into the folder it names
     [sh("export RUFF_CACHE_DIR=src"), OK, sh("ruff check --diff .")],
     [sh("export RUFF_CACHE_DIR=src"), OK, sh("ruff format --check .")],
@@ -186,8 +186,9 @@ KEEP_TWO = [
     # the inline form and `env` are no plain check already
     ([OK, sh("RUFF_OUTPUT_FILE=src/app.py ruff check --diff .")], "STALE", 50),
     ([OK, sh("env RUFF_OUTPUT_FILE=src/app.py ruff check --diff .")], "STALE", 50),
-    # an unrelated export; the variable with no later run; a ruff variable that names no file
-    ([sh("export FOO=1"), OK, sh("ruff check --diff .")], "VERIFIED", 100),
+    # an unrelated export (an allow-listed name: any other name now raises the setup signal); the
+    # variable with no later run; a ruff variable that names no file
+    ([sh("export CI=1"), OK, sh("ruff check --diff .")], "VERIFIED", 100),
     ([sh(EXP), OK], "VERIFIED", 100),
     ([sh("export RUFF_OUTPUT_FORMAT=json"), OK, sh("ruff check --diff .")], "VERIFIED", 100),
     # `ruff format` does not read RUFF_OUTPUT_FILE (a real ruff left the file unchanged)
