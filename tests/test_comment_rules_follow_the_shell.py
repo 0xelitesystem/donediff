@@ -80,6 +80,7 @@ def test_splitter_reads_the_hash_by_shell():
     texts = lambda shell, **kw: [s for st in split_statements(command, shell, **kw)
                                  for s in st.stages if s]
     assert texts("bash") == ["echo $s#", "exit 0"]
-    assert texts("powershell") == ["echo $s"]
-    assert texts(None) == ["echo $s"]
+    # `$s#` in an argument is one word in PowerShell 7 and 5.1: the statement after it runs.
+    assert texts("powershell") == ["echo $s#", "exit 0"]
+    assert texts(None) == ["echo $s#", "exit 0"]
     assert texts(None, keep_text=True) == ["echo $s#", "exit 0"]

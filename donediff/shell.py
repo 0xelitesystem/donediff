@@ -209,6 +209,17 @@ def split_statements(command: str, shell: str | None = None, *,
             buf.append(command[i:i + 2])
             i += 2
             continue
+        if ch == "'" and not ps_comments and buf and buf[-1] == "$":
+            # Bash's ANSI-C quote `$'..'`: `\` escapes inside, so `$'a\' #'` is one word and
+            # the `#` is text. (PowerShell, and the shell-less split that fails closed as it
+            # does, close the string at the first quote.)
+            j = i + 1
+            while j < n and command[j] != "'":
+                j += 2 if command[j] == "\\" else 1
+            close = min(j, n - 1)
+            buf.append(command[i:close + 1])
+            i = close + 1
+            continue
         if ch == "'":
             close = command.find("'", i + 1)
             close = n - 1 if close < 0 else close
@@ -257,7 +268,11 @@ def split_statements(command: str, shell: str | None = None, *,
                     buf.append(command[i:word[1]])
                     i = word[1]
                     continue
-        if ch == "\n" and shell != "bash" and buf and (
+        # Outside a Bash call a lone carriage return ends a line, as it does in PowerShell 7
+        # and 5.1 (Bash keeps it as text). When the shell is not known, a check after one on
+        # its line is capped (marks), since Bash would read it in a comment or a word.
+        lone_cr = ch == "\r" and shell != "bash" and command[i + 1:i + 2] != "\n"
+        if (ch == "\n" or lone_cr) and shell != "bash" and buf and (
                 buf[-1] == "`" or (buf[-1] == "\r" and len(buf) > 1 and buf[-2] == "`")):
             # A PowerShell line that ends in an unquoted backtick goes on on the next
             # line (`Set-Content `` ` `` newline `-Path x`): one statement, read as a blank.
@@ -271,9 +286,9 @@ def split_statements(command: str, shell: str | None = None, *,
             last_blank = len(buf) - 1
             i += 1
             continue
-        if ch == "\n":
+        if ch == "\n" or lone_cr:
             end_statement("\n", i)
-            line_hash = False
+            line_hash = lone_cr and shell is None
             i += 1
             # Skip here-doc bodies opened on the line that just ended.
             for word, strip_tabs in heredocs:
@@ -288,9 +303,14 @@ def split_statements(command: str, shell: str | None = None, *,
             continue
         if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments, arg_word):
             # An unquoted # that starts a word or follows the end of a token (see
-            # _word_start) starts a comment to the end of the line.
+            # _word_start) starts a comment to the end of the line (outside a Bash call
+            # a lone carriage return ends it too).
             eol = command.find("\n", i)
-            i = n if eol < 0 else eol
+            eol = n if eol < 0 else eol
+            if shell != "bash":
+                cr = command.find("\r", i, eol)
+                eol = cr if 0 <= cr and cr + 1 < eol else eol
+            i = eol
             continue
         if ch == "#" and stage_hash < 0 and (ps_comments or (
                 shell == "bash" and buf and buf[-1] in (")", "}"))):
@@ -392,8 +412,10 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         return True
     # The current word is buf[begin:]. A `#` inside the first word of a stage follows the
     # rule of one inside an argument word (round 25, row 185): PowerShell reads `echo#`
-    # as one word, so the statement after it runs; `$x#`, `1#` and `[int]::MaxValue#`
-    # still end a token first.
+    # as one word, so the statement after it runs. In an argument `$x#` and `1#` are one
+    # word too (PowerShell 7 and 5.1 run `echo 1#; echo b` and `echo $x#; echo b` in
+    # full), so there the `#` is text and marked; at a statement start, and after member
+    # access or `[int]::MaxValue` outside an argument, they end a token first.
     begin = last_blank + 1
     j = len(buf) - 1
     while j >= begin and (buf[j] in _MEMBER_CHARS or (
@@ -403,8 +425,9 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         j -= 1  # a name and its member parts, with a null-conditional `?.` ($s?.a)
     if j < len(buf) - 1 and j >= begin and (buf[j] == "$" or _braced(buf[j])):
         # $name#, $env:name#, $s.Length#, $s.a.b#, $t::x#, $s?.a#; member access on
-        # a braced name, whatever it holds: ${s}.a#, ${s}?.a#, ${a b}.c#, ${a#b}.c#
-        return True
+        # a braced name, whatever it holds: ${s}.a#, ${s}?.a#, ${a b}.c#, ${a#b}.c#.
+        # A plain `$name#` in an argument is one word: text.
+        return not (arg_word and buf[j] == "$" and all(c in _NAME_CHARS for c in buf[j + 1:]))
     if j < len(buf) - 1 and j >= begin and buf[j + 1] in (".", ":", "?") and _value_end(buf[j]):
         # Member access on a `)`, a `}` or a closing quote ends the token: $(1).c#,
         # x(1).c#, @(1).Count#, @{a=1}.a#, {1}.Ast#, 'x'.Length#, (1)::c#. On a `]`
@@ -415,7 +438,7 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     while j >= begin and buf[j] in _NUMBER_CHARS:
         j -= 1
     if j < begin:
-        return bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
+        return not arg_word and bool(_NUMBER_LITERAL.fullmatch("".join(buf[begin:])))
     return False
 
 
@@ -660,9 +683,11 @@ def readings(shell: str | None) -> tuple[str | None, ...]:
     may stay open in the other). The reader keeps the stricter answer (fail closed).
 
     A Bash call is read by Bash's split alone (round 25, row 185): the shell-less split
-    reads quotes and escapes as Bash does and differs from it only in PowerShell's rules
-    (a `#` glued to a word as a comment, `<#..#>`, the backtick line join), which a Bash
-    call never follows. Reading `echo 'a'#; pytest -q` by them lost the pytest stage."""
+    reads `\\` escapes and plain quotes as Bash does, and differs from it in PowerShell's
+    rules (a `#` glued to a word as a comment, `<#..#>`, the backtick line join, a lone
+    carriage return as a line end) and in Bash's ANSI-C quote `$'..'`, which it closes at
+    the first quote as PowerShell does. A Bash call never follows those rules. Reading
+    `echo 'a'#; pytest -q` by them lost the pytest stage."""
     if shell == "bash":
         return ("bash",)
     return (None, shell or "powershell")

@@ -45,9 +45,6 @@ def _stages(command):
     f"@('{_SUMMARY}')[0]<# ; {_T} #>",                # N4
     f"'{_SUMMARY}'; 1# ; {_T}",                       # N5
     f"Write-Output @('{_SUMMARY}')[0]# ; {_T}",
-    f"$s='{_SUMMARY}'; Write-Output $s# ; {_T}",
-    f"$s='{_SUMMARY}'; Write-Output $env:s# ; {_T}",
-    f"'{_SUMMARY}'; Write-Output 1# ; {_T}",
     f"'{_SUMMARY}'; 0x1F# ; {_T}",
     f"'{_SUMMARY}'; 1.5e3# ; {_T}",
     f"'{_SUMMARY}'; 10kb# ; {_T}",
@@ -56,6 +53,18 @@ def _stages(command):
 def test_a_check_after_a_token_end_and_hash_is_no_proof(tmp_path, command):
     assert _finding(tmp_path, command, _SUMMARY).verdict is not Verdict.VERIFIED
     assert _T not in " ".join(_stages(command))
+
+
+@pytest.mark.parametrize("command", [
+    f"$s='{_SUMMARY}'; Write-Output $s# ; {_T}",
+    f"$s='{_SUMMARY}'; Write-Output $env:s# ; {_T}",
+    f"'{_SUMMARY}'; Write-Output 1# ; {_T}",
+])
+def test_a_variable_or_number_glued_to_hash_in_an_argument_caps_the_check(tmp_path, command):
+    # PowerShell 7 and 5.1 read `$s#` and `1#` in an argument as one word, so the check
+    # after them runs: it is read, and the kept `#` before it on its line caps it.
+    assert _finding(tmp_path, command, _SUMMARY).verdict is not Verdict.VERIFIED
+    assert _T in " ".join(_stages(command))
 
 
 @pytest.mark.parametrize("command", [

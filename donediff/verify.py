@@ -810,10 +810,40 @@ _GIT_CONFIG_ANY_WRITES = frozenset({"-e", "--edit", "--remove-section", "--renam
 # Round 25, row 184: `git config` options that take the next word as their value.
 _GIT_CONFIG_VALUED = frozenset({"--comment", "--type", "--default", "--value", "--file", "-f",
                                 "--blob"})
-# Variables git reads its settings or its home folder from. cmd.exe keeps `set NAME=value` for
-# the later commands of its session; the export forms (`export`, PowerShell's `$env:`) are read
-# by evidence.export_state, and a check after them reads UNVERIFIED.
+# Options of `git config` known to write nothing by themselves. Any other dash word (an
+# abbreviation git takes, `--rename-s`, a form not read here) counts as a write: fail closed.
+_GIT_CONFIG_KNOWN = (_GIT_CONFIG_READS | _GIT_CONFIG_BESIDE | _GIT_CONFIG_VALUED | _GIT_CONFIG_KEY_WRITES
+                     | frozenset({"--bool", "--int", "--bool-or-int", "--path", "--expiry-date",
+                                  "--no-type", "--fixed-value", "--no-includes", "--all", "--regexp",
+                                  "--url", "--show-names", "--no-show-names"}))
+# Variables git reads its settings, its home folder or a program to run from. cmd.exe keeps
+# `set NAME=value` for the later commands of its session, and `NAME=value` in front of a git
+# call steers that call (both read here, a plain pager and _GIT_VARS_SAFE excepted); the export
+# forms (`export`, PowerShell's `$env:`) are read by evidence.export_state.
 _GIT_ENV = re.compile(r"git_\w+|home|userprofile|xdg_config_home", re.IGNORECASE)
+# git variables in front of a git call that name no file and no program.
+_GIT_VARS_SAFE = re.compile(r"git_(?:author|committer)_(?:name|email|date)|git_terminal_prompt"
+                            r"|git_optional_locks|git_flush|git_trace\w*", re.IGNORECASE)
+# A setting value that can name no program and no file: a plain word.
+_PLAIN_VALUE = re.compile(r"[\w.@+,-]*")
+# git subcommands that run no command text of their own: with plain words, no setting in front
+# and no option before them but -C and --no-pager, they change no setting (the raw catch skips them).
+_GIT_SAFE_SUBS = frozenset({
+    "status", "diff", "log", "show", "add", "rm", "mv", "restore", "checkout", "switch", "branch",
+    "tag", "fetch", "pull", "push", "stash", "reset", "rev-parse", "ls-files", "blame", "grep",
+    "describe", "shortlog", "reflog", "commit", "merge", "cherry-pick", "revert", "clean", "remote",
+    "rev-list", "cat-file", "ls-remote", "show-ref", "format-patch", "apply", "am", "archive"})
+# Shells that run the word after a code flag, and the shell that reads it (None: cmd).
+_GIT_INNER_SHELLS = {"bash": "bash", "sh": "bash", "zsh": "bash", "dash": "bash", "ksh": "bash",
+                     "pwsh": "powershell", "powershell": "powershell", "cmd": None}
+_INNER_CODE_FLAGS = frozenset({"-c", "-lc", "-ic", "-command", "/c", "/k"})
+# Programs that make a second name for a folder or a file (a link, a junction, a drive letter).
+_LINKERS = frozenset({"ln", "mklink", "subst", "junction"})
+_LINK_KINDS = frozenset({"symboliclink", "junction", "hardlink"})
+# A folder word whose head the shell fills but which cannot name `.git` by itself.
+_PINNED_HEAD = re.compile(r"(?:~|\$\{?(?:home|pwd|claude_project_dir)\}?|\$env:(?:userprofile|home))"
+                          r"(?=[/\\]|$)", re.IGNORECASE)
+_UNPINNED = re.compile(r"[$`*?\[{~]")
 # A word cut into pieces at blanks, quotes, brackets, `=`, `:`, `!` and the like (round 24: a
 # config written from code or from text a program runs).
 _GIT_PIECE_CUT = re.compile(r"[\s'\"()\[\],;=:{}$@<>|&`!]+")
@@ -854,7 +884,7 @@ def _git_pipelines(command: str, shell: str | None):
     NAME=value words, its other words), read as the read-only reader reads them
     (_stage_read_only): split as shell_edit_paths splits the call, under its shell or both
     when it is not known, a group's brackets and a PowerShell assignment taken off, quotes
-    and escapes removed. One pass over each stage."""
+    and escapes removed, with each word's plain flag (_read_word). One pass over each stage."""
     readings = (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True)
     for statement in split_statements(command, shell, keep_text=True):
         for ps in readings:
@@ -869,8 +899,9 @@ def _git_pipelines(command: str, shell: str | None):
                     start += 1
                 words = raw[start:start + 1] + [
                     part for w in raw[start + 1:] for part in (_ps_dash_cut(w) if ps else (w,))]
+                read = [_read_word(w, ps) for w in words]
                 stages.append((stage, [_read_word(w, ps)[0] for w in raw[:start]],
-                               [_read_word(w, ps)[0] for w in words]))
+                               [w for w, _ in read], [p for _, p in read]))
             yield stages
 
 
@@ -889,7 +920,7 @@ def _calls_git(command: str, shell: str | None) -> bool:
     or when a `git` word stands in the raw text (an empty expansion or an escape taken out)
     of a stage off the read-only list (`x=$(git status)`, backquotes)."""
     for stages in _git_pipelines(command, shell):
-        for stage, _, words in stages:
+        for stage, _, words, _ in stages:
             if words and checkshape.program_name(words[0]) == "git":
                 return True
             if (_RAW_GIT.search(stage) or _RAW_GIT.search(_RAW_SPLICE.sub("", stage))) \
@@ -976,7 +1007,26 @@ def _raw_views(stage: str, words: list[str], shell: str | None) -> tuple[str, ..
         stage = _RAW_QUOTED.sub(lambda m: m.group() if "$(" in m.group() or "`" in m.group()
                                 else " " * len(m.group()), stage)
         spliced = _RAW_SPLICE.sub("", stage)
-    return tuple(v.replace('"', "").replace("'", "") for v in (stage, spliced))
+    return tuple(_quoted_cuts_blank(v).replace('"', "").replace("'", "") for v in (stage, spliced))
+
+
+def _quoted_cuts_blank(text: str) -> str:
+    """The text with `;`, `&`, `|` and line ends inside quotes made blanks, so the raw catch
+    cuts a part only where the shell does (`git -c 'x.y=;' config ..` is one part). One pass."""
+    out, quote, i = list(text), "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote == '"' and ch == "\\":
+            i += 2
+            continue
+        if quote and ch == quote:
+            quote = ""
+        elif not quote and ch in "'\"":
+            quote = ch
+        elif quote and ch in ";&|\n":
+            out[i] = " "
+        i += 1
+    return "".join(out)
 
 
 def _raw_config_write(views: tuple[str, ...], bound: bool) -> bool:
@@ -1001,7 +1051,7 @@ def _raw_config_write(views: tuple[str, ...], bound: bool) -> bool:
     return False
 
 
-def _git_setting_change(command: str, shell: str | None) -> bool:
+def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> bool:
     """True when the call may change a git setting for later calls (round 24, rows 174 and
     175): a `git config` write off the safe list (_config_write), an init or a clone that
     copies a template in or (a clone) writes `-c` values, cmd's `set` of a git variable, or
@@ -1014,31 +1064,61 @@ def _git_setting_change(command: str, shell: str | None) -> bool:
     (_init_clone_change), a `cd` into a control folder, text piped into any program that
     runs it (_text_runner), and beside the parsed rule the raw catch (_raw_config_write)
     over each stage's text (row 184: `$(..)`, backquotes, `rebase -x`, an alias value).
-    Residue, Low: a config written by built strings, or by a script file or a program whose
-    text the call does not hold."""
+    The rule is turned round where a list of bad spellings kept missing: a git call sets
+    nothing only in a form read as safe. A program or subcommand word the shell builds
+    (`gi${u}t`, `git $c`), a git variable or a `-c` value that may name a program in front
+    of the call (_git_call_steered), a shell's code word (`bash -c "cd .git && .."`, read
+    again here), a `cd` to a folder the shell fills (`cd .g?t`, `cd "$d"`) and a link to a
+    control folder all count. Residue, Low: a config written by built strings, or by a
+    script file or a program whose text the call does not hold."""
     whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
     bound = bool(_RAW_GIT_BOUND.search(command))  # the call binds a name to git
     for stages in _git_pipelines(command, shell):
         fed: set[str] = set()  # pieces of the earlier stages of the pipeline
-        for stage, assigns, words in stages:
+        for stage, assigns, words, plain in stages:
             if not words:
                 continue
-            if _raw_config_write(_raw_views(stage, words, shell), bound):
-                return True
             name, sub = checkshape.program_name(words[0]), ""
+            if name == "env":  # `env NAME=value .. git ..`: the names steer the git call
+                k = 1
+                while k < len(words) and (words[k].startswith("-") or _LEADING_ASSIGNMENT.fullmatch(words[k])):
+                    k += 1
+                if k < len(words) and checkshape.program_name(words[k]) == "git":
+                    assigns, words, plain, name = assigns + words[1:k], words[k:], plain[k:], "git"
+            safe = False
             if name == "git":
                 at = _git_subcommand(words)
                 sub = words[at].lower() if at < len(words) else ""
+                if _git_call_steered(sub, assigns, words[1:at]):
+                    return True
+                if at < len(words) and not plain[at] and (
+                        _config_write(words[at + 1:]) or _init_clone_change("clone", [], words[at + 1:])):
+                    return True  # a subcommand the shell builds may be config, init or clone
                 if sub == "config" and _config_write(words[at + 1:]):
                     return True
                 if sub in ("init", "clone") and _init_clone_change(
                         sub, assigns + words[1:at], words[at + 1:]):
                     return True
+                safe = (sub in _GIT_SAFE_SUBS and not assigns and all(plain)
+                        and all(w in ("-C", "--no-pager", "-P") or words[i - 1] == "-C"
+                                for i, w in enumerate(words[1:at], 1)))
+            if not safe and _raw_config_write(_raw_views(stage, words, shell), bound or not plain[0]):
+                return True  # a program word the shell builds may be git: read from the part start
+            if name in _GIT_INNER_SHELLS and _depth < 2:
+                k = next((k for k, w in enumerate(words[1:], 1) if w.lower() in _INNER_CODE_FLAGS), 0)
+                inner = (words[k + 1] if _GIT_INNER_SHELLS[name] == "bash" else " ".join(words[k + 1:])
+                         ) if k and k + 1 < len(words) else ""
+                if inner and _git_setting_change(inner, _GIT_INNER_SHELLS[name], _depth + 1):
+                    return True
             elif name == "set" and any(_GIT_ENV.fullmatch(w.split("=", 1)[0])
                                        and not _plain_pager(*w.split("=", 1))
                                        for w in words[1:] if "=" in w):
                 return True
-            elif name in _CD_WORDS and any(_git_control_dir(w) for w in words[1:]):
+            elif name in _CD_WORDS and any(_git_control_dir(w) or _unpinned_folder(w, p, shell)
+                                           for w, p in zip(words[1:], plain[1:])):
+                return True
+            elif _links(name, words) and any(_git_control_dir(w) or not p
+                                             for w, p in zip(words[1:], plain[1:])):
                 return True
             named = set() if sub == "config" else _git_config_pieces(
                 words[1:], name != "git" or any(w.lower() in _CODE_FLAGS for w in words[1:]))
@@ -1062,8 +1142,11 @@ def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
     a template named before the subcommand (`-c init.templateDir=x`), a template, a separate
     or bare control folder by any abbreviation git takes (`--templ=`, `--sep=`), or (a clone)
     a `-c`/`--config` value (`-ck=v`, `--conf k=v`, `--config=k=v`) off the safe list."""
-    if any("template" in w.lower() for w in before):
-        return True
+    if any("template" in w.lower() for w in before) or any(
+            w == "-c" and i + 1 < len(before) and not _safe_setting(before[i + 1])
+            or w.startswith("-c") and len(w) > 2 and not _safe_setting(w[2:])
+            for i, w in enumerate(before)):
+        return True  # a setting before init or clone (`-c include.path=..`) may name a template
     for i, word in enumerate(args):
         if word == "--":
             return False
@@ -1080,6 +1163,48 @@ def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
             if not _safe_setting(word[word.index("c", 1) + 1:] or later):
                 return True
     return False
+
+
+def _git_call_steered(sub: str, assigns: list[str], before: list[str]) -> bool:
+    """True when a git call is steered by what stands in front of its subcommand: a git
+    variable (_GIT_ENV: GIT_EDITOR, XDG_CONFIG_HOME, HOME ..) other than a plain pager and
+    _GIT_VARS_SAFE, `--config-env`, `--exec-path=`, or a `-c key=value` off the safe list
+    whose value is not a plain word (it may name a program: `core.editor='git config ..'`,
+    `core.hooksPath=./h`)."""
+    for pair in assigns:
+        key, _, value = pair.partition("=")
+        if _GIT_ENV.fullmatch(key) and not (_GIT_VARS_SAFE.fullmatch(key) or _plain_pager(key, value)):
+            return True
+    for i, word in enumerate(before):
+        if word.startswith(("--config-env", "--exec-path=")):
+            return True
+        value = before[i + 1] if word == "-c" and i + 1 < len(before) else (
+            word[2:] if word.startswith("-c") and len(word) > 2 else None)
+        if value is not None and not _safe_setting(value) and not _PLAIN_VALUE.fullmatch(
+                value.partition("=")[2]):
+            return True
+    return False
+
+
+def _unpinned_folder(word: str, plain: bool, shell: str | None) -> bool:
+    """True when the shell fills a folder word so that the reader cannot pin it (`.g?t`,
+    `"$d"`, PowerShell's `.gi*`): it may name `.git`. A plain head the shell fills
+    (`~/`, `$HOME/`, `$PWD/`) followed by plain text is pinned."""
+    if plain and not (shell != "bash" and _UNPINNED.search(word)):
+        return False
+    head = _PINNED_HEAD.match(word)
+    return not head or bool(_UNPINNED.search(word[head.end():]))
+
+
+def _links(name: str, words: list[str]) -> bool:
+    """True when a stage makes a second name for a file or a folder: `ln`, `mklink`, `subst`,
+    `cp` with a link flag (`-l`, `-s`, `-al`, `--link`), PowerShell's New-Item of a link kind."""
+    if name in _LINKERS:
+        return True
+    if name == "cp":
+        return any(w in ("--link", "--symbolic-link") or w.startswith("-") and not w.startswith("--")
+                   and ("l" in w or "s" in w) for w in words[1:])
+    return name in ("new-item", "ni") and any(w.lower() in _LINK_KINDS for w in words[1:])
 
 
 def _safe_setting(pair: str) -> bool:
@@ -1110,6 +1235,9 @@ def _config_write(args: list[str]) -> bool:
     if "--" in args:
         return True
     args = [a for i, a in enumerate(args) if not (i and args[i - 1] in _GIT_CONFIG_VALUED)]
+    if any(a.startswith("-") and a.partition("=")[0] not in _GIT_CONFIG_KNOWN
+           and a not in _GIT_CONFIG_ANY_WRITES for a in args):
+        return True  # an option not known as harmless (an abbreviation: `--rename-s`)
     at = next((i for i, a in enumerate(args) if not a.startswith("-")), len(args))
     first = args[at].lower() if at < len(args) else ""
     if first in ("get", "list"):
@@ -1129,6 +1257,8 @@ def _config_write(args: list[str]) -> bool:
                 a in _GIT_CONFIG_KEY_WRITES for a in args):
             return False  # one key alone prints its value
     key = args[at].lower() if at < len(args) else ""
+    if key == "core.pager" and at + 1 < len(args) and _plain_pager("git_pager", args[at + 1]):
+        return any(a.startswith(("--file", "-f")) for a in args)  # a plain pager runs nothing else
     return not _GIT_SAFE_KEY.fullmatch(key) or any(a.startswith(("--file", "-f")) for a in args)
 
 

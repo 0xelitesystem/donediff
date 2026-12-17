@@ -139,7 +139,8 @@ HASH_CONTROLS = [
      "VERIFIED", "none", 100),
     ("ps \"a\"# is a comment", [PSOK, ps('echo "a"#; Set-Content src\\app.py x', "a")],
      "VERIFIED", "none", 100),
-    ("ps $x# is a comment", [PSOK, ps("echo $x#; Set-Content src\\app.py x")], "VERIFIED", "none", 100),
+    # PowerShell 7 and 5.1 read `$x#` in an argument as one word: the Set-Content runs.
+    ("ps $x# in an argument is one word", [PSOK, ps("echo $x#; Set-Content src\\app.py x")], "STALE", "none", 50),
     ("ps real comment after a blank", [PSOK, ps("echo a #; Set-Content src\\app.py x", "a")],
      "VERIFIED", "none", 100),
     ("ps escaped `#", [PSOK, ps("echo `#; Set-Content src\\app.py x", "#")], "STALE", "none", 50),
