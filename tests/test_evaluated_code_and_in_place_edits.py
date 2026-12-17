@@ -160,8 +160,8 @@ CASES = [
     ("control in place: perl -ne prints only", [sh("ls src | xargs perl -ne 'print'"), OK], V100),
     ("control in place: sd --preview", [sh("ls src | xargs sd -p x y"), OK], V100),
     ("control in place: a read name", [sh("echo src/a.txt | xargs sed -i 's/x/y/'"), OK], V100),
-    ("control in place: find with no name test under the work tree",
-     [sh("find . -type f -exec sed -i 's/a/b/' {} +"), OK], V100),
+    ("in place: find with no name test under the work tree",
+     [sh("find . -type f -exec sed -i 's/a/b/' {} +"), OK], U25),
     ("control in place: find with a name test",
      [sh("find . -name '*.txt' -exec sed -i 's/a/b/' {} +"), OK], V100),
 ]
