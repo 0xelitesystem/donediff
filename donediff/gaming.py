@@ -720,7 +720,7 @@ def _child_install(texts: list[str], starts: Collection[int], depth: int = 0) ->
 
 def _variable_setup(name: str, exported: bool = False) -> str | None:
     """Why setting variable `name` changes a check's setup, or None: a package manager's
-    variable (row 178), or one that steers a check tool (round 25, row 187), never its value.
+    variable, or one that steers a check tool, never its value.
     `exported`: set for later calls (evidence.variable_sets), where the rule is turned round:
     any name not known to leave a check alone (evidence.known_inert) may steer it. A name that
     loads code or finds a program keeps its lower reading there (evidence._exported_loader)."""
