@@ -26,12 +26,13 @@ data; nothing named in a session is started."""
 from __future__ import annotations
 
 import random
+import re
 import time
 
 import pytest
 
 from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
-from donediff import cli, evidence, verify
+from donediff import cli, evidence, shell, verify
 
 PASS = "5 passed in 0.12s"
 BOUND = 2.2  # two times the input: linear about 2, square about 4
@@ -226,3 +227,15 @@ def test_a_long_unclosed_quote_is_read_in_linear_time(name, reader):
         if ratio < BOUND:
             break
     assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
+
+
+# The shell words as the pattern with a body that could give characters back found them.
+_OLD_WORD = r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'])+"""
+
+
+def test_shell_words_are_the_pattern_s():
+    old = re.compile(_OLD_WORD)
+    texts = QUOTED + _fuzz(_QUOTE_PARTS + ["\t", "b"], 20000, 19)
+    assert [t for t in texts if shell._WORD.findall(t) != old.findall(t)] == []
+    assert [t for t in texts if [m.span() for m in shell._WORD.finditer(t)]
+            != [m.span() for m in old.finditer(t)]] == []
