@@ -156,6 +156,17 @@ def _heredoc_word(command: str, i: int) -> tuple[str, int] | None:
     return ("".join(out), j) if j > i else None
 
 
+def _ansi_c_opener(buf: list[str]) -> bool:
+    """True when a `'` next opens Bash's ANSI-C quote `$'..'`: `buf` (the parts of the
+    stage so far) ends in an odd run of unquoted, unescaped `$`. In `$$'` the two `$` are
+    the process id and the quote is a plain one; in `$$$'` the last `$` opens `$'`. The
+    look back covers the run just before this quote only, so a line stays linear."""
+    k = len(buf)
+    while k and buf[k - 1] == "$":
+        k -= 1
+    return (len(buf) - k) % 2 == 1
+
+
 @dataclass
 class Statement:
     """One pipeline and the operator that follows it ('' at the end)."""
@@ -200,8 +211,7 @@ def split_statements(command: str, shell: str | None = None, *,
     started = False  # the current stage has a non-blank character
     last_blank = -1  # index in buf of the last space or tab between words, -1 for none
     args = False  # a word stands before last_blank: the current word is an argument
-    named = False  # the stage's first word names a command (PowerShell argument mode)
-    arg_word = False  # the current word is read in argument mode (see _word_start)
+    mode = "start"  # how PowerShell reads the current word (see _next_mode)
     unclosed_until = -1  # a `${` before this index has no `}` on its line
     stage_hash = -1  # length of buf at the first kept `#` of the stage, -1 for none
     line_hash = False  # a kept `#` stood in an earlier stage of this line
@@ -212,7 +222,7 @@ def split_statements(command: str, shell: str | None = None, *,
         return ch in " \t" or (ps_comments and _ps_blank(ch))
 
     def end_stage() -> None:
-        nonlocal started, last_blank, args, named, arg_word, stage_hash, line_hash
+        nonlocal started, last_blank, args, mode, stage_hash, line_hash
         raw = "".join(buf)
         stages.append(raw.strip())
         lead = len(raw) - len(raw.lstrip())
@@ -222,17 +232,22 @@ def split_statements(command: str, shell: str | None = None, *,
         buf.clear()
         started = False
         last_blank, args = -1, False
-        named = arg_word = False
+        mode = "start"
 
-    def end_word(word: str) -> None:
-        # A word of the stage ended at a blank: is the next one an argument in
-        # PowerShell's argument mode? Each word is read here once, so a line stays linear.
-        nonlocal named, arg_word
-        if not args:
-            named = _command_name(word)
-            arg_word = named
-        else:
-            arg_word = named and not _OPERATOR_WORD.fullmatch(word)
+    def end_word(parts: list[str]) -> None:
+        # A word of the stage ended at a blank: how does PowerShell read the next one?
+        # Each word is read here once, so a line stays linear.
+        nonlocal mode
+        mode = _next_mode(mode, parts)
+
+    def argument_word() -> bool:
+        # The current word is read by the argument rule (_ps_argument_comment) unless it is
+        # known to sit in an expression: a word of one, or the first word of a pipeline
+        # element that starts with a value. Not known reads as an argument.
+        if mode != "start":
+            return mode != "expr"
+        head = "".join(part[:2] for part in buf[last_blank + 1:last_blank + 3])[:2]
+        return not _value_start(head)
 
     def end_statement(op: str, at: int) -> None:
         nonlocal stages, marks, stmt_start
@@ -260,10 +275,12 @@ def split_statements(command: str, shell: str | None = None, *,
             buf.append(command[i:i + 2])
             i += 2
             continue
-        if ch == "'" and not ps_comments and buf and buf[-1] == "$":
+        if ch == "'" and not ps_comments and _ansi_c_opener(buf):
             # Bash's ANSI-C quote `$'..'`: `\` escapes inside, so `$'a\' #'` is one word and
-            # the `#` is text. (PowerShell, and the shell-less split that fails closed as it
-            # does, close the string at the first quote.)
+            # the `#` is text. Only after a `$` that is not the second half of `$$` (the
+            # process id): `$$'\'` is `$$` and a plain quote. (PowerShell, and the
+            # shell-less split that fails closed as it does, close the string at the first
+            # quote.)
             j = i + 1
             while j < n and command[j] != "'":
                 j += 2 if command[j] == "\\" else 1
@@ -284,9 +301,10 @@ def split_statements(command: str, shell: str | None = None, *,
             buf.append(command[i:j + 1])
             i = j + 1
             continue
-        if ch == "@" and command[i + 1:i + 2] in ("'", '"') \
+        if ch == "@" and shell != "bash" and command[i + 1:i + 2] in ("'", '"') \
                 and command[i + 2:i + 3] in ("\n", "\r"):
-            # PowerShell here-string: @' ... '@ on its own line.
+            # PowerShell here-string: @' ... '@ on its own line. Bash reads `@` and a
+            # plain quote there, so a Bash call never opens one.
             closer = "\n" + command[i + 1] + "@"
             close = command.find(closer, i + 2)
             close = n if close < 0 else close + len(closer)
@@ -330,7 +348,7 @@ def split_statements(command: str, shell: str | None = None, *,
             if buf[-1] == "\r":
                 buf.pop()
             if started and len(buf) > 1 and not blank(buf[-2]):
-                end_word("".join(buf[last_blank + 1:-1]).strip())
+                end_word(buf[last_blank + 1:-1])
             buf[-1] = " "
             if started:
                 args = True
@@ -352,7 +370,8 @@ def split_statements(command: str, shell: str | None = None, *,
                         break
             heredocs.clear()
             continue
-        if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments, arg_word):
+        if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments,
+                                     ps_comments and argument_word()):
             # An unquoted # that starts a word or follows the end of a token (see
             # _word_start) starts a comment to the end of the line (outside a Bash call
             # a lone carriage return ends it too).
@@ -383,13 +402,16 @@ def split_statements(command: str, shell: str | None = None, *,
             i += 2 if two == "|&" else 1
             continue
         if ch == "&" and command[i + 1:i + 2] != ">" and command[i - 1:i] not in (">", "<"):
+            call = not started  # at the start of a stage PowerShell's `&` calls the next word
             end_statement("&", i)
+            if call:
+                mode = "call"
             i += 1
             continue
         if blank(ch):
             if started:
                 if buf and not blank(buf[-1]):
-                    end_word("".join(buf[last_blank + 1:]).strip())
+                    end_word(buf[last_blank + 1:])
                 args = True
             last_blank = len(buf)
         buf.append(ch)
@@ -439,10 +461,10 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     the first word of a stage included (`echo#`, `5passed#`, `${#x}`, `$#`):
     split_statements marks it. `last_blank` is the index in `buf` of the last space or
     tab between words, `args` whether a word stands before it, `arg_word` whether the
-    current word is read in argument mode (an argument of a command named first in the
-    stage, not after `=`, `(`, `,` or an operator word): there _ps_argument_comment
-    reads the word. Each look back stops at a `#` or at the start of the word, so a
-    line stays linear."""
+    current word is read by the argument rule: everywhere but a word known to sit in an
+    expression (_next_mode; an argument of a command, after an operator-like word too,
+    and any word whose mode is not known): there _ps_argument_comment reads the word.
+    Each look back stops at a `#` or at the start of the word, so a line stays linear."""
     if not started:
         return True
     if not buf:
@@ -585,29 +607,70 @@ def _value_end(part: str) -> bool:
     return part in (")", "]", "}") or (len(part) >= 2 and part[0] == part[-1] and part[0] in "'\"")
 
 
-# PowerShell words that start a statement in expression mode, not a command call:
-# a `[`-start word after them is not an argument word.
+# PowerShell keywords: a pipeline element that starts with one is not a command call,
+# and what follows it (a condition, a block, a returned pipeline) starts its own element.
 _PS_NOT_COMMANDS = frozenset({
     "if", "elseif", "else", "while", "for", "foreach", "switch", "do", "until", "return",
     "throw", "exit", "break", "continue", "trap", "try", "catch", "finally", "function",
     "filter", "param", "data", "using", "class", "enum", "begin", "process", "end",
     "dynamicparam", "in", "workflow", "parallel", "sequence", "inlinescript", "configuration"})
-# A first word that names a command: `Write-Output`, `python.exe`, `Get-Item`.
-_COMMAND_WORD = re.compile(r"[A-Za-z_][\w.\\/:-]*")
-# A word after which PowerShell reads an expression: one ending in `=`, `(` or `,`,
-# a `{` or a word ending in `{` (a script block starts a new statement:
-# `Invoke-Command { [int]::MaxValue# ...`), an operator made of symbols (`+`, `-`,
-# `*`, `|`, `>`, `!` ...) or a named operator (`-eq`, `-and`, `-f`, `-join` ...).
-_OPERATOR_WORD = re.compile(
-    r".*[=(,{]|[-+*/%!<>|&.]+|-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains"
-    r"|notcontains|in|notin|replace|split|join|is|isnot|as|and|or|xor|not|band|bor|bxor"
-    r"|bnot|shl|shr|f)", re.IGNORECASE)
+# First characters of a PowerShell value, not a command name: a variable, an array or
+# hash literal, a group, a type, a string, a script block, a unary operator, a number.
+_VALUE_FIRST = frozenset("$@([{'\"!+-,0123456789")
 
 
-def _command_name(word: str) -> bool:
-    """True when a stage's first word names a command, so the words after it are
-    read in argument mode; a keyword, a variable, a value or a block is not one."""
-    return bool(_COMMAND_WORD.fullmatch(word)) and word.lower() not in _PS_NOT_COMMANDS
+def _value_start(text: str) -> bool:
+    """True when a pipeline element whose first word starts with `text` is an
+    expression in PowerShell (a value comes first). `.5` is a number; `.`, `.\\x`, `&`
+    and any other start name a command."""
+    return bool(text) and (text[0] in _VALUE_FIRST or (text[0] == "." and text[1:2].isdigit()))
+
+
+def _element_mode(first: str) -> str:
+    """How PowerShell reads a pipeline element whose first word is `first`: "start" when
+    it is empty or a keyword (the next word starts the element), "expr" when it starts
+    with a value, "arg" when it names a command (its words are arguments)."""
+    first = first.strip()
+    if not first or first.lower() in _PS_NOT_COMMANDS:
+        return "start"
+    return "expr" if _value_start(first) else "arg"
+
+
+def _next_mode(mode: str, parts: list[str]) -> str:
+    """How PowerShell reads the word after `parts` (one word of a stage, as split_statements
+    keeps it), given how it read that word: "start" (the first word of a pipeline element),
+    "arg" (an argument of a command), "expr" (a word of an expression) or "call" (the word
+    after the call operator `&`, a command).
+
+    In argument mode every word is an argument, one that looks like an operator (`--`, `-`,
+    `+`, `.`, `-eq`) too. A new pipeline element starts after a `(` or `{` (a group, a
+    subexpression, a script block, a hash literal) and after an assignment `=` (in an
+    expression, or inside a group the word opened); its first word decides its mode. A word
+    that closes a group opened in an earlier word leaves an element whose outer mode is not
+    tracked: the next word reads as an argument, whose `#` rule (_ps_argument_comment) starts
+    fewer comments than the expression rule, so the text after a `#` is kept and marked,
+    never dropped. Each part is read once."""
+    if mode == "start":
+        mode = _element_mode("".join(parts))
+        if mode == "start":
+            return "start"  # a keyword: what follows starts the element
+    elif mode == "call":
+        mode = "arg"
+    opens: list[tuple[int, bool]] = []  # (index after it, a group) for each open `(`, `{`, `=`
+    closed = False  # the word closed a group it did not open
+    for k, part in enumerate(parts):
+        if part in ("(", "{"):
+            opens.append((k + 1, True))
+        elif part == "=" and (mode == "expr" or opens):
+            opens.append((k + 1, False))
+        elif part in (")", "}"):
+            group = False
+            while opens and not group:
+                group = opens.pop()[1]
+            closed = closed or not group
+    if opens:
+        return _element_mode("".join(parts[opens[-1][0]:]))
+    return "arg" if closed else mode
 
 
 def _braced(part: str) -> bool:
