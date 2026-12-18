@@ -861,10 +861,44 @@ _GIT_ENV = re.compile(r"git_\w+|home|userprofile|xdg_config_home", re.IGNORECASE
 # git variables in front of a git call that name no file and no program.
 _GIT_VARS_SAFE = re.compile(r"git_(?:author|committer)_(?:name|email|date)|git_terminal_prompt"
                             r"|git_optional_locks|git_flush|git_trace\w*", re.IGNORECASE)
-# A setting value that can name no program and no file: a plain word.
-_PLAIN_VALUE = re.compile(r"[\w.@+,-]*")
+# Variables whose value a git call runs as a program (an editor, a pager, an ssh or password
+# program, an outside diff): git's own names and the general ones git falls back to.
+_GIT_PROGRAM_VARS = frozenset({"git_editor", "git_sequence_editor", "git_pager", "git_ssh",
+                               "git_ssh_command", "git_askpass", "git_external_diff",
+                               "git_proxy_command", "editor", "visual", "pager", "ssh_askpass"})
+# A program value that runs nothing: a builtin that only exits, a plain pager, or no program.
+_INERT_PROGRAM = re.compile(r"(?:true|false|:|cat|less|more)?")
+# git variables that take only a switch or a number (git and git-lfs read nothing else in them).
+_GIT_SWITCH_VARS = frozenset({
+    "git_lfs_skip_smudge", "git_lfs_skip_push", "git_merge_autoedit", "git_merge_verbosity",
+    "git_literal_pathspecs", "git_glob_pathspecs", "git_noglob_pathspecs", "git_icase_pathspecs",
+    "git_no_replace_objects", "git_progress_delay", "git_http_low_speed_limit",
+    "git_http_low_speed_time", "git_ssl_no_verify", "git_curl_verbose", "git_no_lazy_fetch",
+    "git_advice"})
+_SWITCH_VALUE = re.compile(r"(?:true|false|yes|no|on|off|always|never|auto|\d+)?", re.IGNORECASE)
+# `-c` keys whose value names a file or a folder, or allows a transport: no word is inert there.
+_GIT_NAME_KEY = re.compile(r"(?:include|includeif|protocol)\..*"
+                           r"|.*\.(?:path|hookspath|worktree|template|\w*file|\w*dir)")
+# Options whose value git runs as a program, by any abbreviation git takes (two letters or more):
+# upload-pack (fetch, pull, ls-remote, clone), receive-pack (push), exec (push, archive,
+# ls-remote, rebase), open-files-in-pager (grep: its value only after `=`). Short forms by
+# subcommand (grep's -O takes its value joined only).
+_GIT_RUN_OPTIONS = ("upload-pack", "receive-pack", "exec", "open-files-in-pager")
+_GIT_RUN_SHORT = {"grep": "-O", "clone": "-u", "rebase": "-x"}
+# Words that run the next word as the command (`builtin cd`, `command git`).
+_RUN_NEXT = frozenset({"builtin", "command", "exec", "nohup", "time"})
+# Variables a cd takes its folder from: CDPATH for a relative name, and the folder variables
+# _PINNED_HEAD trusts (a call that sets one to `.git` or to a folder it fills is a step in).
+_CD_DOOR_VARS = frozenset({"cdpath", "home", "pwd", "oldpwd", "psscriptroot", "claude_project_dir",
+                           "userprofile"})
+_EXPORT_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+# env's options that take a value (joined, after `=`, or the next word): the folder it runs
+# its program in, a split string it runs as a command line, and names or paths it reads.
+_ENV_VALUED = {"-C": "chdir", "--chdir": "chdir", "-S": "split", "--split-string": "split",
+               "-u": "", "--unset": "", "-P": "", "-a": "", "--argv0": ""}
 # git subcommands that run no command text of their own: with plain words, no setting in front
-# and no option before them but -C and --no-pager, they change no setting (the raw catch skips them).
+# and no option before them but -C and --no-pager, they change no setting. The raw catch still
+# reads their option values and their words with a blank (_git_value_views).
 _GIT_SAFE_SUBS = frozenset({
     "status", "diff", "log", "show", "add", "rm", "mv", "restore", "checkout", "switch", "branch",
     "tag", "fetch", "pull", "push", "stash", "reset", "rev-parse", "ls-files", "blame", "grep",
@@ -877,8 +911,12 @@ _INNER_CODE_FLAGS = frozenset({"-c", "-lc", "-ic", "-command", "/c", "/k"})
 # Programs that make a second name for a folder or a file (a link, a junction, a drive letter).
 _LINKERS = frozenset({"ln", "mklink", "subst", "junction"})
 _LINK_KINDS = frozenset({"symboliclink", "junction", "hardlink"})
-# A folder word whose head the shell fills but which cannot name `.git` by itself.
-_PINNED_HEAD = re.compile(r"(?:~|\$\{?(?:home|pwd|claude_project_dir)\}?|\$env:(?:userprofile|home))"
+# A folder word whose head the shell fills but which cannot name `.git` by itself: home, the
+# current folder, the project folder, PowerShell's script folder, the work tree's top as git
+# prints it. A call that sets one of these names to another folder is read by _cd_door_set.
+_PINNED_HEAD = re.compile(r"(?:~|\$\{?(?:home|pwd|claude_project_dir|psscriptroot)\}?"
+                          r"|\$env:(?:userprofile|home)"
+                          r"|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`git rev-parse --show-toplevel`)"
                           r"(?=[/\\]|$)", re.IGNORECASE)
 _UNPINNED = re.compile(r"[$`*?\[{~]")
 # A word cut into pieces at blanks, quotes, brackets, `=`, `:`, `!` and the like (round 24: a
@@ -1115,28 +1153,46 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
     (`gi${u}t`, `git $c`), a git variable or a `-c` value that may name a program in front
     of the call (_git_call_steered), a shell's code word (`bash -c "cd .git && .."`, read
     again here), a `cd` to a folder the shell fills (`cd .g?t`, `cd "$d"`) and a link to a
-    control folder all count. Residue, Low: a config written by built strings, or by a
-    script file or a program whose text the call does not hold."""
+    control folder all count. A safe subcommand still has its run values read: an option
+    whose value git runs (_git_run_values) counts unless the value runs nothing, and the raw
+    catch reads its option values and words with a blank (_git_value_views). A step into a
+    control folder counts by every door: a cd behind `builtin`, `command` or `eval`
+    (_run_next_cut), `env -C` (_env_parts), `git -C`, and a folder variable a cd takes
+    (_cd_door_set). Residue, Low: a config written by built strings, or by a script file or
+    a program whose text the call does not hold."""
     whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
     bound = bool(_RAW_GIT_BOUND.search(command))  # the call binds a name to git
     for stages in _git_pipelines(command, shell):
         fed: set[str] = set()  # pieces of the earlier stages of the pipeline
         for stage, assigns, words, plain in stages:
+            if _cd_door_set(stage, assigns, words, plain, shell):
+                return True
             if not words:
                 continue
+            words, plain = _run_next_cut(words, plain)
             name, sub = checkshape.program_name(words[0]), ""
             if name == "env":  # `env NAME=value .. git ..`: the names steer the git call
-                k = 1
-                while k < len(words) and (words[k].startswith("-") or _LEADING_ASSIGNMENT.fullmatch(words[k])):
-                    k += 1
+                k, dirs, split = _env_parts(words, plain)
+                if any(_git_control_dir(d) or _unpinned_folder(d, p, shell) for d, p in dirs):
+                    return True  # env runs its program in that folder
+                if split is not None and _depth < 2 and _git_setting_change(
+                        " ".join([split, *words[k:]]), "bash", _depth + 1):
+                    return True  # env -S runs its split string as a command line
                 if k < len(words) and checkshape.program_name(words[k]) == "git":
-                    assigns, words, plain, name = assigns + words[1:k], words[k:], plain[k:], "git"
+                    assigns = assigns + [w for w in words[1:k] if _LEADING_ASSIGNMENT.fullmatch(w)]
+                    words, plain, name = words[k:], plain[k:], "git"
             safe = False
             if name == "git":
                 at = _git_subcommand(words)
                 sub = words[at].lower() if at < len(words) else ""
                 if _git_call_steered(sub, assigns, words[1:at]):
                     return True
+                if any(w == "-C" and i + 1 < len(words) and (
+                        _git_control_dir(words[i + 1]) or _unpinned_folder(words[i + 1], plain[i + 1], shell))
+                       for i, w in enumerate(words[1:at], 1)):
+                    return True  # git -C into a control folder, or one the shell fills
+                if any(not _INERT_PROGRAM.fullmatch(v.strip()) for v in _git_run_values(sub, words[at + 1:])):
+                    return True  # a program git runs may write a setting
                 if at < len(words) and not plain[at] and (
                         _config_write(words[at + 1:]) or _init_clone_change("clone", [], words[at + 1:])):
                     return True  # a subcommand the shell builds may be config, init or clone
@@ -1148,22 +1204,26 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                 safe = (sub in _GIT_SAFE_SUBS and not assigns and all(plain)
                         and all(w in ("-C", "--no-pager", "-P") or words[i - 1] == "-C"
                                 for i, w in enumerate(words[1:at], 1)))
+                if safe and _raw_config_write(_git_value_views(sub, words), False):
+                    return True  # an option value or a word with a blank may run git config
             if not safe and _raw_config_write(_raw_views(stage, words, shell), bound or not plain[0]):
                 return True  # a program word the shell builds may be git: read from the part start
+            if name in ("eval", "iex", "invoke-expression") and _depth < 2 and len(words) > 1 \
+                    and _git_setting_change(" ".join(words[1:]), "bash" if name == "eval" else "powershell",
+                                            _depth + 1):
+                return True  # the code eval runs is read as written out
             if name in _GIT_INNER_SHELLS and _depth < 2:
                 k = next((k for k, w in enumerate(words[1:], 1) if w.lower() in _INNER_CODE_FLAGS), 0)
                 inner = (words[k + 1] if _GIT_INNER_SHELLS[name] == "bash" else " ".join(words[k + 1:])
                          ) if k and k + 1 < len(words) else ""
                 if inner and _git_setting_change(inner, _GIT_INNER_SHELLS[name], _depth + 1):
                     return True
-            elif name == "set" and any(_GIT_ENV.fullmatch(w.split("=", 1)[0])
-                                       and not _plain_pager(*w.split("=", 1))
-                                       for w in words[1:] if "=" in w):
+            elif name == "set" and any(_git_var_steers(*w.split("=", 1)) for w in words[1:] if "=" in w):
                 return True
             elif name in _CD_WORDS and any(_git_control_dir(w) or _unpinned_folder(w, p, shell)
                                            for w, p in zip(words[1:], plain[1:])):
                 return True
-            elif _links(name, words) and any(_git_control_dir(w) or not p
+            elif _links(name, words) and any(_git_control_dir(w) or _unpinned_folder(w, p, shell)
                                              for w, p in zip(words[1:], plain[1:])):
                 return True
             named = set() if sub == "config" else _git_config_pieces(
@@ -1212,24 +1272,155 @@ def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
 
 
 def _git_call_steered(sub: str, assigns: list[str], before: list[str]) -> bool:
-    """True when a git call is steered by what stands in front of its subcommand: a git
-    variable (_GIT_ENV: GIT_EDITOR, XDG_CONFIG_HOME, HOME ..) other than a plain pager and
-    _GIT_VARS_SAFE, `--config-env`, `--exec-path=`, or a `-c key=value` off the safe list
-    whose value is not a plain word (it may name a program: `core.editor='git config ..'`,
-    `core.hooksPath=./h`)."""
+    """True when a git call is steered by what stands in front of its subcommand: a variable
+    _git_var_steers reads as a steer (an editor or pager that runs something, any other git
+    name off the safe lists), `--config-env`, `--exec-path=`, `--git-dir`, or a `-c key=value`
+    _setting_steers reads as one."""
     for pair in assigns:
         key, _, value = pair.partition("=")
-        if _GIT_ENV.fullmatch(key) and not (_GIT_VARS_SAFE.fullmatch(key) or _plain_pager(key, value)):
+        if _git_var_steers(key, value):
             return True
     for i, word in enumerate(before):
-        if word.startswith(("--config-env", "--exec-path=")):
+        if word.startswith(("--config-env", "--exec-path=", "--git-dir")):
             return True
         value = before[i + 1] if word == "-c" and i + 1 < len(before) else (
             word[2:] if word.startswith("-c") and len(word) > 2 else None)
-        if value is not None and not _safe_setting(value) and not _PLAIN_VALUE.fullmatch(
-                value.partition("=")[2]):
+        if value is not None and _setting_steers(value):
             return True
     return False
+
+
+def _git_var_steers(key: str, value: str) -> bool:
+    """True when a variable in front of a git call (or cmd's `set` of one) may steer what the
+    call runs or reads. Turned round: an editor or pager name (_GIT_PROGRAM_VARS) is clean only
+    with a value that runs nothing (_INERT_PROGRAM), a switch name (_GIT_SWITCH_VARS) only with a
+    switch or a number, and any other git name (_GIT_ENV) only on _GIT_VARS_SAFE."""
+    low, value = key.lower(), value.strip().strip("'\"")
+    if low in _GIT_PROGRAM_VARS:
+        return not _INERT_PROGRAM.fullmatch(value)
+    if low in _GIT_SWITCH_VARS:
+        return not _SWITCH_VALUE.fullmatch(value)
+    return bool(_GIT_ENV.fullmatch(key)) and not _GIT_VARS_SAFE.fullmatch(key)
+
+
+def _setting_steers(pair: str) -> bool:
+    """True when a `-c key=value` may name a program or a file: a key off the safe list whose
+    value is not a switch, a number or a program that runs nothing (a plain word such as
+    `core.fsmonitor=fs.sh` names one), or whose key names a file or a folder or allows a
+    transport (_GIT_NAME_KEY: no word is inert there)."""
+    if _safe_setting(pair):
+        return False
+    key, _, value = pair.partition("=")
+    if _GIT_NAME_KEY.fullmatch(key.lower()):
+        return True
+    return not (_SWITCH_VALUE.fullmatch(value) or _INERT_PROGRAM.fullmatch(value))
+
+
+def _git_run_values(sub: str, args: list[str]) -> list[str]:
+    """The values a git call's options hand git to run as a program, up to a `--`: each of
+    _GIT_RUN_OPTIONS by any abbreviation of two letters or more, after `=` or as the next word
+    (grep's pager only after `=`), and the short form of _GIT_RUN_SHORT, joined or the next word
+    (grep's -O joined only). An option with no value gives an empty one."""
+    short = _GIT_RUN_SHORT.get(sub)
+    out: list[str] = []
+    for i, word in enumerate(args):
+        if word == "--":
+            break
+        later = args[i + 1] if i + 1 < len(args) else ""
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            full = next((f for f in _GIT_RUN_OPTIONS if len(name) >= 2 and f.startswith(name.lower())), "")
+            if full:
+                out.append(value if eq else "" if full == "open-files-in-pager" else later)
+        elif short and word.startswith(short):
+            out.append(word[2:] if len(word) > 2 else "" if short == "-O" else later)
+    return out
+
+
+def _git_value_views(sub: str, words: list[str]) -> tuple[str, ...]:
+    """The text of a safe git call the raw catch reads: each option's value (after `=`, a short
+    option's joined text, the word after an option) and each word with a blank. A plain word
+    with no blank is a path, a ref or a pattern, and a message (`-m`, `--message`) of a message
+    subcommand is no command: neither is read."""
+    message = sub in _GIT_MESSAGE_SUBS
+    views: list[str] = []
+    for i, word in enumerate(words[1:], 1):
+        before = words[i - 1]
+        if message and (before in ("-m", "--message") or word.startswith(("-m", "--message="))):
+            continue
+        if word.startswith("-"):
+            views.append(word.partition("=")[2] if word.startswith("--") else word[2:])
+        elif before.startswith("-") or any(ch.isspace() for ch in word):
+            views.append(word)
+    return tuple(v for v in views if v)
+
+
+def _run_next_cut(words: list[str], plain: list[bool]) -> tuple[list[str], list[bool]]:
+    """The words from the program a stage runs, past the words that run the next word as the
+    command (_RUN_NEXT: `builtin cd`, `command -p git`, `exec -a x git`); `command -v` only
+    prints, so it stays. One pass."""
+    k = 0
+    while k < len(words) - 1 and checkshape.program_name(words[k]) in _RUN_NEXT:
+        j = k + 1
+        while j < len(words) and words[j].startswith("-") and words[j] not in ("-v", "-V"):
+            j += 2 if words[j] == "-a" else 1
+        if j >= len(words) or words[j] in ("-v", "-V"):
+            break
+        k = j
+    return (words[k:], plain[k:]) if k else (words, plain)
+
+
+def _env_parts(words: list[str], plain: list[bool]) -> tuple[int, list[tuple[str, bool]], str | None]:
+    """`env`'s words read (`env` first): (the index of its program word, the folders it runs it
+    in with their plain flags, its split string or None). An option of _ENV_VALUED, or a long
+    one by any abbreviation, takes its value joined, after `=` or as the next word."""
+    k, dirs, split = 1, [], None
+    while k < len(words):
+        word = words[k]
+        if _LEADING_ASSIGNMENT.fullmatch(word):
+            k += 1
+            continue
+        if word == "--":
+            return k + 1, dirs, split
+        if not word.startswith("-"):
+            break
+        if word.startswith("--"):
+            name, eq, value = word.partition("=")
+            name = next((full for full in _ENV_VALUED if full.startswith("--") and len(name) > 2
+                         and full.startswith(name)), name)
+        else:
+            name, eq, value = word[:2], "", word[2:]
+        kind = _ENV_VALUED.get(name)
+        if kind is not None:
+            at = k
+            if not eq and not value:
+                k += 1
+                at, value = k, words[k] if k < len(words) else ""
+            if kind == "chdir":
+                dirs.append((value, plain[at] if at < len(plain) else True))
+            elif kind == "split":
+                split = value
+        k += 1
+    return k, dirs, split
+
+
+def _cd_door_set(stage: str, assigns: list[str], words: list[str], plain: list[bool],
+                 shell: str | None) -> bool:
+    """True when a stage sets a variable a later cd takes its folder from (_CD_DOOR_VARS: in
+    front of a command, as a statement, by an export word, or a PowerShell `$name =`) to a
+    control folder or to one the shell fills: `CDPATH=.git cd hooks`, `PWD=.git; cd "$PWD"`."""
+    pairs = list(assigns)
+    if words and checkshape.program_name(words[0]) in _EXPORT_WORDS:
+        pairs += [w for w in words[1:] if "=" in w and not w.startswith("-")]
+    for pair in pairs:
+        key, _, value = pair.partition("=")
+        if key.lower() in _CD_DOOR_VARS and any(
+                _git_control_dir(part) or _unpinned_folder(part, not _UNPINNED.search(part), shell)
+                for part in value.split(":") if part):
+            return True
+    ps_set = _PS_ASSIGNMENT.fullmatch(_ungrouped(stage)) if shell != "bash" else None
+    return bool(ps_set) and ps_set.group(1).lower() in _CD_DOOR_VARS and any(
+        _git_control_dir(w) or _unpinned_folder(w, p, shell) for w, p in zip(words, plain))
 
 
 def _unpinned_folder(word: str, plain: bool, shell: str | None) -> bool:
