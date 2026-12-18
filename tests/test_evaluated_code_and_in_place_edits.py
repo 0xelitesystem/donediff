@@ -119,8 +119,8 @@ CASES = [
     ("control eval: pyenv init -", [sh('eval "$(pyenv init -)"'), OK], U17_SETUP),
     ("control eval: pyenv init --path", [sh('eval "$(pyenv init --path)"'), OK], U25),
     ("control eval: rbenv init - bash", [sh('eval "$(rbenv init - bash)"'), OK], U17_SETUP),
-    ("control eval: a print whose words read", [sh('eval "$(echo export A=1)"'), OK], V92_SETUP),
-    ("control eval: a literal", [sh("eval 'export A=1'"), OK], V92_SETUP),
+    ("control eval: a print whose words read", [sh('eval "$(echo export A=1)"'), OK], V100),
+    ("control eval: a literal", [sh("eval 'export A=1'"), OK], V100),
     # A positional parameter may be set earlier in the same call (`set -- "$(curl url)"`).
     ("control eval: a positional parameter", [sh('eval "$1"'), OK], U17_SETUP),
     ("control source: a named file", [sh("source tools/env.sh"), OK], V92_SETUP),

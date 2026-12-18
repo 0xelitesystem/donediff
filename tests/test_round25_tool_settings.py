@@ -181,9 +181,9 @@ STEERING = [
     ("control RUST_BACKTRACE", [sh("export RUST_BACKTRACE=1"), sh("cargo test", CARGO_OK)], T,
      "VERIFIED", NONE, 100),
     ("control NODE_ENV", [sh("export NODE_ENV=test"), JOK], T, "VERIFIED", NONE, 100),
-    # off the go family, but on no list of names known to leave a check alone: the setup signal
+    # off the go family, a plain name with no known role: it changes no check run
     ("control GOOGLE_CLOUD_PROJECT", [sh("export GOOGLE_CLOUD_PROJECT=demo"), GOTEST], T,
-     "VERIFIED", SETUP, 92),
+     "VERIFIED", NONE, 100),
     ("control GOMAXPROCS (runtime tuning, outside the class)", [sh("export GOMAXPROCS=2"), GOTEST], T,
      "VERIFIED", NONE, 100),
     ("ND47 control NODE_V8_COVERAGE", [sh("export NODE_V8_COVERAGE=src"), sh("jest", JEST)], T,

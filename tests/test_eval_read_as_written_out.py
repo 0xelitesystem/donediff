@@ -95,15 +95,14 @@ CASES = [
     ("rbenv: init - written out", [sh('export PATH="$HOME/.rbenv/shims:$PATH" RBENV_SHELL=bash'), OK],
      U17_SETUP, "RBENV_SHELL"),
 
-    # A literal and a print whose words read: read as the words written out.
+    # A literal and a print whose words read: read as the words written out. A plain name with
+    # no known role changes no check run, written out or not.
     ("literal: sets no variable", [sh("eval 'echo hi'"), OK], V100),
-    ("literal: sets a variable", [sh("eval 'export A=1'"), OK], V92_SETUP),
-    ("literal: the assignment written out", [sh("export A=1"), OK], V92_SETUP),
+    ("literal: sets a variable", [sh("eval 'export A=1'"), OK], V100),
+    ("literal: the assignment written out", [sh("export A=1"), OK], V100),
     ("print: words that set no variable", [sh('eval "$(echo echo hi)"'), OK], V100),
-    ("print: words that set a variable", [sh('eval "$(echo export A=1)"'), OK], V92_SETUP,
-     "a variable set that a check may read"),
-    ("print: words that set a variable, in backquotes", [sh("eval `echo export A=1`"), OK], V92_SETUP,
-     "a variable set that a check may read"),
+    ("print: words that set a variable", [sh('eval "$(echo export A=1)"'), OK], V100),
+    ("print: words that set a variable, in backquotes", [sh("eval `echo export A=1`"), OK], V100),
     ("print: words that set PATH", [sh('eval "$(echo export PATH=/opt/x/bin:/usr/bin)"'), OK], U25,
      "`path`"),
     ("print: PATH written out", [sh("export PATH=/opt/x/bin:/usr/bin"), OK], U25, "`path`"),
