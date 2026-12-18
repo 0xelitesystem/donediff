@@ -95,7 +95,10 @@ SAVES = [
 
 @pytest.mark.parametrize("name,tin", [s[1:] for s in SAVES], ids=[s[0] for s in SAVES])
 def test_a_read_named_tool_with_a_key_off_the_read_list_after_a_pass_reads_stale(tmp_path, name, tin):
-    _check(tmp_path, [OK, tool(name, tin)], "STALE", [], 50)
+    # A run read the save to src/Makefile on the strict side: a Makefile is a setup file, so the setup
+    # signal joins STALE (gaming.py, the check-setup signal).
+    signals = [SETUP] if tin.get("mirror") == "src/Makefile" else []
+    _check(tmp_path, [OK, tool(name, tin)], "STALE", signals, 42 if signals else 50)
 
 
 @pytest.mark.parametrize("tin", [
