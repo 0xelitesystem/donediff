@@ -198,7 +198,7 @@ def split_statements(command: str, shell: str | None = None, *,
     between words (_ps_blank), and each stage records in `marks` where an unquoted `#`
     kept as text stands, so a reader can cap a check after it (rule: a kept `#` caps
     every check after it on its line, whichever way PowerShell reads it). In a Bash call
-    so does a `#` right after `)` or `}`."""
+    so does a `#` right after `)`, `}` or `]`."""
     ps_comments = not (shell == "bash" or (shell is None and keep_text))
     ps = shell == "powershell"
     escape = "`" if ps else "\\"  # PowerShell escapes with the backtick, in and out of "..."
@@ -212,6 +212,7 @@ def split_statements(command: str, shell: str | None = None, *,
     last_blank = -1  # index in buf of the last space or tab between words, -1 for none
     args = False  # a word stands before last_blank: the current word is an argument
     mode = "start"  # how PowerShell reads the current word (see _next_mode)
+    groups: list[bool] = []  # brackets the stage's earlier words left open (see _open_groups)
     unclosed_until = -1  # a `${` before this index has no `}` on its line
     stage_hash = -1  # length of buf at the first kept `#` of the stage, -1 for none
     line_hash = False  # a kept `#` stood in an earlier stage of this line
@@ -230,15 +231,18 @@ def split_statements(command: str, shell: str | None = None, *,
         line_hash = line_hash or stage_hash >= 0
         stage_hash = -1
         buf.clear()
+        groups.clear()
         started = False
         last_blank, args = -1, False
         mode = "start"
 
     def end_word(parts: list[str]) -> None:
-        # A word of the stage ended at a blank: how does PowerShell read the next one?
-        # Each word is read here once, so a line stays linear.
+        # A word of the stage ended at a blank: how does PowerShell read the next one, and
+        # which brackets are still open? Each word is read here once, so a line stays linear.
         nonlocal mode
         mode = _next_mode(mode, parts)
+        if ps_comments:
+            _open_groups(groups, parts, ps)
 
     def argument_word() -> bool:
         # The current word is read by the argument rule (_ps_argument_comment) unless it is
@@ -371,7 +375,7 @@ def split_statements(command: str, shell: str | None = None, *,
             heredocs.clear()
             continue
         if ch == "#" and _word_start(buf, started, last_blank, args, ps_comments,
-                                     ps_comments and argument_word()):
+                                     ps_comments and argument_word(), groups):
             # An unquoted # that starts a word or follows the end of a token (see
             # _word_start) starts a comment to the end of the line (outside a Bash call
             # a lone carriage return ends it too).
@@ -383,10 +387,11 @@ def split_statements(command: str, shell: str | None = None, *,
             i = eol
             continue
         if ch == "#" and stage_hash < 0 and (ps_comments or (
-                shell == "bash" and buf and buf[-1] in (")", "}"))):
+                shell == "bash" and buf and buf[-1] in (")", "}", "]"))):
             # Kept as text: mark it. In a Bash call a `#` right after a subshell's `)` starts
-            # a comment and one after `$(..)` does not; both are read as text and marked, so
-            # a check after it on its line is capped and a write after it is still read.
+            # a comment and one after `$(..)` does not; a `}` or `]]` glued to it no longer
+            # closes its group, so nothing on the line runs. All are read as text and marked,
+            # so a check after it on its line is capped and a write after it is still read.
             stage_hash = sum(len(part) for part in buf)
         two = command[i:i + 2]
         if two in ("&&", "||"):
@@ -445,7 +450,8 @@ _MEMBER_CHARS = _NAME_CHARS | frozenset(".")
 
 
 def _word_start(buf: list[str], started: bool, last_blank: int = -1,
-                args: bool = False, powershell: bool = True, arg_word: bool = False) -> bool:
+                args: bool = False, powershell: bool = True, arg_word: bool = False,
+                groups: list[bool] | None = None) -> bool:
     """True when a `#` or `<#` next would start a comment: at the start of the stage,
     after a space or tab (with `powershell` any PowerShell blank, _ps_blank), right
     after `(`; with `powershell` (a PowerShell
@@ -463,7 +469,8 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
     tab between words, `args` whether a word stands before it, `arg_word` whether the
     current word is read by the argument rule: everywhere but a word known to sit in an
     expression (_next_mode; an argument of a command, after an operator-like word too,
-    and any word whose mode is not known): there _ps_argument_comment reads the word.
+    and any word whose mode is not known): there _ps_argument_comment reads the word,
+    with `groups`, the brackets earlier words of the stage left open (_open_groups).
     Each look back stops at a `#` or at the start of the word, so a line stays linear."""
     if not started:
         return True
@@ -480,7 +487,7 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
         return not (len(buf) > 1 and buf[-2].endswith("$"))  # ${#x} is text
     begin = last_blank + 1  # the current word is buf[begin:]
     if arg_word:
-        return _ps_argument_comment(buf, begin)
+        return _ps_argument_comment(buf, begin, groups or [])
     if last in (")", "}", "]") or _braced(last):
         return True
     if len(last) >= 2 and last[0] == last[-1] and last[0] in "'\"":
@@ -516,7 +523,7 @@ def _word_start(buf: list[str], started: bool, last_blank: int = -1,
 _CLOSER = {"(": ")", "{": "}", "[": "]"}
 
 
-def _ps_argument_comment(buf: list[str], begin: int) -> bool:
+def _ps_argument_comment(buf: list[str], begin: int, groups: list[bool] | None = None) -> bool:
     """True when a `#` right after the argument word buf[begin:] starts a comment in
     PowerShell's argument mode (checked in PowerShell 7 and 5.1 with harmless echo
     lines). The word ends there only after a value it opens with, and any member access
@@ -530,13 +537,38 @@ def _ps_argument_comment(buf: list[str], begin: int) -> bool:
     `$env:x#`, `${s}#`, `${s}?.a#`, `${s}::x#`). Anything else, a group that does not
     close inside the word included, is read as one word: the text after the `#` is read
     as run (and marked), never dropped. A `#` kept earlier in the word makes it a plain
-    word: the look back stops there, so a line stays linear."""
+    word: the look back stops there, so a line stays linear.
+
+    A `)` or `}` that closes a group an earlier word opened (`groups`, _open_groups) ends
+    the token when that group started a word: `(Write-Output a)#`, `{ Write-Output a }#`
+    and `(Write-Output a).Length#` end in a comment; what follows such a close in the same
+    word is read as a new word. A `}` whose `{` stands in an earlier statement ends it too
+    (`{ echo a; }#`). After any other close (`x$(Write-Output a)#`, or a `)` whose group
+    is not known) the word goes on and the `#` is text."""
     j = len(buf) - 1
     while j >= begin:
         if buf[j] == "#":
             return False
         j -= 1
     parts = buf[begin:]
+    groups = groups or []
+    depth, closes, cut, cut_ends = 0, 0, -1, False
+    for k, part in enumerate(parts):
+        if part in ("(", "{"):
+            depth += 1
+        elif part in (")", "}"):
+            if depth:
+                depth -= 1
+                continue
+            closes += 1  # closes groups[-closes], or a group not known to the stage
+            cut = k
+            cut_ends = groups[-closes] if closes <= len(groups) else part == "}"
+    if cut >= 0:
+        if not cut_ends:
+            return False
+        if _member_chain(parts, cut + 1):
+            return True
+        parts = parts[cut + 1:]
     n, k = len(parts), 0
     while k < n:
         part, nxt = parts[k], parts[k + 1] if k + 1 < n else ""
@@ -562,6 +594,21 @@ def _ps_argument_comment(buf: list[str], begin: int) -> bool:
             else:
                 k += 1
     return False
+
+
+def _open_groups(groups: list[bool], parts: list[str], ps: bool) -> None:
+    """Update `groups`, the brackets of a stage still open, with one more word (its parts,
+    as split_statements keeps them): each `(` or `{` is pushed with whether its close ends
+    a token, each `)` or `}` pops the last one. A group that starts the word (`(`, `{`,
+    and in a PowerShell call `$(`, `@(`, `@{`) is a token of its own, a subshell or a
+    group in Bash, so a `#` right after its close starts a comment. Any other group sits
+    inside a word, which goes on after it (Bash reads `$(..)#`, `@(..)#` and `x$(..)#` as
+    one word), so the `#` after its close stays text. Each part is read once."""
+    for k, part in enumerate(parts):
+        if part in ("(", "{"):
+            groups.append(k == 0 or (ps and k == 1 and parts[0] in ("$", "@")))
+        elif part in (")", "}") and groups:
+            groups.pop()
 
 
 def _group_end(parts: list[str], k: int) -> int:
