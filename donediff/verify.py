@@ -2890,6 +2890,32 @@ def _close_paren(text: str, i: int) -> int:
     return len(text)
 
 
+def _paren_closes(text: str) -> dict[int, int]:
+    """{i: what _close_paren(text, i) gives} for every `(` at i - 1 outside quotes and not escaped,
+    found in one pass (the same quote and escape rules); len(text) for one never closed. A paren
+    inside quotes is not in it: look that one up with _close_paren."""
+    closes, opened, quote, i = {}, [], "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif ch == "\\" and quote == '"':
+                i += 1
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "\\":
+            i += 1
+        elif ch == "(":
+            opened.append(i + 1)
+        elif ch == ")" and opened:
+            closes[opened.pop()] = i
+        i += 1
+    for at in opened:
+        closes[at] = len(text)
+    return closes
+
+
 def _expansions(text: str) -> tuple[list[str], bool]:
     """(the commands of the substitutions in bash text outside single quotes: `$(..)`,
     backquotes, `<(..)`; whether it holds another expansion: a variable or arithmetic).
@@ -3057,10 +3083,15 @@ def _ps_evaluated_code(texts: list[str], raw: list[str], stage: str, bases: set[
     (irm url))`, InvokeScript, NewScriptBlock), and iex given its code after `-Command` or in a
     double-quoted text with a subexpression or a variable (`iex "$(irm url)"`); iex given a
     subexpression or a variable right after it is _child_code's."""
+    closes = None  # the closing parens of the stage, found once (many openers read in linear time)
     for m in _PS_EVALUATED.finditer(stage):
+        if _UNREAD_CODE in bases:  # no later block changes the reading: _call_plants reads this mark
+            return                 # before the run-time path one, and nothing else is added here
         p = stage.find("(", m.end())
         if p >= 0 and not stage[m.end():p].strip():
-            _printed_code(stage[p + 1:_close_paren(stage, p + 1)], True, bases)
+            closes = _paren_closes(stage) if closes is None else closes
+            end = closes[p + 1] if p + 1 in closes else _close_paren(stage, p + 1)
+            _printed_code(stage[p + 1:end], True, bases)
     at = next((s for s in sorted(_start_indexes(texts)) if s < len(texts)
                and texts[s].lower() in _IEX), None)
     if at is None:

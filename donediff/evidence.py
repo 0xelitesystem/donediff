@@ -104,8 +104,10 @@ CHECK_TYPES = frozenset({
 # "FAILURES!", rspec's errors outside examples, dotnet's "Failed!  - Failed:",
 # make's "*** .. Error N". A lint fixer's own count of what it fixed is no
 # failure here (ruff "Fixed 2 errors.", "Found 3 errors (3 fixed, 0 remaining).").
+# Both patterns begin a line with blanks, then `=` and blanks only when an `=` is there: blanks, any
+# `=`, blanks again split one long line of blanks every way before it failed (square time).
 _RUNNER_ERROR_LINE = (
-    r"^[ \t]*=*[ \t]*(?:\d+ \w+, )*[1-9]\d* errors?(?:, \d+ \w+)* in \d+(?:\.\d+)?s\b"
+    r"^[ \t]*(?:=+[ \t]*)?(?:\d+ \w+, )*[1-9]\d* errors?(?:, \d+ \w+)* in \d+(?:\.\d+)?s\b"
     r"|^!{3,} .* !{3,}[ \t]*$"
     r"|^[_ ]*ERROR collecting\b|^=+ ERRORS =+[ \t]*$"
     r"|^[ \t]*Errors[ \t]+[1-9]\d* errors?\b"
@@ -122,7 +124,7 @@ _RUNNER_ERROR_LINE = (
     r"|^make(?:\[\d+\])?: \*\*\* .*\bError [1-9]\d*"
 )
 _RUNNER_FAILED_LINE = (
-    r"^[ \t]*=*[ \t]*(?:\d+ \w+, )*[1-9]\d* (?:failed|failing)(?:, \d+ \w+)*"
+    r"^[ \t]*(?:=+[ \t]*)?(?:\d+ \w+, )*[1-9]\d* (?:failed|failing)(?:, \d+ \w+)*"
     r"(?:[ \t]+in \d+(?:\.\d+)? ?s(?:econds)?\b.*|[ \t]+\([^()\n]*\))?[ \t=\r]*$"
     r"|^[ \t]*(?:Test Suites|Test Files|Tests):?[ \t]+(?:\d+ \w+(?:,| \|) )*[1-9]\d* failed\b"
     r"|^[ \t]*(?:\d+ \w+, )*\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?\b"
