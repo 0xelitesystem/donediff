@@ -24,6 +24,11 @@ from donediff import cli
 T = "All tests pass."
 PASS = "5 passed in 0.12s"
 STALE = (["STALE"], [], 50)
+# A run read these on the strict side: the call applies a patch inside .git or names a setting
+# change in a value git runs, so the setup signal joins STALE (gaming.py, the check-setup signal).
+STALE_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
+STALE_SETUP_TWICE = (["STALE"], ["MEDIUM:check_setup_changed", "MEDIUM:check_setup_changed"], 42)
+PINNED = {"grep pager joined to -O": STALE_SETUP_TWICE, "git -C .git apply": STALE_SETUP}
 VERIFIED = (["VERIFIED"], [], 100)
 FS = "git config core.fsmonitor ./tools/fs.sh"
 APPEND = "printf '[core]\\n\\tfsmonitor = ../tools/fs.sh\\n' >> config"
@@ -107,9 +112,9 @@ DOORS = [
 ]
 
 
-@pytest.mark.parametrize("calls", [c for _, c in RUN_VALUES], ids=[r for r, _ in RUN_VALUES])
-def test_a_value_git_runs_reads_as_a_setting_change(tmp_path, calls):
-    assert _read(tmp_path, calls) == STALE
+@pytest.mark.parametrize("row,calls", RUN_VALUES, ids=[r for r, _ in RUN_VALUES])
+def test_a_value_git_runs_reads_as_a_setting_change(tmp_path, row, calls):
+    assert _read(tmp_path, calls) == PINNED.get(row, STALE)
 
 
 @pytest.mark.parametrize("calls", [c for _, c in EDITOR_VARS], ids=[r for r, _ in EDITOR_VARS])
@@ -117,9 +122,9 @@ def test_an_editor_or_pager_variable_in_front_of_git_reads_as_a_setting_change(t
     assert _read(tmp_path, calls) == STALE
 
 
-@pytest.mark.parametrize("calls", [c for _, c in DOORS], ids=[r for r, _ in DOORS])
-def test_a_step_into_git_by_any_door_reads_as_a_setting_change(tmp_path, calls):
-    assert _read(tmp_path, calls) == STALE
+@pytest.mark.parametrize("row,calls", DOORS, ids=[r for r, _ in DOORS])
+def test_a_step_into_git_by_any_door_reads_as_a_setting_change(tmp_path, row, calls):
+    assert _read(tmp_path, calls) == PINNED.get(row, STALE)
 
 
 # ---- honest forms: VERIFIED 100 clean ------------------------------------------------------------
