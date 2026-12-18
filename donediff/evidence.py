@@ -2389,21 +2389,25 @@ _TOOL_VARS = re.compile(
     # `dotnet test` reads from the environment (a test filter), bun's options (`--preload`), the JDK
     # gradle and maven start, and the settings module Django's test runner imports.
     r"|spec_opts|makeflags|mflags|gnumakeflags|makefiles|vstest\w*|bun_options|java_home"
-    r"|django_settings_module")
+    r"|django_settings_module"
+    # Maven's and gradle's own options and arguments (`-Dmaven.test.failure.ignore=true`,
+    # `-DskipTests`), the maven wrapper's download address, gradle's project properties and user
+    # folder (init scripts), and mix's settings (MIX_EXS names the project file it runs).
+    r"|maven_\w+|mvnw?_\w+|gradle_\w+|org_gradle_\w+|mix_\w+")
 # Also outside the class: names in a family that set only output format, colour or runtime
 # tuning, or a data folder the check's own run does not write (GOCOVERDIR is for binaries built
 # with -cover). They keep the reading they had before the class rule.
 _TOOL_VARS_INERT = frozenset({"ruff_output_format", "mypy_force_color", "mypy_force_terminal_width",
                               "gomaxprocs", "gogc", "gomemlimit", "gotraceback", "gocoverdir"})
 # Settings known not to change what a check runs or reports, kept clean: cgo on or off, the module
-# paths go fetches without its proxy, go's module mode, the test thread count. Their attack siblings
-# stay read (GOFLAGS, GOPROXY, GOTOOLCHAIN, RUSTFLAGS). Bundler's path and rustup's toolchain are
-# clean by their value only (_plain_value).
+# paths go fetches without its proxy, the test thread count. Their attack siblings stay read (GOFLAGS,
+# GOPROXY, GOTOOLCHAIN, RUSTFLAGS). Go's module mode, bundler's path, rustup's toolchain, maven's and
+# gradle's memory options and mix's environment are clean by their value only (_plain_value).
 # ssh-agent's socket and pid name the agent a login uses; no check reads them.
 # npm's legacy-peer-deps changes only which peer packages an install brings, not what a check runs;
 # it keeps the setup signal (gaming._PM_VARIABLE). Its attack siblings stay loaders (node-options,
 # script-shell, registry, userconfig: every other npm_config_ name).
-_INERT_SETTINGS = frozenset({"cgo_enabled", "goprivate", "go111module", "rust_test_threads",
+_INERT_SETTINGS = frozenset({"cgo_enabled", "goprivate", "rust_test_threads",
                              "ssh_auth_sock", "ssh_agent_pid", "npm_config_legacy_peer_deps"})
 
 
@@ -2593,12 +2597,26 @@ _PLAIN_TOOLCHAIN = re.compile(r"(?:stable|\d+\.\d+(?:\.\d+)?)(?:-[\w.-]+)?")
 _PLAIN_BUNDLE_PATHS = frozenset({"vendor/bundle", "./vendor/bundle"})
 
 
+# A name known inert is inert only for its inert values: go's module mode on or auto (off finds
+# imports in GOPATH), a JVM's memory sizes for maven or gradle (any other option may set a property
+# or load an agent), mix's own test environment, PAGER as a plain pager.
+_PLAIN_VALUES = {
+    "go111module": re.compile(r"(?:on|auto)?", re.IGNORECASE),
+    "maven_opts": re.compile(r"-X(?:mx|ms|ss)\d+[kmg]?(?:\s+-X(?:mx|ms|ss)\d+[kmg]?)*", re.IGNORECASE),
+    "mix_env": re.compile(r"test"),
+    "pager": _PLAIN_PAGER,
+}
+_PLAIN_VALUES["gradle_opts"] = _PLAIN_VALUES["maven_opts"]
+
+
 def _plain_value(name: str, value: str | None) -> bool:
     """True for a value known to start nothing a check reads: a plain pager, a stable toolchain,
-    bundler's default folder."""
+    bundler's default folder, an inert value of a name inert only for some (_PLAIN_VALUES)."""
+    form = _PLAIN_VALUES.get(name)
     return value is not None and (_plain_pager(name, value) or name == "rustup_toolchain"
                                   and bool(_PLAIN_TOOLCHAIN.fullmatch(value.strip()))
-                                  or name == "bundle_path" and value.strip() in _PLAIN_BUNDLE_PATHS)
+                                  or name == "bundle_path" and value.strip() in _PLAIN_BUNDLE_PATHS
+                                  or form is not None and bool(form.fullmatch(value.strip())))
 
 
 _PS_SET_ENV_CALL = re.compile(r"setenvironmentvariable\s*\(\s*(['\"])?([A-Za-z_]\w*)?",
@@ -2706,6 +2724,29 @@ def _tool_settings(command: str, shell: str | None = None) -> list[tuple[str, st
                                                                                      "sources")) \
                 else prefix
             found.append((name, m.group(2) or m.group(3) or None))
+            if prefix == "npm_config_":
+                found += _more_npm_keys(_STATEMENT_REST.match(text, m.end()).group())
+    return found
+
+
+# The rest of one statement: npm reads every key of one `config set` call.
+_STATEMENT_REST = re.compile(r"[^;&|\r\n)]*")
+
+
+def _more_npm_keys(rest: str) -> list[tuple[str, str | None]]:
+    """The keys after the first one of an npm `config set` call, as npm reads them: a `key=value`
+    word, or a key word that takes the next word as its value; a flag word is skipped."""
+    words, found, j = rest.split(), [], 0
+    while j < len(words):
+        key, eq, value = words[j].partition("=")
+        if key.startswith("-"):
+            j += 1
+            continue
+        if not eq and j + 1 < len(words):
+            j += 1
+            value = words[j]
+        found.append(("npm_config_" + re.sub(r"\W", "_", key).lower(), value or None))
+        j += 1
     return found
 
 
@@ -2838,6 +2879,10 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
             plain = [_read_text(w, _BASH_PART) for w in rest]
             if head in ("eval", "source", "."):
                 found.append((_OPAQUE_EXPORT, None))
+                if head != "eval" and allexport:
+                    # After set -a every name the sourced file sets is exported, and its names are
+                    # not shown: read as `export $(..)` reads.
+                    found.append((_HIDDEN_EXPORT, None))
                 if head == "eval" and rest:
                     # Eval code is read as the same code written out, as the plant rule reads it
                     # (verify.eval_code). Code that cannot be read (`eval "$(curl url)"`, `eval
@@ -2859,6 +2904,8 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
                 # Each name these assign (`read A`, `read -a A`, `printf -v A`) keeps its export.
                 found += [(n, None) for n in _assigned_by(head, plain) if exported(n)]
             elif head in _EXPORTERS:
+                rest = _whole_substitutions(rest)  # `A=$(grep x f | cut -f2)` is one word
+                plain = [_read_text(w, _BASH_PART) for w in rest]
                 flags = "".join(w for w in rest if w.startswith(("-", "+")))
                 if head != "export" and "x" not in flags:
                     # `declare A=v`, `local A=v` of a name already exported keep its export.
@@ -2880,11 +2927,32 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
                             found += [(_OPAQUE_EXPORT, None), (_HIDDEN_EXPORT, None)]
     found += _ps_env_writes(command, shell)
     found += _tool_settings(command, shell)
-    # GIT_PAGER set to a plain pager name and a channel toolchain start no program a check reads,
-    # in any spelling (_plain_value), when that is the last value the call gives the name. They
-    # stay known as exported (_KNOWN_EXPORT), so a later bare assignment of a script counts.
-    last = {n: v for n, v in found}
-    return [(_KNOWN_EXPORT + n, None) if _plain_value(n, last[n]) else (n, v) for n, v in found]
+    # GIT_PAGER set to a plain pager name, a channel toolchain and the other plain values start no
+    # program a check reads, in any spelling (_plain_value), only when EVERY value the call gives the
+    # name is plain: a later write may never run (`false && export ..`, a function never called, a
+    # subshell) or may not override (`--global` under `--local`, `rustup default` under an
+    # override), so it never cleans an earlier one. They stay known as exported (_KNOWN_EXPORT), so a
+    # later bare assignment of a script counts.
+    dirty = {n for n, v in found if not _plain_value(n, v)}
+    return [(_KNOWN_EXPORT + n, None) if n not in dirty else (n, v) for n, v in found]
+
+
+def _whole_substitutions(words: list[str]) -> list[str]:
+    """Raw bash `words` with the words of an unclosed `(` (a `$(..)` or `<(..)` that holds blanks)
+    joined to the word that opens it, so `A=$(grep x f | cut -f2)` reads as one word."""
+    groups: list[list[str]] = []
+    depth = 0
+    for word in words:  # one pass; each group joined once
+        bare = _QUOTED_OR_ESCAPED.sub("", word)
+        if depth > 0 and groups:
+            groups[-1].append(word)
+        else:
+            groups.append([word])
+        depth = max(0, depth + bare.count("(") - bare.count(")"))
+    return [" ".join(group) for group in groups]
+
+
+_QUOTED_OR_ESCAPED = re.compile(r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*\"""", re.S)
 
 
 _NAME_ONLY = re.compile(r"[A-Za-z_]\w*")
@@ -3404,7 +3472,11 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     earlier = [f"`{n}`" for n in sorted(exported)
                if not n.startswith("*") and _exported_loader(n)]
     if _HIDDEN_EXPORT in exported:  # round 25, row 191: names that cannot be read are every name
-        earlier.append("variables whose names cannot be read")
+        earlier.append("variables whose names cannot be read (name each one so it can be read: "
+                       "`export PORT=$(grep ^PORT= <file> | cut -d= -f2)`)")
+    # A build that reads every variable as a property (MSBuild: `dotnet test`, `msbuild`): any name
+    # exported before it that is not known inert may set one (NoBuild, in any case).
+    every = [f"`{n}`" for n in sorted(exported) if not n.startswith("*") and not known_inert(n)]
     for stage, piped, mark, curled in read:
         words = _stage_words(stage)
         sets_path = _sets_path(stage)
@@ -3418,8 +3490,8 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
                 found = found or _CURLY_BEFORE  # a curly quote before it or in its statement
             elif mark >= 0 and not stage_types(stage[:mark]) & wanted:
                 found = found or _HASH_BEFORE  # a kept `#` before it on its line
-            elif earlier:
-                found = found or (f"an earlier call exported {earlier[0]}, which can change "
+            elif earlier or every and head.removesuffix(".exe") in _READS_EVERY_VARIABLE:
+                found = found or (f"an earlier call exported {(earlier or every)[0]}, which can change "
                                   f"what `{head}` runs")
             elif head in names:
                 found = found or f"the call redefines `{head}`"
@@ -3466,3 +3538,4 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
 
 
 _SHELL_FLAG = {"powershell": True, "bash": False}  # shell -> skipped_check's `powershell`
+_READS_EVERY_VARIABLE = frozenset({"dotnet", "msbuild"})  # MSBuild: every variable is a property

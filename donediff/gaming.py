@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .claims import disguised
-from .evidence import masking
+from .evidence import CHECK_TYPES, masking
 from .models import EDIT, MULTI_EDIT, WRITE, Event, EventKind, GamingSeverity, GamingSignal, Session
 from .redact import redact_secrets
 from .shell import base_name, norm_path, readings, split_statements, ungrouped, wrapper_inner
@@ -303,6 +303,7 @@ _TEST_DIRS = frozenset({"tests", "test", "spec", "specs", "__tests__"})
 _TEST_DATA_DIRS = frozenset({"fixtures", "data", "testdata", "assets", "snapshots", "__snapshots__",
                              "resources", "files"})
 _ABSOLUTE_OR_UP = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\$%]|[A-Za-z]:)")
+_UP_PART = re.compile(r"(?:^|/)\.\.(?:/|$)")  # a `..` part anywhere in a `/` path
 _OUTSIDE = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\~$%]|[A-Za-z]:)")
 
 
@@ -322,7 +323,7 @@ def _setup_change(event: Event) -> str | None:
     if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
     if event.is_file_edit() and _DOTENV_NAME.fullmatch(base_name(event.file_path or "").lower()) \
-            and _dotenv_sets_setup("\n".join(_written_texts(event))):
+            and (_takes_out_comment(event) or _dotenv_sets_setup("\n".join(_written_texts(event)))):
         return f"{base_name(event.file_path)} written: a check run after it may run differently"
     why = _tool_saves_setup(event)
     if why:
@@ -345,17 +346,27 @@ def _setup_change(event: Event) -> str | None:
             return f"{base_name(path)} written: a check run after it may run differently"
         if _BUILT_PATH.search(path):  # row 180 (S29): `cp x ./$n.py`
             return f"a file written to a path built at run time ({_quote(path)})"
+    # A call that runs no check itself only sets names for later calls: there a plain name with no
+    # known role reads as changing no check run (_ordinary_name). With a check in the call it counts.
+    later = not event.check_types & CHECK_TYPES
     for texts, ps, starts, piped in _stages(command, event.run_shell):
-        why = _stage_setup(list(texts), ps, starts, piped)
+        why = _stage_setup(list(texts), ps, starts, piped, later=later)
         if why:
             return why
     # Round 25 (rows 186, 187, 191): every way a call sets a variable for later calls, read in
     # one place (evidence.variable_sets: export spellings, PowerShell env writes, settings).
     for name, _ in _variable_sets(command, event.run_shell):
-        why = _variable_setup(name, exported=True)
+        why = _variable_setup(name, exported=True, spelled=_spellings(name, command) if later else ())
         if why:
             return why
     return None
+
+
+def _spellings(name: str, command: str) -> list[str]:
+    """Every spelling `command` gives variable `name` where it assigns it (`NAME=`, `$env:NAME =`)."""
+    if name.startswith("*"):
+        return []
+    return re.findall(r"(?<![\w$])(" + re.escape(name) + r")(?=\s*\+?=)", command, re.IGNORECASE)
 
 
 _SAVE_KEY = re.compile(r"out|save|dest|download|write|target", re.I)  # a key naming where a tool saves
@@ -401,7 +412,7 @@ def _list_risk(event: Event) -> bool | None:
     URL, an index: _install_source), else False; None when the text is not known (round 25,
     C11 and row 192: a requirements list of registry names is no setup change)."""
     texts = _written_texts(event)
-    if not texts:
+    if not texts or _takes_out_comment(event):
         return None
     for line in "\n".join(texts).splitlines():
         words = re.sub(r"(?:^|\s)#.*", "", line).split()
@@ -410,6 +421,12 @@ def _list_risk(event: Event) -> bool | None:
         if words and (words[0].startswith("-") or _install_source(words, "pip")):
             return True
     return False
+
+
+def _takes_out_comment(event: Event) -> bool:
+    """True for an Edit (or a MultiEdit edit) whose old text holds more comment marks than its new
+    text: the line it changes is not shown, so what that line says after the edit is not known."""
+    return any(old.count("#") > new.count("#") for old, new in _edit_pairs(event))
 
 
 def _written_texts(event: Event) -> list[str]:
@@ -612,15 +629,17 @@ def _stages(command: str, shell: str | None, _depth: int = 0
     return tuple(out)
 
 
-def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: bool = False) -> str | None:
-    """Why one stage (its read words) changed a check's setup, or None (rows 178, 179, 180)."""
+def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: bool = False,
+                 later: bool = False) -> str | None:
+    """Why one stage (its read words) changed a check's setup, or None (rows 178, 179, 180).
+    `later`: the call runs no check itself (a plain name it sets may be _ordinary_name)."""
     from .verify import _CODE_RUNNERS, _PIECE_CUT, _WRITES_NOTHING, _program_folder, _unversioned
     # A variable set on a check's own command, or by `export` or cmd's `set` for the commands
     # after it, is read by the rule for one set for later calls: any name not known to leave a
     # check alone may steer it. One in front of another program steers only that program.
     names, check = _assigned(texts, starts)
     for name in names:
-        why = _variable_setup(name, exported=check)
+        why = _variable_setup(name, exported=check, spelled=(name,) if later else ())
         if why:
             return why
     k = 0
@@ -633,8 +652,9 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: boo
         # one in a venv layout's bin or Scripts folder (`myenv/bin/activate`) and conda's
         # `activate <env>`; one the session wrote is still read (_setup_in_place, a run).
         # Only by a path inside the project or the home folder (`~/.virtualenvs/x`): one by an
-        # absolute or `..` path (`/tmp/e/bin/activate`, `../x/bin/activate`) may be brought in.
-        if not (_ACTIVATE.search(path) and not _ABSOLUTE_OR_UP.match(low) and (
+        # absolute path or one with a `..` part anywhere (`/tmp/e/bin/activate`, `../x/bin/activate`,
+        # `./../x/bin/activate`) may be brought in.
+        if not (_ACTIVATE.search(path) and not _ABSOLUTE_OR_UP.match(low) and not _UP_PART.search(low) and (
                 _program_folder(low) or _VENV_LAYOUT.search(low)
                 or (low == "activate" and len(texts) > k + 2))):
             return f"a script sourced into the shell ({_quote(path)})"
@@ -735,12 +755,13 @@ def _child_install(texts: list[str], starts: Collection[int], depth: int = 0) ->
     return None
 
 
-def _variable_setup(name: str, exported: bool = False) -> str | None:
+def _variable_setup(name: str, exported: bool = False, spelled: Collection[str] = ()) -> str | None:
     """Why setting variable `name` changes a check's setup, or None: a package manager's
     variable, or one that steers a check tool, never its value.
     `exported`: set for later calls (evidence.variable_sets), where the rule is turned round:
-    any name not known to leave a check alone (evidence.known_inert) may steer it. A name that
-    loads code or finds a program keeps its lower reading there (evidence._exported_loader)."""
+    any name not known to leave a check alone (evidence.known_inert) may steer it, but for a plain
+    name with no known role (_ordinary_name) whose every spelling in `spelled` is upper case. A
+    name that loads code or finds a program keeps its lower reading there (evidence._exported_loader)."""
     from .evidence import _HIDDEN_EXPORT, _exported_loader, known_inert, steers_check_tool
     if name == _HIDDEN_EXPORT:
         return "variables set whose names cannot be read"
@@ -749,9 +770,32 @@ def _variable_setup(name: str, exported: bool = False) -> str | None:
     if steers_check_tool(name):
         return f"a check tool variable set ({name})"
     if exported and not name.startswith("*") and not known_inert(name) \
-            and name.lower() not in _PM_HARMLESS and not _exported_loader(name.lower()):
+            and name.lower() not in _PM_HARMLESS and not _exported_loader(name.lower()) \
+            and not (spelled and all(s == s.upper() for s in spelled) and _ordinary_name(name.lower())):
         return f"a variable set that a check may read ({name})"
     return None
+
+
+# Words in a variable's name that say it holds a path, options, a config, a program to start, or a
+# switch that skips or filters a run.
+_ROLE_WORDS = frozenset({
+    "path", "paths", "home", "root", "dir", "dirs", "bin", "lib", "libs", "prefix", "include",
+    "opts", "options", "args", "flags", "config", "conf", "cfg", "settings", "rc", "file", "files",
+    "preload", "loader", "require", "plugin", "plugins", "hook", "hooks", "module", "modules",
+    "shell", "cmd", "command", "exe", "executable", "editor", "visual", "pager",
+    "skip", "disable", "disabled", "ignore", "filter", "only",
+})
+
+
+def _ordinary_name(low: str) -> bool:
+    """True for a lower-case variable name with no known role: off the loader lists, the check
+    tools' families and the package managers' names, no word of it in _ROLE_WORDS, and its first
+    word no check program. Exported in upper case (the environment's own spelling; a mixed-case
+    name is how MSBuild properties are spelled) it changes no check run."""
+    from .evidence import CHECK_TYPES, _exported_loader, stage_types, steers_check_tool
+    words = low.split("_")
+    return not (_exported_loader(low) or steers_check_tool(low) or _PM_VARIABLE.fullmatch(low)
+                or any(w in _ROLE_WORDS for w in words) or stage_types(words[0]) & CHECK_TYPES)
 
 
 def _git_checkout_from(command: str, shell: str | None) -> str | None:

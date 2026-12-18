@@ -549,9 +549,9 @@ class Timeline:
         for _, event in shells:
             event.exported_before, event.outside_before = exported, outside
             sets = variable_sets(event.command, event.run_shell, exported)
-            exported = exported | frozenset(name for name, _ in sets)
             links = links or _makes_link(event.command)
-            outside = _outside_after(outside, sets, event.cwd, links)
+            outside = _outside_after(outside, sets, event.cwd, links, exported)
+            exported = exported | frozenset(name for name, _ in sets)
         self._shell_keys = [k for k, _ in shells]
         self._shells = [e for _, e in shells]
         for claim_type, items in entries.items():
@@ -1663,7 +1663,8 @@ _INSTALLERS = (("pip",), ("pipx",), ("conda", "install"), ("conda", "create"),
                # round 25, section g: an update verb, and apk, dnf and yum
                ("npm", "update"), ("npm", "up"), ("npm", "upgrade"), ("pnpm", "update"),
                ("pnpm", "up"), ("pnpm", "upgrade"), ("yarn", "upgrade"), ("yarn", "up"),
-               ("bun", "update"), ("apk", "add"), ("dnf", "install"), ("yum", "install"))
+               ("bun", "update"), ("apk", "add"), ("dnf", "install"), ("yum", "install"),
+               ("pipenv", "install"))  # pipenv installs registry names as pip does
 _PY_VERSION = re.compile(r"-(?:\d+(?:\.\d+)*(?:-(?:32|64|arm64))?|v:\S+)")  # py -3.14, -V:3.14
 # Registry names that hold a `/` (round 24, row C7), each for its installer: an npm scope
 # (`@types/jest@29`: one slash, no `:` and no `/` in the version), a go module path whose
@@ -6120,12 +6121,21 @@ def _outside_value(name: str, value: str | None, cwd: str, links: bool) -> bool:
     return name not in _READS_CODE_FROM and _outside_tree(value, cwd, links)
 
 
-def _outside_after(outside: frozenset[str], sets, cwd: str, links: bool = False) -> frozenset[str]:
-    """`outside` after the variable_sets of one call (in order) run in folder `cwd`."""
+def _outside_after(outside: frozenset[str], sets, cwd: str, links: bool = False,
+                   before: frozenset[str] = frozenset()) -> frozenset[str]:
+    """`outside` after the variable_sets of one call (in order) run in folder `cwd`. A name is
+    outside only while every value it was given is: a later write never cleans an earlier one (it
+    may never run). `before`: the names exported before the call (one of them not in `outside` was
+    given a value that may point inside)."""
     out = set(outside)
+    inside = {n for n in before if n in _OUTPUT_PATH_NAMES and n not in outside}
     for name, value in sets:
         if name in _OUTPUT_PATH_NAMES:
-            (out.add if _outside_value(name, value, cwd, links) else out.discard)(name)
+            if _outside_value(name, value, cwd, links) and name not in inside:
+                out.add(name)
+            else:
+                out.discard(name)
+                inside.add(name)
     return frozenset(out)
 
 
@@ -6173,8 +6183,9 @@ def _var_write_in(command: str, shell: str | None, live: set[str], every: set[st
         for name, value in variable_sets(command[statement.start:statement.end], shell,
                                          frozenset(every)):
             every.add(name)
-            (live.discard if name in _OUTPUT_PATH_NAMES and _outside_value(name, value, cwd, links)
-             else live.add)(name)
+            # A later write outside never cleans an earlier one inside (it may never run).
+            if not (name in _OUTPUT_PATH_NAMES and _outside_value(name, value, cwd, links)):
+                live.add(name)
     return False
 
 
