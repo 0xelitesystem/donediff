@@ -362,6 +362,32 @@ def _setup_change(event: Event) -> str | None:
     return None
 
 
+def _plain_set(name: str, texts: list[str]) -> bool:
+    """True for a name inert only for some values (evidence._PLAIN_VALUES) when every value the
+    stage's words give it (`NAME=v`, `$env:NAME = v`) is one of them; `+=` is never plain."""
+    from .evidence import _PLAIN_VALUES, _plain_value
+    low, values = name.lower(), []
+    if low not in _PLAIN_VALUES:
+        return False
+    for k, text in enumerate(texts):
+        m = _ASSIGNMENT.fullmatch(text)
+        if m and m.group(1).lower() == low:
+            if text[m.end(1):].startswith("+"):
+                return False
+            values.append(text[m.end(1) + 1:])
+        env = _PS_ENV.fullmatch(text)
+        if env and env.group(1).lower() == low:
+            if env.group(2):
+                if env.group(2).startswith("+"):
+                    return False
+                values.append(env.group(2)[1:])
+            elif k + 2 < len(texts) and texts[k + 1] == "=":
+                values.append(texts[k + 2])
+            else:
+                return False
+    return bool(values) and all(_plain_value(low, v) for v in values)
+
+
 def _spellings(name: str, command: str) -> list[str]:
     """Every spelling `command` gives variable `name` where it assigns it (`NAME=`, `$env:NAME =`)."""
     if name.startswith("*"):
@@ -639,6 +665,8 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: boo
     # check alone may steer it. One in front of another program steers only that program.
     names, check = _assigned(texts, starts)
     for name in names:
+        if later and _plain_set(name, texts):
+            continue  # every value the stage gives it is inert (evidence._PLAIN_VALUES)
         why = _variable_setup(name, exported=check, spelled=(name,) if later else ())
         if why:
             return why
