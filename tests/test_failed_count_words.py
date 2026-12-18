@@ -155,7 +155,7 @@ CONTROLS = [
      [sh("vendor/bin/phpunit 2>&1 | tail -n 2", "FAILURES!\nTests: 5, Assertions: 5, Failures: 1.")], T, C0M),
     ("pytest_color_failed_under_tail",
      [sh("pytest -q --color=yes 2>&1 | tail -n 1",
-         "\x1b[31m\x1b[1m1 failed\x1b[0m, \x1b[32m4 passed\x1b[0m\x1b[31m in 0.12s\x1b[0m")], T, U17M),
+         "\x1b[31m\x1b[1m1 failed\x1b[0m, \x1b[32m4 passed\x1b[0m\x1b[31m in 0.12s\x1b[0m")], T, C0M),
     ("commit_plain_subject",
      [sh("git commit -m \"Retry uploads\"", "[main 1a2b3c4] Retry uploads\n"
          " 1 file changed, 2 insertions(+), 1 deletion(-)")], COMMIT, V100),
