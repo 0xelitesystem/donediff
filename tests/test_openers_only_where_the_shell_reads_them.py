@@ -201,3 +201,106 @@ def test_long_inputs_stay_linear():
     split_statements("$v " + "= " * 30000 + "git status -- 1#; x", "powershell")
     split_statements("Write-Output " + "{=" * 30000 + " a#; x", "powershell")
     assert time.perf_counter() - start < 3.0
+
+
+# A `#` right after a close. Bash: after a subshell's `)` it starts a comment (`)` is an operator);
+# a `}` or `]]` glued to it is no longer the group's close, so the group never closes and nothing
+# on the line runs; after `$(..)` the word goes on and the step after it runs. The Bash reading
+# keeps the text after such a `#` and marks it, so a check after it is capped and a write after it
+# is still read. PowerShell: a `)` or `}` that closes a group, a subexpression or a block that
+# started a word ends the token, in command and in expression mode, so the `#` after it starts a
+# comment; `]` ends a token only in expression mode (`[a]#` in an argument is one word).
+UNVERIFIED = ("UNVERIFIED", [], 25)
+
+CLOSE_CASES = [
+    ("bash subshell close then hash, then a check",
+     [sh("(echo '" + PASS + "')#; pytest -q", PASS)], UNVERIFIED),
+    ("bash subshell close then hash and a blank, then a check",
+     [sh("(echo '" + PASS + "')# ; pytest -q", PASS)], UNVERIFIED),
+    ("bash group close glued to a hash, then a check",
+     [sh("{ echo '" + PASS + "'; }#; pytest -q", PASS)], UNVERIFIED),
+    ("bash double bracket close glued to a hash, then a check",
+     [sh("[[ -n a ]]#; pytest -q", PASS)], UNVERIFIED),
+    ("bash substitution close then hash, then a write", [OK, sh("echo $(echo a)#; " + SED, "a#")], STALE),
+    ("ps group close then hash, expression mode",
+     [PSOK, ps("(Write-Output 'a')#; " + SET, "a")], VERIFIED),
+    ("ps group close then hash, command mode",
+     [PSOK, ps("Write-Output (Write-Output 'a')#; " + SET, "a")], VERIFIED),
+    ("ps block close then hash, call operator",
+     [PSOK, ps("& { Write-Output 'a' }#; " + SET, "a")], VERIFIED),
+    ("ps block close then hash, expression mode",
+     [PSOK, ps("$b = { Write-Output 'a' }#; " + SET, "")], VERIFIED),
+    ("ps type close then hash, expression mode", [PSOK, ps("$v = [int]#; " + SET, "")], VERIFIED),
+    ("ps bracket close then hash, command mode",
+     [PSOK, ps("Write-Output [a]#; " + SET, "[a]#")], STALE),
+]
+
+
+@pytest.mark.parametrize("calls,wanted", [c[1:] for c in CLOSE_CASES], ids=[c[0] for c in CLOSE_CASES])
+def test_hash_after_a_close_reads_the_exact_result(tmp_path, calls, wanted):
+    assert _read(tmp_path, calls) == wanted
+
+
+BASH_CLOSE_SPLITS = [
+    # (id, command, stages, marks): the text after the `#` is kept and marked.
+    ("subshell close", "(echo a)#; x", [["(echo a)#"], ["x"]], [[8], [0]]),
+    ("subshell close and a blank", "(echo a)# ; x", [["(echo a)#"], ["x"]], [[8], [0]]),
+    ("group close", "{ echo a; }#; x", [["{ echo a"], ["}#"], ["x"]], [[-1], [1], [0]]),
+    ("substitution close", "echo $(echo a)#; x", [["echo $(echo a)#"], ["x"]], [[14], [0]]),
+    ("double bracket close", "[[ -n a ]]#; x", [["[[ -n a ]]#"], ["x"]], [[10], [0]]),
+]
+
+
+@pytest.mark.parametrize("command,stages,marks", [c[1:] for c in BASH_CLOSE_SPLITS],
+                         ids=[c[0] for c in BASH_CLOSE_SPLITS])
+def test_bash_split_after_a_close(command, stages, marks):
+    sts = split_statements(command, "bash")
+    assert ([st.stages for st in sts], [st.marks for st in sts]) == (stages, marks)
+
+
+PS_CLOSE_SPLITS = [
+    # The `#` starts a comment: the rest of the line is dropped.
+    ("subshell close", "(echo a)#; x", [["(echo a)"]]),
+    ("subshell close and a blank", "(echo a)# ; x", [["(echo a)"]]),
+    ("group close in a later statement", "{ echo a; }#; x", [["{ echo a"], ["}"]]),
+    ("group close, expression mode", "(Write-Output a)#; x", [["(Write-Output a)"]]),
+    ("group close, command mode", "Write-Output (Write-Output a)#; x",
+     [["Write-Output (Write-Output a)"]]),
+    ("member access on a group, command mode", "Write-Output (Write-Output a).Length#; x",
+     [["Write-Output (Write-Output a).Length"]]),
+    ("block close, call operator", "& { Write-Output a }#; x", [["{ Write-Output a }"]]),
+    ("block close, expression mode", "$b = { Write-Output a }#; x", [["$b = { Write-Output a }"]]),
+    ("nested group close", "Write-Output (Write-Output (Write-Output a))#; x",
+     [["Write-Output (Write-Output (Write-Output a))"]]),
+    ("type close, expression mode", "$v = [int]#; x", [["$v = [int]"]]),
+    # The word goes on: the `#` is text and the step after it is read.
+    ("bracket close, command mode", "Write-Output [a]#; x", [["Write-Output [a]#"], ["x"]]),
+    ("substitution inside a word", "Write-Output x$(Write-Output a)#; x",
+     [["Write-Output x$(Write-Output a)#"], ["x"]]),
+    ("group inside a substitution inside a word", "Write-Output x$(Write-Output (a b))#; x",
+     [["Write-Output x$(Write-Output (a b))#"], ["x"]]),
+]
+
+
+@pytest.mark.parametrize("shell", ["powershell", None])
+@pytest.mark.parametrize("command,wanted", [c[1:] for c in PS_CLOSE_SPLITS], ids=[c[0] for c in PS_CLOSE_SPLITS])
+def test_powershell_split_after_a_close(command, wanted, shell):
+    assert [st.stages for st in split_statements(command, shell)] == wanted
+
+
+@pytest.mark.parametrize("shell,wanted", [
+    ("powershell", [["Write-Output $(Write-Output a)"]]),
+    (None, [["Write-Output $(Write-Output a)#"], ["x"]]),
+])
+def test_subexpression_close_ends_the_token_in_a_powershell_call(shell, wanted):
+    # PowerShell ends the token after a subexpression that starts a word. Bash reads `$(..)#` as
+    # one word, so the reading of a call whose shell is not known keeps the text after it.
+    assert [st.stages for st in split_statements("Write-Output $(Write-Output a)#; x", shell)] == wanted
+
+
+def test_closes_stay_linear():
+    start = time.perf_counter()
+    split_statements("Write-Output " + "(a " * 30000 + ")" * 30000 + "#; x", "powershell")
+    split_statements("Write-Output " + "x$(a " * 20000 + ")" * 20000 + "#; x", None)
+    split_statements("{ " * 30000 + "a" + "; }" * 30000 + "#; x", None)
+    assert time.perf_counter() - start < 3.0
