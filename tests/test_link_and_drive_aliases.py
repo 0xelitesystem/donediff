@@ -43,6 +43,8 @@ OK, PSOK = sh("pytest -q", PASS), ps("pytest -q", PASS)
 RUFF, PSRUFF = sh("ruff check --diff ."), ps("ruff check --diff .")
 V100 = (["VERIFIED"], [], 100)
 S50 = (["STALE"], [], 50)
+# A run read the abbreviated New-Item flag on the strict side: the link also carries the setup signal.
+S50_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
 
 
 def bash_out(alias):
@@ -72,7 +74,7 @@ CASES = [
     ("a hard link by fsutil", ps_out("fsutil hardlink create C:\\out\\l\\src\\app.py src\\app.py"), S50),
     ("a junction by New-Item -ItemType:Junction", ps_out("New-Item -ItemType:Junction -Path C:\\out\\l -Target ."), S50),
     ("a hard link by New-Item -It", ps_out("New-Item -It HardLink -Path C:\\out\\l\\src\\app.py -Value src\\app.py"),
-     S50),
+     S50_SETUP),
     ("a link by .NET", ps_out("[IO.File]::CreateSymbolicLink('C:\\out\\l', (Get-Location).Path)"), S50),
     ("a PowerShell drive", ps_out("New-PSDrive -Name X -PSProvider FileSystem -Root .", "X:\\src\\app.py"), S50),
     ("a drive by net use", ps_out("net use X: \\\\localhost\\c$\\fake\\project", "X:\\src\\app.py"), S50),
