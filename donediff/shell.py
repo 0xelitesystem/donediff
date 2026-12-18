@@ -198,7 +198,7 @@ def split_statements(command: str, shell: str | None = None, *,
     between words (_ps_blank), and each stage records in `marks` where an unquoted `#`
     kept as text stands, so a reader can cap a check after it (rule: a kept `#` caps
     every check after it on its line, whichever way PowerShell reads it). In a Bash call
-    so does a `#` right after `)`, `}` or `]`."""
+    so does a `#` right after `)` or `}`."""
     ps_comments = not (shell == "bash" or (shell is None and keep_text))
     ps = shell == "powershell"
     escape = "`" if ps else "\\"  # PowerShell escapes with the backtick, in and out of "..."
@@ -387,11 +387,10 @@ def split_statements(command: str, shell: str | None = None, *,
             i = eol
             continue
         if ch == "#" and stage_hash < 0 and (ps_comments or (
-                shell == "bash" and buf and buf[-1] in (")", "}", "]"))):
+                shell == "bash" and buf and buf[-1] in (")", "}"))):
             # Kept as text: mark it. In a Bash call a `#` right after a subshell's `)` starts
-            # a comment and one after `$(..)` does not; a `}` or `]]` glued to it no longer
-            # closes its group, so nothing on the line runs. All are read as text and marked,
-            # so a check after it on its line is capped and a write after it is still read.
+            # a comment and one after `$(..)` does not; both are read as text and marked, so
+            # a check after it on its line is capped and a write after it is still read.
             stage_hash = sum(len(part) for part in buf)
         two = command[i:i + 2]
         if two in ("&&", "||"):
