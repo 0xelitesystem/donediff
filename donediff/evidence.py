@@ -2706,6 +2706,19 @@ def _tool_settings(command: str, shell: str | None = None) -> list[tuple[str, st
 
 # A word that starts PowerShell: in a call bash runs, only such a call can reach the env drive.
 _PS_LAUNCH = re.compile(r"(?<![\w.-])(?:pwsh|powershell)(?:\.exe)?(?![\w-])", re.IGNORECASE)
+# One bash word, quotes and escapes kept.
+_BASH_RAW_WORD = re.compile(r"""(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"\\])+""", re.S)
+
+
+def _may_start_powershell(command: str) -> bool:
+    """In a call bash runs: a word, read as bash reads it (quotes and escapes gone), names
+    pwsh or powershell, or a word cannot be read (`$`, a backquote, an open quote), so the
+    program it starts is not known."""
+    for word in _BASH_RAW_WORD.findall(command):
+        text = _read_text(word, _BASH_PART)
+        if text is None or _PS_LAUNCH.search(text):
+            return True
+    return False
 
 
 def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, str | None]]:
@@ -2715,10 +2728,10 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
     env drive path (`Set-Item Env:/NAME v`, `New-Item -Path Env: -Name NAME`, `Set-Item
     Environment::NAME`), also when its result is assigned (`$null = New-Item ...`), and
     [Environment]::SetEnvironmentVariable. _HIDDEN_EXPORT when the name cannot be read.
-    In a call bash runs, the env drive is read only when the call starts PowerShell: bash
-    itself has no env drive, so `grep "env:" ci.yml` or a commit message holding `env:` sets
-    nothing."""
-    drive = shell != "bash" or bool(_PS_LAUNCH.search(command))
+    In a call bash runs, the env drive is read only when the call may start PowerShell
+    (_may_start_powershell): bash itself has no env drive, so `grep "env:" ci.yml` or a commit
+    message holding `env:` sets nothing."""
+    drive = shell != "bash" or _may_start_powershell(command)
     found: list[tuple[str, str | None]] = [
         (m.group(1).lower(), _read_text(m.group(2), _PS_PART)
          if m.group(2) and _PS_VALUE_END.match(command, m.end()) else None)
@@ -2730,7 +2743,9 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
             while len(texts) > 2 and texts[0].startswith("$") and texts[1] == "=":
                 texts = texts[2:]  # `$null = New-Item ...`, `$r = Set-Item ...`: the command runs
             head = texts[0].lower().lstrip("&") if texts else ""
-            if not head or head.startswith("$") or head in _PS_SAFE or head in _PS_ENV_READERS \
+            # PowerShell runs nothing from a bare `$x args`; bash starts the program `$x` holds.
+            if not head or (head.startswith("$") and shell != "bash") or head in _PS_SAFE \
+                    or head in _PS_ENV_READERS \
                     or _PS_GET.fullmatch(head):
                 continue
             paths = [(i, m) for i, t in enumerate(texts[1:], 1)
