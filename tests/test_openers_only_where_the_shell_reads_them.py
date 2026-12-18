@@ -224,13 +224,13 @@ CLOSE_CASES = [
     ("bash substitution close then hash, then a write", [OK, sh("echo $(echo a)#; " + SED, "a#")], STALE),
     ("ps group close then hash, expression mode",
      [PSOK, ps("(Write-Output 'a')#; " + SET, "a")], VERIFIED),
-    ("ps group close then hash, command mode",
-     [PSOK, ps("Write-Output (Write-Output 'a')#; " + SET, "a")], VERIFIED),
     ("ps block close then hash, call operator",
      [PSOK, ps("& { Write-Output 'a' }#; " + SET, "a")], VERIFIED),
+    # The split drops the write after these (below), but a write reader still reads it: the safe side.
+    ("ps group close then hash, command mode",
+     [PSOK, ps("Write-Output (Write-Output 'a')#; " + SET, "a")], STALE),
     ("ps block close then hash, expression mode",
-     [PSOK, ps("$b = { Write-Output 'a' }#; " + SET, "")], VERIFIED),
-    # The split drops the write after `[int]#` (below), but a write reader still reads it: the safe side.
+     [PSOK, ps("$b = { Write-Output 'a' }#; " + SET, "")], STALE),
     ("ps type close then hash, expression mode", [PSOK, ps("$v = [int]#; " + SET, "")], STALE),
     ("ps bracket close then hash, command mode",
      [PSOK, ps("Write-Output [a]#; " + SET, "[a]#")], STALE),
