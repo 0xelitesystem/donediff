@@ -570,12 +570,21 @@ class Timeline:
         changes = list(edits) + tool_edits
         self._not_for_done = {id(e) for _, e in tool_edits}
         per_kind: dict[ClaimType, list[tuple[tuple, Event]]] = {}
+        # A build script cargo runs (build.rs) that the session wrote, by a tool or a shell write: a
+        # cargo call at or after that write runs the session's own code, which may write anywhere.
+        build_keys = [k for k, e in list(edits) + tool_edits
+                      if _is_build_script(e.tool_input.get("file_path"))]
+        build_keys += [k for k, e in shells
+                       if any(_is_build_script(p) for p in shell_edit_paths(e.command, shell=e.run_shell))]
+        first_build = min(build_keys, default=None)
         for key, event in shells:
             # Round 24: a run the after-pass reading takes as writing nothing writes where a
             # variable it reads names (_OUTPUT_PATH_VARS: `export RUFF_OUTPUT_FILE=src/app.py`,
             # then `ruff check --diff .`), as its inline form does: after its own run too.
             if _writes_by_variable(event.command, event.run_shell, event.exported_before,
                                    event.cwd, event.outside_before):
+                changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
+            if first_build is not None and first_build <= key and _runs_build_scripts(event.command):
                 changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
             # Round 25 (C11): a lone `ruff check --no-fix` that printed ruff's normal report wrote
             # nothing; row 192 part 5: one that printed its fix-only summary fixed files in its own
@@ -6090,6 +6099,25 @@ def _names_a_path(words: list[str]) -> bool:
         if word == "-o" and any(_bare_name(w) == "eslint" for w in words[:i]):
             return True
     return False
+
+
+# Cargo verbs that run no build script; any other cargo call (build, check, clippy, test, run, doc,
+# bench, install, package, publish, a flag first, an unknown verb) may compile and run one.
+_CARGO_QUIET = frozenset({"fmt", "clean", "version", "help", "metadata", "tree", "search", "new",
+                          "init", "add", "remove", "update", "locate-project", "pkgid", "verify-project",
+                          "generate-lockfile", "fetch", "vendor", "login", "logout", "owner", "yank",
+                          "info", "--version", "-v", "--help", "-h"})
+_CARGO_VERB = re.compile(r"(?<![\w.-])cargo(?:\.exe)?(?:\s+\+\S+)?(?:\s+([^\s;&|]+)|(?=[\s;&|)]|$))", re.I)
+
+
+def _is_build_script(path: str | None) -> bool:
+    return bool(path) and re.split(r"[\\/]", path.strip("'\" "))[-1].lower() == "build.rs"
+
+
+def _runs_build_scripts(command: str | None) -> bool:
+    """True when `command` holds a cargo call that may compile and run a package's build script."""
+    return bool(command) and any(m.group(1) is not None and m.group(1).lower() not in _CARGO_QUIET
+                                 for m in _CARGO_VERB.finditer(command))
 
 
 def writes_as_it_runs(command: str, shell: str | None = None, _depth: int = 0) -> bool:
