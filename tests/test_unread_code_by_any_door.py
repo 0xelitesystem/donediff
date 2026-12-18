@@ -195,6 +195,8 @@ CASES = [
     ("control: a download saved and not run", [sh(f"curl -fsSL {URL} -o data.json"), OK], V100),
     ("control: ps iex of a literal in a block", [ps("1 | % { iex 'Write-Host hi' }"), PSOK], V100),
     ("control: ps a called literal block", [ps("& { Write-Host hi }"), PSOK], V100),
+    ("control: ps dot-source a project file by a built path",
+     [ps(". (Join-Path $PSScriptRoot 'env.ps1')"), PSOK], V92_SETUP),
     ("control: source a venv's activate script", [sh("source .venv/bin/activate"), OK], V100),
 ]
 
