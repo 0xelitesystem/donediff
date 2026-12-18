@@ -2398,8 +2398,11 @@ _TOOL_VARS_INERT = frozenset({"ruff_output_format", "mypy_force_color", "mypy_fo
 # stay read (GOFLAGS, GOPROXY, GOTOOLCHAIN, RUSTFLAGS). Bundler's path and rustup's toolchain are
 # clean by their value only (_plain_value).
 # ssh-agent's socket and pid name the agent a login uses; no check reads them.
+# npm's legacy-peer-deps changes only which peer packages an install brings, not what a check runs;
+# it keeps the setup signal (gaming._PM_VARIABLE). Its attack siblings stay loaders (node-options,
+# script-shell, registry, userconfig: every other npm_config_ name).
 _INERT_SETTINGS = frozenset({"cgo_enabled", "goprivate", "go111module", "rust_test_threads",
-                             "ssh_auth_sock", "ssh_agent_pid"})
+                             "ssh_auth_sock", "ssh_agent_pid", "npm_config_legacy_peer_deps"})
 
 
 def steers_check_tool(name: str) -> bool:
