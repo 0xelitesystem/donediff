@@ -1212,11 +1212,15 @@ def _downloaded(prog: str, args: list[str]) -> str | None:
 def _runs(command: str, shell: str | None) -> list[str]:
     """The files a command runs as programs or scripts (row 180, S20): the words its stages
     start (`bash x`, `./x`, `python x`, `node x`, `pwsh x`, `& x.ps1`), and `cmd /c x.bat`,
-    `pwsh -File x.ps1`, `make -f x`."""
-    from .verify import _unversioned
+    `pwsh -File x.ps1`, `make -f x`, and a file fed to a shell's input (`cat x | sh`, `sh < x`)."""
+    from .verify import _FILE_READERS, _PIPED_CODE, _unversioned
     runs = []
-    for texts, _, starts, _ in _stages(command, shell):
+    for texts, _, starts, fed in _stages(command, shell):
         runs.extend(texts[s] for s in starts)
+        if fed and starts and _unversioned(texts[starts[0]]) in _FILE_READERS:
+            runs.extend(t for t in texts[starts[0] + 1:] if not t.startswith(("-", "<", ">")))
+        if any(_unversioned(texts[s]) in _PIPED_CODE for s in starts):
+            runs.extend(texts[k + 1] for k in range(len(texts) - 1) if texts[k] == "<")
         k = 0
         while k < len(texts) - 1 and texts[k].lower() in ("builtin", "command"):
             k += 1

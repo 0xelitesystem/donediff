@@ -2985,6 +2985,19 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
                 head = _read_text(words[i], _BASH_PART) or ""
             rest = words[i + 1:]
             plain = [_read_text(w, _BASH_PART) for w in rest]
+            from .verify import command_word_text, eval_code
+            printed = command_word_text(stage) if shell != "powershell" else None
+            if printed is not None:
+                # A command word a substitution prints (`$(curl url)`): bash runs the printed
+                # words as a command, `export` too. Read as eval's code is: text that cannot be
+                # read exports names that cannot be read.
+                found.append((_OPAQUE_EXPORT, None))
+                code = eval_code([printed]) if _depth < 2 else None
+                if code is None:
+                    found.append((_HIDDEN_EXPORT, None))
+                else:
+                    found += variable_sets(code, "bash", frozenset(seen), _depth + 1)
+                continue
             if head in ("eval", "source", "."):
                 found.append((_OPAQUE_EXPORT, None))
                 if head != "eval" and allexport:

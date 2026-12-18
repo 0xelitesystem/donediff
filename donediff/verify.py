@@ -2958,6 +2958,8 @@ def _plant_summary(command: str, shell: str | None
                 moved = moved or why
                 for _ in range(closes if not ps else 0):
                     cwd = outer.pop() if outer else cwd
+        if _fetched_runs(command, sh):
+            bases.add(_UNREAD_CODE)  # a file a download saved earlier in the call is run
     if re.search(r"\b(?:eval|source)\b", low_cmd) and _defines(command, set(_SETUP_PRINTERS)):
         bases.add(_UNREAD_CODE)  # a function or alias named like a setup printer: not its output
     return False, frozenset(defined), frozenset(bases), folder, moved
@@ -2976,6 +2978,10 @@ _CODE_WRAPPERS = frozenset({"sudo", "doas", "env", "command", "exec", "nohup", "
 _FILE_READERS = frozenset({"cat", "type", "get-content", "gc"})
 _UNREAD_CODE = "\0code"  # a stage runs code that cannot be read (_piped_code_plants)
 _WRITTEN_GLOB = "\0wrote:"  # a glob a stage writes, matched with the check's names (_call_plants)
+# Words a bash command may stand behind: the stage's command follows them (`do sh -c ..`).
+_LEAD_KEYWORDS = frozenset({"do", "then", "else", "elif", "if", "while", "until", "!"})
+_DOWNLOADERS = frozenset({"curl", "wget", "irm", "iwr", "invoke-restmethod", "invoke-webrequest"})
+_MAX_BUILT = 64  # PowerShell code doors read in one stage; past it the stage fails closed
 _RUN_TIME_PATH = "\0path"  # a one-liner writes a path it builds at run time (_run_time_write)
 _ONE_EXPANSION = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\$\(.*\)|`.*`", re.S)
 _SET_OPTION = frozenset({"-o", "+o", "-O", "+O"})  # `bash -o pipefail`: the next word is its value
@@ -2994,8 +3000,17 @@ def _piped_code_plants(command: str, end: int, stages: list[str], k: int, shell:
     ps = shell == "powershell"
     raw = _stage_raw(stages[k], ps)
     texts = [_read_word(w, ps)[0] for w in raw]
+    lead = 0
+    while not ps and lead < len(texts) - 1 and texts[lead] in _LEAD_KEYWORDS:
+        lead += 1  # `do sh -c ..`, `then curl url | sh`: the command after the keyword
+    raw, texts = raw[lead:], texts[lead:]
     if not texts:
         return None
+    if ps:
+        _ps_built_code(stages, k, bases)
+    else:
+        _command_word_code(ungrouped(stages[k])[0], bases)
+    _fed_runner_code(texts, stages, k, ps, bases)
     _child_code(texts, raw, stages[k], ps, bases)
     _evaluated_code(texts, raw, stages, k, ps, bases)
     got = _code_input(texts, ps)
@@ -3006,7 +3021,10 @@ def _piped_code_plants(command: str, end: int, stages: list[str], k: int, shell:
     if src is None:
         if not k:
             return None  # no input but the terminal's
-        code = _fed_code(stages[k - 1], ps)
+        j = k - 1
+        while j and _passes_input(stages[j], ps):
+            j -= 1  # `curl url | cat /dev/stdin | sh`, `| tee log |`: the input passes on
+        code = None if _passes_input(stages[j], ps) else _fed_code(stages[j], ps)
     elif word == "<<<" or word.startswith("<<<"):
         i, cut = (src + 1, 0) if word == "<<<" else (src, 3)
         here = raw[i][cut:] if i < len(raw) else ""
@@ -3054,7 +3072,7 @@ def _code_input(texts: list[str], ps: bool) -> tuple[int, int | None] | None:
         if _REDIRECT_OUT.match(word):
             i += 2 if word in (">", ">>", "2>", "&>") else 1
             continue
-        if rest or word in ("-s", "--", "-", "/dev/stdin"):
+        if rest or word in ("-s", "--", "-") or word in _STDIN_FILES:
             rest, i = True, i + 1
             continue
         if prog in _IEX:
@@ -3107,6 +3125,238 @@ def _fed_code(before: str, ps: bool) -> str | None:
     return None
 
 
+def _passes_input(stage: str, ps: bool) -> bool:
+    """A stage that prints its own input on: cat or type given no file but `-` or a stdin file
+    (`cat /dev/stdin`), and tee (it copies its input to its files as well)."""
+    texts = _stage_texts(stage, ps)
+    head = checkshape.program_name(texts[0]) if texts else ""
+    if head in ("tee", "tee-object"):
+        return True
+    return head in _FILE_READERS and all(t == "-" or t in _STDIN_FILES for t in texts[1:]
+                                         if t == "-" or not t.startswith("-"))
+
+
+def _code_flag_of(prog: str, word: str) -> bool:
+    """True when `word` is the flag that gives shell or interpreter `prog` its code."""
+    low = word.lower()
+    if prog in _CODE_SHELLS:
+        return bool(_CODE_FLAG.fullmatch(word))
+    if prog in _PS_CODE:
+        return low in _PS_CODE_FLAGS or len(low) > 1 and "-command".startswith(low)
+    if prog in ("perl", "ruby"):
+        return bool(re.fullmatch(r"-[a-zA-Z]*[eE]", word))
+    return word in ("-c", "-e", "--eval", "-p", "--print", "-r")
+
+
+_REPLACE_STRING = re.compile(r"\{[^{}\s]*\}")  # parallel's `{}`, `{.}`, `{1}`
+# pwsh flags that take a value (`-ExecutionPolicy Bypass`): the code flag may come after it.
+_PS_VALUE_FLAGS = frozenset({"-executionpolicy", "-ep", "-ex", "-windowstyle", "-w", "-version",
+                             "-v", "-workingdirectory", "-wd", "-outputformat", "-of", "-o",
+                             "-inputformat", "-if", "-in", "-settingsfile", "-configurationname",
+                             "-custompipename"})
+
+
+def _fed_runner_code(texts: list[str], stages: list[str], k: int, ps: bool,
+                     bases: set[str]) -> None:
+    """Marks _UNREAD_CODE when xargs or parallel hands a shell or an interpreter code from an
+    input that cannot be read (_fed_code): its code word is fed (`xargs -0 sh -c`, `parallel sh
+    -c`) or holds the replace string (`xargs -I{} sh -c '{}'`), or parallel runs its input lines
+    as commands (no command and no `:::`). Literal code and fed script names stay as they were."""
+    if not k:
+        return
+    starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+    lead = next((s for s in starts if _unversioned(texts[s]).lower() in ("xargs", "parallel")), None)
+    if lead is None or _fed_code(stages[k - 1], ps) is not None:
+        return
+    xargs = _unversioned(texts[lead]).lower() == "xargs"
+    after = [s for s in starts if s > lead]
+    if not after:
+        if not xargs and not {":::", "::::", ":::+", "::::+"} & set(texts):
+            bases.add(_UNREAD_CODE)
+        return
+    prog = _unversioned(texts[after[0]]).lower()
+    if prog not in _PIPED_CODE:
+        return
+    token = _xargs_token(texts[lead + 1:after[0]]) if xargs else None
+    for i in range(after[0] + 1, len(texts)):
+        if _code_flag_of(prog, texts[i]):
+            code = texts[i + 1] if i + 1 < len(texts) else None
+            if code is None or (token and token in code) or not xargs and _REPLACE_STRING.search(code):
+                bases.add(_UNREAD_CODE)
+            return
+        if not texts[i].startswith("-"):
+            return  # a script by name, its arguments fed
+
+
+def command_word_text(stage: str) -> str | None:
+    """The text from a bash stage's command word on, when that word is a command substitution
+    (`$(curl url) args`, backquotes, `"$(..)"`) with no literal path after it in the word
+    (`$(go env GOPATH)/bin/x` names its program by that path), behind keywords, assignments and
+    wrappers (`then`, `A=1`, `command`, `sudo -E`); else None. Bash splits the printed text into
+    words and runs them as the command, a builtin such as `export` too: the plant rule
+    (_command_word_code) and the variable rule (evidence.variable_sets) read it as eval's code."""
+    for m in _RAW_WORD.finditer(stage):
+        word = m.group().lstrip("({")
+        if not word or word in _LEAD_KEYWORDS or word in _CODE_WRAPPERS or word in _EVAL_LEAD \
+                or word.startswith("-") or _LEADING_ASSIGNMENT.fullmatch(word):
+            continue
+        start = m.end() - len(word)
+        pos = start + (word[:1] == '"')
+        if not stage.startswith(("$(", "`"), pos) or stage.startswith("$((", pos):
+            return None
+        end = stage.find("`", pos + 1) if stage[pos] == "`" else _close_paren(stage, pos + 2)
+        end = len(stage) if end < 0 else end
+        tail = re.match(r"[^\s;&|<>]*", stage[end + 1:]).group()
+        return None if re.search(r"[\\/]", tail) else stage[start:]
+    return None
+
+
+def _command_word_code(stage: str, bases: set[str]) -> None:
+    """Marks _UNREAD_CODE for a stage whose command word a substitution prints (command_word_text)
+    when its text cannot be read (eval_code); text that reads is read one layer down for the two
+    marks of this kind."""
+    text = command_word_text(stage)
+    if text is None:
+        return
+    code = eval_code([text])
+    if code is None:
+        bases.add(_UNREAD_CODE)
+    else:
+        bases.update(_plant_summary(code, "bash")[2] & {_UNREAD_CODE, _RUN_TIME_PATH})
+
+
+# PowerShell's iex where a command may start (a stage's start, after `{`, `(`, `;`, `|`, `&`,
+# `=`), and the call or dot operator on a built text (`& (irm url)`, `. $(..)`). Quoted text is
+# blanked first, so a word inside a string is no door.
+_PS_IEX_AT = re.compile(r"(?:^|[{(;|&=])\s*(?:iex|invoke-expression)(?![\w-])", re.I)
+_PS_CALL_BUILT = re.compile(r"(?:^|[{(;|=\s])[&.]\s*\$?\(")
+_PS_PATH_CMDLETS = frozenset({"join-path", "resolve-path", "split-path", "convert-path",
+                              "get-command", "gcm"})
+_PS_QUOTED = QuotedParts(re.compile(r"""'[^']*'|"(?:[^"`]|`.)*\"""", re.S), "`")  # one pass
+
+
+def _ps_arg_end(blank: str, i: int) -> int:
+    """Where the argument that starts at `i` ends: a `;`, `|` or line end outside brackets, or
+    the bracket that closes one opened before it."""
+    depth = 0
+    while i < len(blank):
+        ch = blank[i]
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            if not depth:
+                return i
+            depth -= 1
+        elif ch in ";|\n" and not depth:
+            return i
+        i += 1
+    return i
+
+
+def _ps_built_code(stages: list[str], k: int, bases: set[str]) -> None:
+    """Marks _UNREAD_CODE for PowerShell code run from text that cannot be read, by the doors a
+    start word does not show: iex in a script block or glued to a paren (`% { iex $_ }`,
+    `iex(New-Object Net.WebClient).DownloadString(..)`), iex fed its input inside a block (`% { $_
+    | iex }`), and the call or dot operator on a built text (`& (irm url)`, `& $(..)`). Each text
+    reads as _printed_code reads it (a literal as its code, a named file read in as running it).
+    Past _MAX_BUILT doors in one stage, the stage fails closed."""
+    stage = stages[k]
+    blank = _PS_QUOTED.sub(lambda m: " " * len(m.group()), stage)
+    doors = 0
+    for m in _PS_IEX_AT.finditer(blank):
+        doors += 1
+        if doors > _MAX_BUILT:
+            bases.add(_UNREAD_CODE)
+            return
+        arg = stage[m.end():_ps_arg_end(blank, m.end())].strip()
+        first = arg.split(None, 1)
+        if first and len(first[0]) > 1 and "-command".startswith(first[0].lower().rstrip(":")):
+            arg = first[1] if len(first) > 1 else ""
+        if not arg:
+            at_start = m.start() == 0 and m.group().lstrip()[:1].lower() == "i"
+            if at_start and not k:
+                continue  # no input but the terminal's
+            if not at_start or _fed_code(stages[k - 1], True) is None:
+                bases.add(_UNREAD_CODE)
+            continue
+        if arg.startswith("$(") and arg.endswith(")"):
+            arg = arg[2:-1]
+        elif arg.startswith("(") and arg.endswith(")"):
+            arg = arg[1:-1]
+        _printed_code(arg, True, bases)
+    for m in _PS_CALL_BUILT.finditer(blank):
+        doors += 1
+        if doors > _MAX_BUILT:
+            bases.add(_UNREAD_CODE)
+            return
+        body = stage[m.end():_close_paren(stage, m.end())]
+        head = body.split(None, 1)[0].lower() if body.strip() else ""
+        # A script block made from text has its own rule; a path cmdlet names a file to run.
+        if not _PS_EVALUATED.match(body.lstrip()) and head not in _PS_PATH_CMDLETS:
+            _printed_code(body, True, bases)
+
+
+def _saved_paths(texts: list[str], at: int, prog: str) -> set[str]:
+    """The files downloader `prog` at word `at` saves: curl's `-o FILE` (in a flag group too,
+    `-fsSLo FILE`, or joined, `-oFILE`), `--output=FILE`, `-O` (the url's name); wget's `-O FILE`,
+    `--output-document=FILE`, else the url's name; PowerShell's `-OutFile FILE`."""
+    words = texts[at + 1:]
+    names = {w.split("?")[0].rstrip("/").rsplit("/", 1)[-1] for w in words if "://" in w}
+    out: set[str] = set()
+    named = False
+    for j, word in enumerate(words):
+        low, nxt = word.lower(), words[j + 1] if j + 1 < len(words) else ""
+        flag, eq, value = word.partition("=")
+        if flag.lower() in ("--output", "--output-document"):
+            out.add(value if eq else nxt)
+            named = True
+        elif prog in ("curl", "wget") and word.startswith("-") and not word.startswith("--"):
+            letter = "o" if prog == "curl" else "O"
+            if letter in word:
+                rest = word[word.index(letter) + 1:]
+                out.add(rest or nxt)
+                named = True
+            elif prog == "curl" and "O" in word:
+                out |= names
+        elif low == "--remote-name" and prog == "curl":
+            out |= names
+        elif low.startswith("-outfile"):
+            out.add(word.partition(":")[2] or nxt)
+    if prog == "wget" and not named:
+        out |= names
+    return {p for p in out if p and p != "-"}
+
+
+def _fetched_runs(command: str, sh: str) -> bool:
+    """True when a stage runs a file a downloader saved earlier in the call (`curl -o s.sh url &&
+    sh s.sh`, `wget url/s.sh; bash s.sh`, `irm url -OutFile s.ps1; & ./s.ps1`): by its path, as a
+    shell's or an interpreter's script, or sourced. Its text is a download no rule reads."""
+    ps = sh == "powershell"
+    saved: set[str] = set()
+
+    def norm(path: str) -> str:
+        return re.sub(r"^(?:\./)+", "", path.replace("\\", "/")).lower()
+
+    for st in split_statements(command, sh):
+        for stage in (s.strip() for s in st.stages if s and s.strip()):
+            texts = _stage_texts(ungrouped(stage)[0], ps)
+            while texts and texts[0] in _LEAD_KEYWORDS:
+                texts = texts[1:]
+            starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+            if not starts:
+                continue
+            runs = {texts[s] for s in starts}
+            for s in starts:
+                if _unversioned(texts[s]).lower() in _PIPED_CODE or texts[s] in ("source", ".", "&"):
+                    runs.add(next((t for t in texts[s + 1:] if not t.startswith("-")), ""))
+            if saved and {norm(r) for r in runs if r} & saved:
+                return True
+            prog = _unversioned(texts[starts[-1]]).lower()
+            if prog in _DOWNLOADERS:
+                saved |= {norm(p) for p in _saved_paths(texts, starts[-1], prog)}
+    return False
+
+
 def _heredoc_body(command: str, end: int, opener: str) -> str | None:
     """The body of the heredoc `opener` (`<<EOF`, `<<-'EOF'`) that starts after the statement
     ending at `end`; None when it cannot be read: no body, or an expansion in an unquoted one."""
@@ -3154,20 +3404,43 @@ def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: s
                 if _fed_code(inner, False) != _FILE_READ:
                     bases.add(_UNREAD_CODE)
                 return
-            code_flag = _CODE_FLAG.fullmatch(word) if prog in _CODE_SHELLS \
-                else word.lower() in _PS_CODE_FLAGS
-            if not code_flag:
-                if word.startswith("-") or texts[i - 1] in _SET_OPTION:
+            if word == "<":
+                continue  # `bash < <(curl url)`: the input it is given comes next
+            low = word.lower()
+            if prog in _PS_CODE and (low == "-ec" or len(low) > 1 and "-encodedcommand".startswith(low)):
+                bases.add(_UNREAD_CODE)  # an encoded command: code that is not read
+                return
+            if not _code_flag_of(prog, word):
+                if word.startswith("-") or texts[i - 1] in _SET_OPTION \
+                        or prog in _PS_CODE and texts[i - 1].lower() in _PS_VALUE_FLAGS:
                     continue
                 return
             if i + 1 >= len(texts):
                 return
             code, written = texts[i + 1], raw[i + 1]
+            if prog in _PS_CODE and written[:1] in ("(", "$"):
+                # `pwsh -c (irm url)`, `-Command $(..)`: PowerShell makes the code from an
+                # expression, read as iex's argument is.
+                inner = " ".join(raw[i + 1:]).strip()
+                inner = inner[2 if inner.startswith("$(") else 1:-1] if inner.endswith(")") else ""
+                if _fed_code(inner, True) != _FILE_READ:
+                    bases.add(_UNREAD_CODE)
+                return
             if not written.startswith("'") and _ONE_EXPANSION.fullmatch(code) \
                     and not re.fullmatch(r"\$\{?(?:\d+|[@*])\}?", code):
                 inner = code[2:-1] if code.startswith("$(") else code[1:-1] if code[:1] in "`(" else ""
                 if _fed_code(inner, ps) != _FILE_READ:
                     bases.add(_UNREAD_CODE)
+                return
+            # A substitution inside the code text (`sh -c "set -e; $(curl url)"`): its output
+            # becomes code, so it must read as a print or a named file read in does.
+            bodies = _expansions(written)[0] if prog in _CODE_SHELLS and not written.startswith("'") \
+                else [written[j + 2:_close_paren(written, j + 2)] for j in
+                      (m.start() for m in re.finditer(r"\$\(", written))] \
+                if prog in _PS_CODE and written.startswith('"') else []
+            if any(_printed_text(b) is None and _fed_code(b.strip(), ps) != _FILE_READ
+                   for b in bodies[:_MAX_BUILT]) or len(bodies) > _MAX_BUILT:
+                bases.add(_UNREAD_CODE)
                 return
             inner = "powershell" if prog in _PS_CODE else "bash"
             inner_bases = _plant_summary(code, inner)[2]
@@ -3439,6 +3712,9 @@ def _evaluated_code(texts: list[str], raw: list[str], stages: list[str], k: int,
             bases.add(_UNREAD_CODE)
         for body in bodies:
             _printed_code(body, False, bases)
+    elif "<" in rest and rest[rest.index("<") + 1:][:1] and rest[rest.index("<") + 1].startswith("<("):
+        # `source /dev/stdin < <(curl url)`: its input is what the process substitution prints.
+        _printed_code(_expansions(" ".join(rest[rest.index("<") + 1:]))[0][0], False, bases)
     elif k and not any(w.startswith("<") for w in rest):
         _printed_code(stages[k - 1], False, bases)
 
@@ -3520,9 +3796,20 @@ def _run_time_write(texts: list[str], at: int, prog: str, fed: bool = False,
     gives it its arguments, whose names _fed_writes reads (`sys.argv[1]` counts as read).
     `raw`: the words as written, to read a quoted code word as the interpreter gets it (bash
     keeps a backslash in double quotes before most characters: `"open('py\\x74est')"`)."""
+    for code in _one_liner_codes(texts, at, prog, raw):
+        pinned = _pinned_writes(code, prog, fed)
+        if pinned is False or pinned is None and (_CODE_WRITES.search(code)
+                                                  or _CODE_MODES.search(code)):
+            return True
+    return False
+
+
+def _one_liner_codes(texts: list[str], at: int, prog: str, raw: list[str] | None = None):
+    """Each code text a one-liner (`python -c`, `node -e`, `ruby -e`, `perl -e`, `php -r`) at word
+    `at` is given, as the interpreter gets it (`raw`: _run_time_write)."""
     flags = ("-c",) if prog == "py" else _ONE_LINER_FLAGS.get(prog)
     if not flags:
-        return False
+        return
     for i in range(at + 1, len(texts) - 1):
         word = texts[i]
         if word in flags or prog in ("perl", "ruby") and re.fullmatch(r"-[a-zA-Z]*[eE]", word):
@@ -3532,10 +3819,26 @@ def _run_time_write(texts: list[str], at: int, prog: str, fed: bool = False,
                 code = written[1:-1]
             elif re.fullmatch(r'"(?:[^"\\]|\\.)*"', written):
                 code = re.sub(r'\\([$`"\\\n])', r"\1", written[1:-1])
-            pinned = _pinned_writes(code, prog, fed)
-            if pinned is False or pinned is None and (_CODE_WRITES.search(code)
-                                                      or _CODE_MODES.search(code)):
-                return True
+            yield code
+
+
+# A one-liner call that runs text as code: Python's exec, eval and execfile, JavaScript's eval and
+# Function, Perl's and Ruby's eval, Ruby's instance_eval kin and node's vm runners.
+_CODE_EVALS = re.compile(r"(?<![\w$@.:>])(?:exec|eval|execfile)\b|(?<![\w$@.:>])Function(?=\s*\()"
+                         r"|\b(?:instance_eval|class_eval|module_eval|runInThisContext"
+                         r"|runInNewContext|runInContext)\b")
+_LITERAL_ARG = re.compile(r"""\s*\(\s*[rRbBuU]{0,2}(?:'[^'\\\n]*'|"[^"\\$\n]*")\s*\)"""
+                          r"""|\s+(?:'[^'\\\n]*'|"[^"\\$@\n]*")\s*(?:;|$)""")
+
+
+def _evals_built_text(code: str) -> bool:
+    """True when one-liner code runs text that is not one plain literal as code (_CODE_EVALS):
+    `exec(urlopen(url).read())`, `eval(process.env.CODE)`, Perl's `eval get(url)`. A literal
+    (`eval('1+1')`) and a block eval (Perl's `eval { .. }`) read as written."""
+    for m in _CODE_EVALS.finditer(code):
+        rest = code[m.end():]
+        if not (rest.lstrip().startswith("{") or _LITERAL_ARG.match(rest)):
+            return True
     return False
 
 
@@ -3775,6 +4078,8 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
             _unversioned(t) in ("xargs", "parallel") or t in _FIND_EXEC for t in texts[:at]),
             raw=None if ps else raw):
         bases.add(_RUN_TIME_PATH)
+    if any(_evals_built_text(c) for c in _one_liner_codes(texts, at, prog, None if ps else raw)):
+        bases.add(_UNREAD_CODE)  # `python -c "exec(urlopen(url).read())"`: code no rule reads
     if prog in _MODE_CHANGERS and ">" not in _NULL_REDIRECT.sub(" ", stage):
         bases.update(_mode_names(texts, at, prog, cwd))
         return None
