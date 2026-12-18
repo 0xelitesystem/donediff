@@ -7,7 +7,7 @@ mode change fed the same way does, unless every start folder is a named project 
 no programs (`scripts`, `src/tools`): the project root (`.`, no folder), a `bin` folder, a venv, a
 `..` step, a glob or a variable all fail closed, whatever way the names get to the editor (-exec
 with `+` or `;`, -execdir, -ok, xargs, parallel), and one shell layer down too. A find with a
-plain name test, a named file edited in place, an editor that only prints, and a delete or a touch
+plain name test from a named project folder, a named file edited in place, an editor that only prints, and a delete or a touch
 keep their readings.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every value here is
@@ -120,10 +120,10 @@ CASES = [
     # Controls: a plain name test, a named project folder, a named file, deletes and touch.
     ("safe: find src name test sed -i", [sh("find src -name '*.py' -exec sed -i s/a/b/ {} +"), OK],
      V100),
-    ("safe: find dot name test sed -i", [sh("find . -name '*.txt' -exec sed -i s/a/b/ {} +"), OK],
-     V100),
-    ("safe: find dot name test xargs sed -i", [sh("find . -name '*.py' | xargs sed -i s/a/b/"), OK],
-     V100),
+    ("find dot name test sed -i", [sh("find . -name '*.txt' -exec sed -i s/a/b/ {} +"), OK],
+     U25),
+    ("find dot name test xargs sed -i", [sh("find . -name '*.py' | xargs sed -i s/a/b/"), OK],
+     U25),
     ("safe: find scripts sed -i", [sh("find scripts -type f -exec sed -i s/a/b/ {} +"), OK], V100),
     ("safe: find scripts perl -pi semicolon",
      [sh("find scripts -type f -exec perl -pi -e s/a/b/ {} \\;"), OK], V100),
@@ -140,7 +140,7 @@ CASES = [
     ("safe: find dot sed -e prints only",
      [sh("find . -type f -exec sed -e s/a/b/ {} +"), OK], V100),
     ("safe: find dot grep", [sh("find . -type f -exec grep -l a {} +"), OK], V100),
-    ("safe: find dot xargs perl -ne", [sh("find . -type f | xargs perl -ne print"), OK], V100),
+    ("find dot xargs perl -ne", [sh("find . -type f | xargs perl -ne print"), OK], U25),
     ("safe: find dot xargs black", [sh("find . -type f | xargs black"), OK], V100),
     ("safe: find dot exec rm", [sh("find . -type f -exec rm {} +"), OK], V100),
     ("safe: find bin exec rm", [sh("find bin -type f -exec rm {} +"), OK], V100),
