@@ -2628,6 +2628,7 @@ _PS_VALUE_END = re.compile(r"[ \t]*(?:$|[;|}\r\n])")
 _PS_ENV_PATH = re.compile(r"(?:^|[\s(,]|\\)['\"]?(?:env:[\\/]*|environment::)([A-Za-z_]\w*)?",
                           re.IGNORECASE)
 _PS_ENV_READERS = frozenset({"select-object", "where-object", "foreach-object", "measure-object",
+                             "select-string", "sls",
                              "format-list", "format-table", "out-string", "out-host", "sort-object",
                              "select", "where", "foreach", "%", "?", "sort", "ft", "fl"})
 # A splatted parameter table (`New-Item @p`), and the env drive named anywhere (not `$env:x`).
@@ -2665,9 +2666,32 @@ _SETTINGS = (
 )
 
 
-def _tool_settings(command: str) -> list[tuple[str, str | None]]:
-    """The variables the persistent tool settings in `command` stand for, with their values."""
-    text = _SETTING_NOISE.sub(" ", command)
+# Programs that search text and print what they find: a setting's words they search for set nothing.
+_SEARCHERS = frozenset({"grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls"})
+
+
+def _searches_left_out(command: str, shell: str | None) -> str:
+    """`command` with each search (_SEARCHERS) that stands alone in its statement and only
+    prints left out: no pipe, no redirect, no `$` or backquote, no rg preprocessor. Only in a
+    call whose shell is known; a search fed to a shell or saved to a file is still read."""
+    if shell not in ("bash", "powershell"):
+        return command
+    out = command
+    for st in split_statements(command, shell):
+        stages = [s for s in st.stages if s and s.strip()]
+        span = command[st.start:st.end]
+        if len(stages) != 1 or span.strip() != stages[0].strip() or re.search(r"[<>|$`]|--pre", span):
+            continue
+        head = span.split(None, 1)[0].lower()
+        if head.removesuffix(".exe") in _SEARCHERS:
+            out = out[:st.start] + " " * len(span) + out[st.end:]
+    return out
+
+
+def _tool_settings(command: str, shell: str | None = None) -> list[tuple[str, str | None]]:
+    """The variables the persistent tool settings in `command` stand for, with their values.
+    A search that only prints (_searches_left_out) sets nothing."""
+    text = _SETTING_NOISE.sub(" ", _searches_left_out(command, shell))
     found = [(name.lower(), value) for m in _GO_ENV_W.finditer(text)
              for name, value in re.findall(r"([A-Za-z_]\w*)=(\S*)", m.group(1))]
     for pattern, prefix in _SETTINGS:
@@ -2680,18 +2704,26 @@ def _tool_settings(command: str) -> list[tuple[str, str | None]]:
     return found
 
 
-def _ps_env_writes(command: str) -> list[tuple[str, str | None]]:
+# A word that starts PowerShell: in a call bash runs, only such a call can reach the env drive.
+_PS_LAUNCH = re.compile(r"(?<![\w.-])(?:pwsh|powershell)(?:\.exe)?(?![\w-])", re.IGNORECASE)
+
+
+def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, str | None]]:
     """The env variables a PowerShell reading of `command` sets: `$env:NAME = v` (a read of
     `$env:NAME` sets nothing; the value is read only when one plain word ends the statement, so
     `'C:\\out\\' + '..\\x'` is a value that cannot be read), a command other than a reader on an
     env drive path (`Set-Item Env:/NAME v`, `New-Item -Path Env: -Name NAME`, `Set-Item
     Environment::NAME`), also when its result is assigned (`$null = New-Item ...`), and
-    [Environment]::SetEnvironmentVariable. _HIDDEN_EXPORT when the name cannot be read."""
+    [Environment]::SetEnvironmentVariable. _HIDDEN_EXPORT when the name cannot be read.
+    In a call bash runs, the env drive is read only when the call starts PowerShell: bash
+    itself has no env drive, so `grep "env:" ci.yml` or a commit message holding `env:` sets
+    nothing."""
+    drive = shell != "bash" or bool(_PS_LAUNCH.search(command))
     found: list[tuple[str, str | None]] = [
         (m.group(1).lower(), _read_text(m.group(2), _PS_PART)
          if m.group(2) and _PS_VALUE_END.match(command, m.end()) else None)
         for m in _PS_ENV_ASSIGN.finditer(command)]
-    for st in split_statements(command, "powershell"):
+    for st in split_statements(command, "powershell") if drive else ():
         for stage in st.stages:
             words = _PS_RAW_WORD.findall(stage or "")
             texts = [_read_text(w, _PS_PART) or w for w in words]
@@ -2719,7 +2751,7 @@ def _ps_env_writes(command: str) -> list[tuple[str, str | None]]:
                     else None
                 found.append((name.lower(), value if value is not None else after))
     lowered = command.lower()
-    if _PS_SPLAT.search(command) and _PS_ENV_TEXT.search(command):
+    if drive and _PS_SPLAT.search(command) and _PS_ENV_TEXT.search(command):
         # `$p = @{Path='Env:'; Name='A'}; New-Item @p`: the parameters come from a table the
         # command does not show, and the env drive is named in the call: names not read.
         found.append((_HIDDEN_EXPORT, None))
@@ -2826,8 +2858,8 @@ def variable_sets(command: str, shell: str | None = None, before: frozenset[str]
                             found.append((w[:plain_name.end()].rstrip("+=").lower(), None))
                         else:
                             found += [(_OPAQUE_EXPORT, None), (_HIDDEN_EXPORT, None)]
-    found += _ps_env_writes(command)
-    found += _tool_settings(command)
+    found += _ps_env_writes(command, shell)
+    found += _tool_settings(command, shell)
     # GIT_PAGER set to a plain pager name and a channel toolchain start no program a check reads,
     # in any spelling (_plain_value), when that is the last value the call gives the name. They
     # stay known as exported (_KNOWN_EXPORT), so a later bare assignment of a script counts.

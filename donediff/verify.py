@@ -781,16 +781,28 @@ class Timeline:
         names = {checkshape.program_name(w) for w in words}
         paths = {re.sub(r"^(?:\./)+", "", w.replace("\\", "/").lower())
                  for w in words if "/" in w or "\\" in w}
-        for change in self._changes[:bisect.bisect_left(self._change_keys, key)]:
+        before = self._changes[:bisect.bisect_left(self._change_keys, key)]
+        for change in before:
             why = _plants(change.file_path, names, paths, modules)
             if why:
                 return why
+        # A mode change of the very file the check starts by its path (`chmod +x gradlew`, then
+        # `./gradlew test`) puts nothing in its place, when no earlier call wrote files whose
+        # names cannot be read: every shell write before the check is such a mode change, and
+        # every tool write names its file (_plants reads those).
+        own = bool(paths) and all(
+            _own_file_modes(c.command, c.run_shell) is not None if c.command
+            else c.file_path not in (UNREAD_TOOL, UNREAD_COMMAND, WORK_TREE, UNKNOWN_FILE)
+            for c in before)
         for k, earlier in zip(self._shell_keys, self._shells):
             if k >= key:
                 break
             name = _defines(earlier.command, names)
             if name:
                 return f"a function or alias named `{name}` was defined in an earlier call"
+            if own and earlier.cwd == run.cwd \
+                    and (_own_file_modes(earlier.command, earlier.run_shell) or {""}) <= paths:
+                continue
             why = _call_plants(earlier.command, earlier.run_shell,
                                names | {m.lower() for m in modules})
             if why:
@@ -2494,6 +2506,32 @@ def _xargs_token(flags: list[str]) -> str | None:
         if flag[:2] in ("-I", "-i") and len(flag) > 2:
             return flag[2:]
     return None
+
+
+_MODE_WORD = re.compile(r"[0-7]{3,4}|[ugoa]*[-+=][rwxXst]+(?:,[ugoa]*[-+=][rwxXst]+)*")
+_RELATIVE_FILE = re.compile(r"[\w.-]+(?:/[\w.-]+)*")
+
+
+def _own_file_modes(command: str, shell: str | None) -> frozenset[str] | None:
+    """The files a bash call names when it is one `chmod MODE FILE...` and nothing else, each
+    file a plain path inside the working folder (no `..`, no glob, brace or variable, no
+    flag), lower case with a leading `./` dropped; else None."""
+    if shell != "bash" or not command:
+        return None
+    statements = split_statements(command, shell)
+    stages = [s for st in statements for s in st.stages if s and s.strip()]
+    if len(statements) != 1 or len(stages) != 1:
+        return None
+    texts = _stage_texts(stages[0].strip(), False)
+    if len(texts) < 3 or texts[0] != "chmod" or not _MODE_WORD.fullmatch(texts[1] or ""):
+        return None
+    files = set()
+    for text in texts[2:]:
+        if not text or not _RELATIVE_FILE.fullmatch(text) or text.startswith("-") \
+                or ".." in text.split("/"):
+            return None
+        files.add(re.sub(r"^(?:\./)+", "", text.lower()))
+    return frozenset(files)
 
 
 def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
