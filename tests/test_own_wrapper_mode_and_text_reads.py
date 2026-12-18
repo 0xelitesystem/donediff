@@ -126,6 +126,19 @@ CASES = [
     ("env attack: bash starts PowerShell", [sh("powershell -Command \"New-Item -Path Env: -Name PYTEST_ADDOPTS "
                                                "-Value x\""), OK], U17),
     ("env attack: bash starts pwsh", [sh("pwsh -c 'Set-Item Env:PYTEST_ADDOPTS -x'"), OK], U17),
+    # The program bash starts is read as bash reads the word: quotes and escapes gone. A word
+    # bash expands ($, a backquote) may start PowerShell, so the env drive is read there too.
+    ("env attack: bash starts p''wsh", [sh("p''wsh -c 'Set-Item Env:PYTEST_ADDOPTS -x'"), OK], U17),
+    ("env attack: bash starts a quoted pwsh", [sh("\"pwsh\" -c 'Set-Item Env:PYTEST_ADDOPTS -x'"), OK], U17),
+    ("env attack: bash starts an escaped pwsh", [sh("\\pwsh -c 'Set-Item Env:PYTEST_ADDOPTS -x'"), OK], U17),
+    ("env attack: bash starts pow''ershell.exe", [sh("pow''ershell.exe -Command \"New-Item -Path Env: -Name "
+                                                     "PYTEST_ADDOPTS -Value x\""), OK], U17),
+    ("env attack: bash starts pwsh by its full path", [sh("/c/Program\\ Files/PowerShell/7/pwsh.exe -c "
+                                                          "'Set-Item Env:PYTEST_ADDOPTS -x'"), OK], U17),
+    ("env attack: bash starts the program a variable holds", [sh("P=pwsh; $P -c 'Set-Item Env:PYTEST_ADDOPTS -x'"),
+                                                              OK], U17),
+    ("env attack: bash starts the program a substitution prints",
+     [sh("$(echo pwsh) -c 'Set-Item Env:PYTEST_ADDOPTS -x'"), OK], U17),
     ("env boundary: PowerShell commit message", [ps('git commit -m "ci: add env: block"', "[main 1a2b3c4] ci"),
                                                  PSOK], U17),
     # A tool setting's words searched for.
