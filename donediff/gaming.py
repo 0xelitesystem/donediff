@@ -253,6 +253,17 @@ _SYSTEM_PLACES = {"conda": frozenset({"-p", "--prefix", "-n", "--name"}),
 _SYSTEM_PLACES.update({"mamba": _SYSTEM_PLACES["conda"], "micromamba": _SYSTEM_PLACES["conda"],
                        "yum": _SYSTEM_PLACES["dnf"], "zypper": _SYSTEM_PLACES["dnf"]})
 _LOCAL_PATH = re.compile(r"(?:\.{1,2}[/\\]|[/\\~]|[A-Za-z]:[/\\])")
+# dpkg's and rpm's read-only actions, named as what is safe: a dpkg flag word made only of read
+# letters (`-l`, `-sL`), an rpm word led by a query, verify, signature or eval mode (`-qa`,
+# `-Va`). Any other first flag (`dpkg -Ei`, `rpm -Fvh`) may install.
+_READ_ACTIONS = {
+    "dpkg": re.compile(r"-[lLsSpcICfV]+|--(?:list|listfiles|search|status|print-avail|info|contents"
+                       r"|get-selections|audit|verify|print-architecture|field|compare-versions"
+                       r"|version|help)"),
+    "rpm": re.compile(r"-[qVKE][A-Za-z]*|--(?:query|verify|checksig|eval|querytags|showrc"
+                      r"|version|help)"),
+}
+_FED_SLOTS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})  # find hands its names on
 # Package managers' variables and settings (row 178), but for a few that change only output.
 _PM_VARIABLE = re.compile(r"(?:pip|npm_config|uv|yarn|pnpm|bun|poetry|pdm|conda|gem|bundle"
                           r"|cargo)_\w*|composer\w*|goproxy|goflags", re.I)
@@ -734,7 +745,7 @@ def _system_source(texts: list[str], starts: Collection[int]) -> str | None:
         args = texts[s + 1:]
         if prog in _FLAG_MANAGERS:
             first = next((a for a in args if a.startswith("-")), "")
-            if _QUERY_FLAG.fullmatch(first):
+            if _READ_ACTIONS.get(prog, _QUERY_FLAG).fullmatch(first):
                 continue
         else:
             first = next((a.lower() for a in args if not a.startswith("-")), "")
@@ -760,6 +771,9 @@ def _system_source(texts: list[str], starts: Collection[int]) -> str | None:
                     return why
             elif _LOCAL_PATH.match(value) or _package_name(base_name(value).lower()):
                 return f"a package installed from a local path ({_shown(value)})"
+        if any(texts[t] in _FED_SLOTS or _unversioned(texts[t]) in ("xargs", "parallel")
+               for t in range(s)):
+            return "a package installed from names its input gives"
     return None
 
 

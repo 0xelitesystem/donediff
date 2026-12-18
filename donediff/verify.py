@@ -2268,37 +2268,94 @@ def _input_names(texts: list[str]) -> set[str] | None:
     return _word_names(words) if words else None
 
 
-def _find_unread(texts: list[str]) -> bool:
+def _find_unread(texts: list[str], reach: bool = False) -> bool:
     """True when the stage `texts` is a find whose names are not read (_find_reach) and one of
-    its start folders is not a named project folder (_project_folder): it reaches every file
-    there, programs too, so a mode change or an in-place edit it feeds fails closed."""
-    if not texts or checkshape.program_name(texts[0]) != "find":
+    its start folders is not a project source folder (_project_folder): it reaches every file
+    there, programs too, so a mode change it feeds fails closed. With `reach`, for a program
+    that may write the files it is fed: True when any start folder is not a project source
+    folder, name test or not (`find . -name '*.py'` reaches a venv's own code too), and for a
+    recursive PowerShell listing (`Get-ChildItem vendor -Recurse`) the same way."""
+    if not texts:
+        return False
+    head = checkshape.program_name(texts[0])
+    if reach and head in _PS_LISTERS and any(_RECURSE.fullmatch(t.lower()) for t in texts[1:]):
+        return not all(_project_folder(p) for p in _lister_paths(texts[1:])[0] or ["."])
+    if head != "find":
         return False
     roots, tests = _find_reach(texts[1:])
-    return tests is None and not all(_project_folder(r) for r in roots)
+    return (tests is None or reach) and not all(_project_folder(r) for r in roots)
+
+
+_RECURSE = re.compile(r"-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?")
+
+
+def _lister_paths(args: list[str]) -> tuple[list[str], list[str]]:
+    """(the paths, the -Filter and -Include values) of a Get-ChildItem or Get-Item call."""
+    paths, filters, i = [], [], 0
+    while i < len(args):
+        low = args[i].lower()
+        if low in ("-filter", "-include", "-exclude", "-depth") and i + 1 < len(args):
+            if low in ("-filter", "-include"):
+                filters.append(args[i + 1])
+            i += 2
+            continue
+        if not low.startswith("-"):
+            paths.append(args[i])
+        i += 1
+    return paths, filters
 
 
 def _find_reach(args: list[str]) -> tuple[list[str], list[str] | None]:
     """A find's start folders (`.` when none) and its plain name tests (-name, -path ...).
     None for the tests when its names are not read: no plain name test, or one negated or
-    or-ed (`!`, -not, -o, a group, -regex)."""
+    or-ed (`!`, -not, -o, a group, -regex). A test whose pattern holds no plain character
+    (`*`, `?*`, `[a-z]*`, `*.*`, `*/*`) names every file: it is no name test."""
     cut = next((i for i, t in enumerate(args) if t[:1] in "-(!"), len(args))
     roots = [t.rstrip("/\\") for t in args[:cut]] or ["."]
     expr = [t.lower() for t in args[cut:]]
-    tests = [args[cut + i + 1] for i in range(len(expr) - 1) if expr[i] in _FIND_NAMES]
+    tests = [args[cut + i + 1] for i in range(len(expr) - 1) if expr[i] in _FIND_NAMES
+             and _names_some(args[cut + i + 1])]
     return roots, tests if tests and not _FIND_NOT_AND.intersection(expr) else None
 
 
+_BRACKET_SET = re.compile(r"\[[^\]]*\]")
+_PLAIN_CHAR = re.compile(r"[^*?./\\\[\]]")
+
+
+def _names_some(pattern: str) -> bool:
+    """True when a name pattern holds a plain character outside its bracket sets: `*.py`,
+    `test_*` yes; `*`, `?*`, `[a-z]*`, `*.*`, `*/*` no (they match every name)."""
+    return bool(_PLAIN_CHAR.search(_BRACKET_SET.sub("", pattern)))
+
+
+# The folders a project keeps its own source, tests, docs and scripts in, named as what is
+# safe: a find that starts in one, or a glob inside one, reaches the project's own files. Any
+# other folder (vendor, a venv of any name, a tool's folder, the project root) may hold
+# programs, so a folder off this list fails closed.
+_SOURCE_FOLDERS = frozenset({"src", "source", "lib", "app", "pkg", "internal", "cmd", "test",
+                             "tests", "spec", "specs", "docs", "doc", "scripts", "examples",
+                             "include"})
+
+
+def _inside_source(folder: str) -> bool:
+    """True when a glob's folder lies inside a project source folder: its plain parts before the
+    first wildcard part are one (`src/*` and `src/*/x` lie inside src; `./*`, `*/bin` do not)."""
+    parts = _PATH_SEP.split(folder)
+    cut = next((i for i, p in enumerate(parts) if _WILD.search(p)), len(parts))
+    return _project_folder("/".join(parts[:cut]))
+
+
 def _project_folder(root: str) -> bool:
-    """True when a find's start folder is a named folder inside the project that holds no
-    programs (`scripts`, `src/tools`): a relative path of plain parts, none of them `..`, a
-    glob, a variable, a bin folder, an install folder or a venv. The project root (`.`) is
-    not one: a find there reaches every folder of the project, its bin and venv folders too."""
+    """True when a find's start folder (or a glob's folder) is one of the project's own source
+    folders (`scripts`, `src/tools`): a relative path of plain parts whose first part is on
+    _SOURCE_FOLDERS, none of them `..`, a glob, a variable, a bin folder, an install folder or
+    a venv. The project root (`.`) is not one: a find there reaches every folder of the
+    project, its bin and venv folders too; nor is any other folder (`vendor`, `myenv`)."""
     if not root or root[:1] in "/\\~$%" or re.match(r"[A-Za-z]:", root) \
             or re.search(r"[*?[$`{]", root):
         return False
     parts = [p.lower() for p in _PATH_SEP.split(root) if p not in ("", ".")]
-    return bool(parts) and not any(
+    return bool(parts) and parts[0] in _SOURCE_FOLDERS and not any(
         p in ("..", "bin") or p in _PROGRAM_DIRS or p in _INSTALL_PARTS
         or _VENV_ROOT.fullmatch(p) or _VENV_DIR.fullmatch(p) for p in parts) \
         and not _raw_program_folder(root)
@@ -2327,25 +2384,78 @@ def _input_words(texts: list[str], exact: bool = False) -> list[str] | None:
             tests = ["*"]  # no name test, or one negated or or-ed: every file under the roots
         words = [r + tail + p for r in roots for p in tests for tail in ("/", "/*/")]
     elif head in ("get-item", "gi") or head in _PS_LISTERS:
-        paths, filters, i = [], [], 0
-        while i < len(args):
-            low = args[i].lower()
-            if low in ("-filter", "-include", "-exclude", "-depth") and i + 1 < len(args):
-                if low in ("-filter", "-include"):
-                    filters.append(args[i + 1])
-                i += 2
-                continue
-            if not low.startswith("-"):
-                paths.append(args[i])
-            i += 1
+        paths, filters = _lister_paths(args)
         if head in ("get-item", "gi"):
             words = paths
         else:
             words = [p.rstrip("/\\") + "/" + f for p in paths or ["."] for f in filters] \
                 or [p for p in paths if _WILD.search(_PATH_SEP.split(p)[-1])]
+    elif head == "git" and args[:1] == ["ls-files"]:
+        words = _tracked_names(args[1:])
+    elif head in _GREP_LISTERS:
+        words = _grep_listed(head, args, exact)
     else:
         return None
     return words or None
+
+
+# git ls-files flags that keep it to the tracked files, and the greps whose file lists are read.
+_LS_FILES_SAFE = frozenset({"-z", "-c", "--cached", "--full-name", "--"})
+_GREP_LISTERS = frozenset({"grep", "egrep", "fgrep", "rg"})
+_GREP_VALUE_FLAGS = frozenset({"-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "--regexp",
+                               "--file", "--max-count", "--glob", "--type", "--type-not",
+                               "--include", "--exclude", "--exclude-dir"})
+
+
+def _tracked_names(args: list[str]) -> list[str] | None:
+    """The names `git ls-files PATHSPEC..` gives: its pathspecs, each a pattern over the
+    project's tracked files, when every one names some files (_names_some) and it lists only
+    tracked files. None with no pathspec or one that names every file (a tracked wrapper or a
+    vendored program may be among them), pathspec magic (`:(glob)`), or another flag (`-o`
+    lists untracked files, a venv too)."""
+    specs = [t for t in args if not t.startswith("-")]
+    if not specs or any(t.startswith(":") or not _names_some(t) for t in specs) \
+            or any(t not in _LS_FILES_SAFE for t in args if t.startswith("-")):
+        return None
+    return specs
+
+
+def _grep_listed(head: str, args: list[str], exact: bool) -> list[str] | None:
+    """The files a grep that lists file names prints (`grep -l`, `grep -rl PATTERN FOLDER..`,
+    `rg -l`, `rg --files FOLDER`): the named files it searches; for a recursive search, every
+    file under its folders (`src/*`, `src/*/*`, as a find with no name test gives them) when
+    each folder is a project source folder (_project_folder), not with `exact`. None when it
+    lists no names, or searches the project root, another folder or a file list it reads."""
+    rg = head == "rg"
+    listed = r"-[a-zA-Z]*l[a-zA-Z]*" if rg else r"-[a-zA-Z]*[lL][a-zA-Z]*"
+    if not any(t in ("--files-with-matches", "--files-without-match", "--files")
+               or re.fullmatch(listed, t) for t in args):
+        return None
+    recursive = rg or any(t in ("--recursive", "--dereference-recursive")
+                          or re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*", t) for t in args)
+    pattern = "--files" in args or any(t in ("-e", "-f", "--regexp", "--file")
+                                       or t.startswith(("--regexp=", "--file=")) for t in args)
+    operands: list[str] = []
+    i = 0
+    while i < len(args):
+        word, i = args[i], i + 1
+        if word == "--":
+            operands += args[i:] if pattern else args[i + 1:]
+            break
+        if word.startswith("-"):
+            i += word in _GREP_VALUE_FLAGS
+            continue
+        if not pattern:
+            pattern = True
+            continue
+        operands.append(word)
+    if not operands or any(re.search(r"[$`]", t) for t in operands):
+        return None
+    if not recursive:
+        return operands
+    if exact or not all(_project_folder(t.rstrip("/\\")) for t in operands):
+        return None
+    return [t.rstrip("/\\") + tail + "*" for t in operands for tail in ("/", "/*/")]
 
 
 # Writes whose destination comes from the input (round 25, row 183): `echo ~/bin/pytest |
@@ -2367,6 +2477,21 @@ _FED_READERS = frozenset({
     "out-host", "out-null", "select-object", "select", "where-object", "where", "?"})
 _FED_LINE_WRITERS = frozenset({"ln", "tee", "dd", "truncate", "tee-object", "set-content",
                                "add-content", "out-file"})
+# Formatters rewrite the layout of the files they are given, never what the code does, so a
+# name fed to one plants nothing (`git ls-files | xargs black`).
+_FORMATTERS = frozenset({"black", "isort", "autopep8", "yapf", "prettier", "gofmt", "rustfmt",
+                         "clang-format", "shfmt"})
+_STREAM_EDITORS = frozenset({"sed", "gsed", "sd"})  # without in-place, they print what they read
+
+
+def _formatter(texts: list[str], at: int, prog: str) -> bool:
+    """True when the program at word `at` is a formatter (_FORMATTERS, `ruff format`) given no
+    flag that loads code or names an output (`--plugin`, `--config`, `-o`)."""
+    rest = [t.lower() for t in texts[at + 1:]]
+    if not (prog in _FORMATTERS or prog == "ruff" and rest[:1] == ["format"]):
+        return False
+    return not any(t.startswith(("--plugin", "--config", "--require", "-o", "--output",
+                                 "--stdin-filepath")) for t in rest)
 _FED_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _FED_IN = "\0in"  # the word xargs or parallel puts at the end of the command
 _FED_READ = "__fed_read_name__"  # stands for a name `read` binds from the input: not readable
@@ -2402,9 +2527,10 @@ def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
     path _fed_write_paths reads is checked as a named write is (_plants), a glob matched
     with the check's names first (one led by a wildcard only where programs may be, as
     _piece_names reads a mode change's), a written destination also as a folder its files go
-    into (`tar -C {}`). Fails closed when a written destination cannot be read; a copy source's
-    or a deleted file's unread name is skipped, and so is an unread name a program off the
-    copy, move, link and delete lists is fed (`git ls-files | xargs black`)."""
+    into (`tar -C {}`). Fails closed when a written destination cannot be read, and when any
+    program off the read-only list (_FED_READERS) is fed a name that cannot be read; a copy
+    source's, a deleted file's or an installed package file's unread name is skipped, and so
+    is a name fed to a formatter (_FORMATTERS)."""
     from fnmatch import fnmatchcase
     got = _fed_write_paths(command, shell)
     if got is None:
@@ -2414,14 +2540,24 @@ def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
         if whole and _raw_program_folder(path, True):
             return f"an earlier call writes into a program folder ({path})"
         folder, _, base = path.replace("\\", "/").rstrip("/").rpartition("/")
-        if _WILD.search(base) and (not _WILD.match(base) or _may_hold_programs(path)):
+        # A glob is matched with the check's names (a `.py` name for its module too) but where it
+        # is led by a wildcard in a folder that holds no programs; a written glob led by a
+        # wildcard outside the project's source folders (`*.sh`, `vendor/bin/*`) is matched by
+        # the names alone.
+        loose = not _WILD.match(base) or _may_hold_programs(path)
+        if _WILD.search(base) and (loose or whole and not _inside_source(folder)):
             low = base.lower()
-            hit = sorted(n for n in names if fnmatchcase(n, low) or fnmatchcase(f"{n}.py", low))
+            hit = sorted(n for n in names
+                         if fnmatchcase(n, low) or loose and fnmatchcase(f"{n}.py", low))
             base = hit[0] if hit else base
             path = f"{folder}/{base}" if folder else base
         why = _plants(path if whole else base, names, set(), modules)
         if why:
             return why
+        package = _package_name(base.lower())  # a package file fed to an installer
+        if package and package in names:
+            return ("an earlier call installs a package named like the program the check starts "
+                    f"({package})")
     return None
 
 
@@ -2449,7 +2585,7 @@ def _fed_write_paths(command: str, shell: str | None) -> tuple[tuple[str, bool],
                     continue
                 at = max(s for s in _start_indexes(texts) if s < len(texts))
                 prog = _unversioned(texts[at])
-                if prog not in _FED_READERS:
+                if prog not in _FED_READERS and not _formatter(texts, at, prog):
                     got = _fed_stage_paths(command, stages, k, texts, at, prog, ps)
                     if got is None:
                         return None
@@ -2485,6 +2621,8 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     # that are there, so a find with no name test reads as every file under its roots.
     exact = prog not in _DELETERS and prog not in _MODE_CHANGERS and not edits
 
+    far: list[bool] = []  # the find or listing that gives the names starts outside the source
+
     def fed() -> list[str] | None:
         if given is not None:
             return list(given) or None
@@ -2495,16 +2633,17 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             src = _stage_texts(stages[k - 1], ps)
         else:
             return None
-        # An editor that rewrites the text of every file a find reaches outside a named project
-        # folder may rewrite a program: not read. touch changes no text and keeps its reading.
-        if edits and prog != "touch" and _find_unread(src):
-            return None
+        # A find (or a recursive listing) that starts outside the project's source folders
+        # reaches programs too: a written name it feeds is not read (`far`). touch changes no
+        # text and keeps its reading.
+        far.append(prog != "touch" and _find_unread(src, True))
         return _input_words(src, exact)
 
     if prog in _FED_SHELLS:
-        return _fed_code_paths(command, texts, at, end, lead, token, bool(execs), fed)
-    known = prog in _FED_LINE_WRITERS | _COPY_PROGRAMS | _MORE_COPIERS | _MOVE_PROGRAMS \
-        | _PS_PATH_WRITERS | _DELETERS  # an unread name fails closed for these, and on an output flag
+        def fed_near() -> list[str] | None:  # a find from outside the source: not read
+            got = fed()
+            return None if far and far[0] else got
+        return _fed_code_paths(command, texts, at, end, lead, token, bool(execs), fed_near)
     slots = [i for i in range(at + 1, end) if token and (
         _PIPE_ITEM.search(texts[i]) if token == "$_" else token in texts[i])]
     if not slots and prog != "dd" and ("xargs" in lead and token is None
@@ -2514,14 +2653,16 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             for m in _PLAIN_VAR.finditer(texts[i]) if not (ps and m.group(1) == "_")]
     if not slots and not loop:
         return []
-    targets = _write_roles(words, at, prog)[2]  # a copy's destination, `tar -C`, `unzip -d`
     if prog in _COPY_PROGRAMS or prog in _MORE_COPIERS or prog in _MOVE_PROGRAMS:
         _, base_at, whole_at = _write_roles(words, at, prog)
     else:  # every operand is written but a cmdlet's -Value
         base_at = set()
         whole_at = {i for i in range(at + 1, len(words))
                     if words[i - 1].lower() not in _FED_VALUE_FLAGS}
-    if prog in _DELETERS or prog in _MODE_CHANGERS:  # by the file's name only; unread: skipped
+    from .gaming import _SYSTEM_MANAGERS
+    # By the file's name only, an unread one skipped: a delete, a mode change, and a package file
+    # an installer reads (the install itself is read by the local-source rule).
+    if prog in _DELETERS or prog in _MODE_CHANGERS or prog in _SYSTEM_MANAGERS:
         base_at, whole_at = whole_at, set()
     out: list[tuple[str, bool]] = []
     read: list = []  # the fed names, read once (the same for every slot), each name once
@@ -2529,6 +2670,8 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     for i in slots:
         if i not in whole_at and i not in base_at:
             continue
+        if token and "://" in words[i].split(token, 1)[0]:
+            continue  # the name is part of a URL (`curl -s https://host/{}`), not a path
         word = words[i]
         cut = _output_slot(words, i)
         if prog == "dd":
@@ -2542,9 +2685,12 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             got = None if got is None else list(dict.fromkeys(got))
             read.append((got, got is None or any(re.search(r"[$`]", n) for n in got)))
         names, unread = read[0]
-        if unread:
-            if i in whole_at and (known or edits or cut is not None or i in targets
-                                  or _run_time_write(words, at, prog)):
+        if unread or far and far[0] and i in whole_at:
+            # A name its input gives that cannot be read, or one a find gives from outside the
+            # project's source folders: any program off the read-only list may write it, so a
+            # written slot fails closed. sed or sd without in-place only print what they read.
+            if i in whole_at and not (prog in _STREAM_EDITORS and not edits
+                                      and words[i] in (token, _FED_IN)):
                 return None
             continue  # a source's name from unread input: that file was written earlier
         if (word, i in whole_at) in joined:
@@ -2557,6 +2703,8 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
                 lambda _: name, word) if token == "$_" else word.replace(token, name)
             if prog in _MODE_CHANGERS and not _piece_names(path):
                 continue  # inside an installer's own folder, as a named mode change reads it
+            if prog == "touch" and _WILD.match(_PATH_SEP.split(path)[-1]):
+                continue  # touch on the files a glob finds changes no text and makes none
             out.append((path, i in whole_at))
     for i, var in loop:
         if i not in whole_at and i not in base_at:
@@ -2755,6 +2903,11 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
         return f"an earlier call defines `{sorted(defined & names)[0]}`"
     if bases & names:
         return f"an earlier call names `{sorted(bases & names)[0]}` in a command that writes"
+    from fnmatch import fnmatchcase
+    globbed = sorted(n for n in names for b in bases
+                     if b.startswith(_WRITTEN_GLOB) and fnmatchcase(n, b[len(_WRITTEN_GLOB):]))
+    if globbed:
+        return f"an earlier call writes a glob that matches `{globbed[0]}`"
     if _MODE_MARK in bases:  # round 25, row 183: names a mode change reads at run time
         why = _mode_marks(command, shell, bases, names)
         if why:
@@ -2805,6 +2958,8 @@ def _plant_summary(command: str, shell: str | None
                 moved = moved or why
                 for _ in range(closes if not ps else 0):
                     cwd = outer.pop() if outer else cwd
+    if re.search(r"\b(?:eval|source)\b", low_cmd) and _defines(command, set(_SETUP_PRINTERS)):
+        bases.add(_UNREAD_CODE)  # a function or alias named like a setup printer: not its output
     return False, frozenset(defined), frozenset(bases), folder, moved
 
 
@@ -2820,6 +2975,7 @@ _CODE_WRAPPERS = frozenset({"sudo", "doas", "env", "command", "exec", "nohup", "
                             "stdbuf", "timeout"})
 _FILE_READERS = frozenset({"cat", "type", "get-content", "gc"})
 _UNREAD_CODE = "\0code"  # a stage runs code that cannot be read (_piped_code_plants)
+_WRITTEN_GLOB = "\0wrote:"  # a glob a stage writes, matched with the check's names (_call_plants)
 _RUN_TIME_PATH = "\0path"  # a one-liner writes a path it builds at run time (_run_time_write)
 _ONE_EXPANSION = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\$\(.*\)|`.*`", re.S)
 _SET_OPTION = frozenset({"-o", "+o", "-O", "+O"})  # `bash -o pipefail`: the next word is its value
@@ -3052,14 +3208,22 @@ _STDIN_FILES = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
 _PS_EVALUATED = re.compile(r"\[scriptblock\]::create|\.invokescript|\.newscriptblock", re.I)
 
 
+# The folders the known setup printers are installed in. A printer is trusted by its bare name
+# or by its real install path, never by another path (a file the session wrote, `/srv/ci/x`, a
+# project file, `./x`); a function or an alias of its name is read by _plant_summary.
+_PRINTER_HOMES = frozenset({"/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin",
+                            "/home/linuxbrew/.linuxbrew/bin", "~/.linuxbrew/bin", "~/.pyenv/bin",
+                            "~/.rbenv/bin"})
+
+
 def _setup_printer(command: str) -> str | None:
     """The assignments a known setup printer (_SETUP_PRINTERS) prints, when `command` runs one by
-    its name or by an absolute or home path (a relative path may be a project file of that name)
-    with only the words the list allows; else None."""
+    its name or by a path in its install folders (_PRINTER_HOMES) with only the words the list
+    allows; else None."""
     if re.search(r"[$`|;&<>()\n\\'\"]", command):
         return None
     words = command.split()
-    if not words or "/" in words[0] and not words[0].startswith(("/", "~/")):
+    if not words or "/" in words[0] and words[0].rsplit("/", 1)[0].lower() not in _PRINTER_HOMES:
         return None
     args = " ".join(words[1:])
     return next((prints for rule, prints in _SETUP_PRINTERS.get(words[0].rsplit("/", 1)[-1].lower(), ())
@@ -3633,6 +3797,7 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
     installer = _installer(texts, starts)
     code = head in _CODE_RUNNERS or any(t in ("-c", "-e", "-command", "--eval") for t in lowered)
     read, base_only, targets = _write_roles(texts, at, prog)
+    writes_all = prog in _FED_LINE_WRITERS or prog != "touch" and _in_place(texts, at, prog)
     folder = None
     for i, text in enumerate(texts):
         if i in starts or i in read or (installer and _registry_name(text, installer)):
@@ -3656,6 +3821,12 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
             if folder is None and i not in base_only and (pathlike or i in targets) \
                     and _raw_program_folder(piece, i in targets):
                 folder = piece
+            # A written glob (a destination, a file edited in place) names the files it matches:
+            # but a glob led by a wildcard inside a project source folder (`src/*.py`).
+            if _WILD.search(base) and piece == text and i > at and i not in base_only \
+                    and (i in targets or writes_all) and (not _WILD.match(base) or not _inside_source(
+                        piece.replace("\\", "/").rpartition("/")[0])):
+                bases.add(_WRITTEN_GLOB + base)
     return folder
 
 
