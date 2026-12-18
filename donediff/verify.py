@@ -5902,10 +5902,13 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
                    for p in readings)
 
 
-# A command that makes a link (ln, mklink, a link by cp, New-Item -ItemType SymbolicLink/Junction/
-# HardLink): after it, a path outside the folder may lead back into it.
-_MAKES_LINK = re.compile(r"(?<![\w.-])(?:ln|mklink)(?:\.exe)?(?=\s)|-itemtype\s+['\"]?(?:symboliclink|junction"
-                         r"|hardlink)|(?<![\w.-])cp\s+(?:-\S+\s+)*?(?:-[a-z]*[sl][a-z]*|--(?:symbolic-)?link)(?=\s)")
+# A command that may make a path alias: after it, a path outside the folder may lead back into it.
+# Turned round from a list of link spellings: any word holding `link` (ln's kin, mklink, symlink,
+# hardlink, --link-dest, os.symlink, CreateSymbolicLink), a junction, a drive mapped onto a folder
+# (subst, New-PSDrive, net use), a mount or bindfs, fsutil, and cp's short link flags.
+_MAKES_LINK = re.compile(r"link|junction|new-psdrive|(?<![\w.-])net(?:\.exe)?\s+use\b"
+                         r"|(?<![\w.-])(?:ln|subst|mount|bindfs|fsutil)(?:\.exe)?(?=\s)"
+                         r"|(?<![\w.-])cp\s+(?:-\S+\s+)*?-[a-z]*[sl][a-z]*(?=\s)")
 
 
 def _makes_link(command: str | None) -> bool:
