@@ -206,8 +206,8 @@ def test_long_inputs_stay_linear():
 # A `#` right after a close. Bash: after a subshell's `)` it starts a comment (`)` is an operator);
 # a `}` or `]]` glued to it is no longer the group's close, so the group never closes and nothing
 # on the line runs; after `$(..)` the word goes on and the step after it runs. The Bash reading
-# keeps the text after such a `#` and marks it, so a check after it is capped and a write after it
-# is still read. PowerShell: a `)` or `}` that closes a group, a subexpression or a block that
+# keeps the text after such a `#` (marked after `)` or `}`): a check after it is no proof and a
+# write after it is still read. PowerShell: a `)` or `}` that closes a group, a subexpression or a block that
 # started a word ends the token, in command and in expression mode, so the `#` after it starts a
 # comment; `]` ends a token only in expression mode (`[a]#` in an argument is one word).
 UNVERIFIED = ("UNVERIFIED", [], 25)
@@ -230,7 +230,8 @@ CLOSE_CASES = [
      [PSOK, ps("& { Write-Output 'a' }#; " + SET, "a")], VERIFIED),
     ("ps block close then hash, expression mode",
      [PSOK, ps("$b = { Write-Output 'a' }#; " + SET, "")], VERIFIED),
-    ("ps type close then hash, expression mode", [PSOK, ps("$v = [int]#; " + SET, "")], VERIFIED),
+    # The split drops the write after `[int]#` (below), but a write reader still reads it: the safe side.
+    ("ps type close then hash, expression mode", [PSOK, ps("$v = [int]#; " + SET, "")], STALE),
     ("ps bracket close then hash, command mode",
      [PSOK, ps("Write-Output [a]#; " + SET, "[a]#")], STALE),
 ]
@@ -247,7 +248,8 @@ BASH_CLOSE_SPLITS = [
     ("subshell close and a blank", "(echo a)# ; x", [["(echo a)#"], ["x"]], [[8], [0]]),
     ("group close", "{ echo a; }#; x", [["{ echo a"], ["}#"], ["x"]], [[-1], [1], [0]]),
     ("substitution close", "echo $(echo a)#; x", [["echo $(echo a)#"], ["x"]], [[14], [0]]),
-    ("double bracket close", "[[ -n a ]]#; x", [["[[ -n a ]]#"], ["x"]], [[10], [0]]),
+    # `]]#` is a plain word, unmarked; the check after it reads UNVERIFIED all the same (above).
+    ("double bracket close", "[[ -n a ]]#; x", [["[[ -n a ]]#"], ["x"]], [[-1], [-1]]),
 ]
 
 
