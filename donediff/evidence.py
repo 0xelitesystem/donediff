@@ -14,7 +14,8 @@ import re
 
 from .models import ClaimType
 from .shell import (
-    QuotedParts, command_words, normalize_stage, program, readings, split_statements, wrapper_inner,
+    QuotedParts, command_words, normalize_stage, program, readings, split_statements, ungrouped,
+    wrapper_inner,
 )
 
 COMMAND_EVIDENCE: dict[ClaimType, re.Pattern] = {
@@ -2750,21 +2751,64 @@ def _more_npm_keys(rest: str) -> list[tuple[str, str | None]]:
     return found
 
 
-# A word that starts PowerShell: in a call bash runs, only such a call can reach the env drive.
-_PS_LAUNCH = re.compile(r"(?<![\w.-])(?:pwsh|powershell)(?:\.exe)?(?![\w-])", re.IGNORECASE)
+# A word that names PowerShell anywhere in it, in any case: pwsh, pwsh7, pwsh-preview, pwsh.exe,
+# PowerShell_ISE, /opt/microsoft/powershell/7/pwsh.
+_PS_NAME = re.compile(r"pwsh|powershell", re.IGNORECASE)
 # One bash word, quotes and escapes kept.
 _BASH_RAW_WORD = re.compile(r"""(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"\\])+""", re.S)
+# Outside single quotes: a part of a word that runs code where it stands (a command or process
+# substitution, a backquote).
+_RUNS_CODE = re.compile(r"\$\(|`|[<>]\(")
+_SINGLE_QUOTED = re.compile(r"'[^']*'")
+# Programs that start no other program from the words of the call, known by their bare names (a
+# path may name any file). In a call bash runs, a stage that starts one of these starts no
+# PowerShell; every other program may: a shell, a wrapper (env, exec, nohup, sudo, xargs), a
+# script, a renamed program, a pattern, a name bash expands.
+_NO_SHELL_HEADS = frozenset({
+    "echo", "printf", "cat", "grep", "egrep", "fgrep", "ls", "cd", "pwd", "pushd", "popd", "mkdir",
+    "touch", "rm", "rmdir", "cp", "mv", "ln", "chmod", "head", "tail", "wc", "cut", "tr", "diff",
+    "cmp", "stat", "basename", "dirname", "realpath", "readlink", "export", "unset", "true",
+    "false", "test", "[", "[[", "sleep", "date", "tee", "du", "df", "which", "type", "set", "git",
+})
+# git is known only with one of these subcommands right after it: they record or read and run
+# nothing the call names. An option in front (`-c alias.x=!..`) may run any program.
+_GIT_NO_SHELL = frozenset({"add", "commit", "status", "log", "diff", "show", "branch", "tag", "init",
+                           "rev-parse", "ls-files", "restore", "switch", "checkout", "mv", "rm",
+                           "blame"})
+
+
+def _stage_may_start_shell(stage: str) -> bool:
+    """In a call bash runs: True unless the stage starts a program known to start no other
+    (_NO_SHELL_HEADS, by its bare name, read as bash reads it), no word of it runs code
+    (_RUNS_CODE) and no word names PowerShell anywhere in it (_PS_NAME). A variable as the
+    command word may start anything; one in an argument of a known program starts nothing."""
+    words = _BASH_RAW_WORD.findall(ungrouped(stage)[0])
+    for word in words:
+        text = _read_text(word, _BASH_PART)
+        if _RUNS_CODE.search(_SINGLE_QUOTED.sub("", word)) \
+                or _PS_NAME.search(word if text is None else text):
+            return True
+    i = 0
+    while i < len(words) and (words[i] in _FLOW_SAFE or _ASSIGNMENT_WORD.match(words[i])):
+        i += 1
+    if i == len(words):
+        return False  # assignments or a closing word only
+    head = _read_text(words[i], _BASH_PART)
+    if head is None or "/" in head or "\\" in head:
+        return True
+    name = head.lower().removesuffix(".exe")
+    if name == "git":
+        sub = _read_text(words[i + 1], _BASH_PART) if i + 1 < len(words) else None
+        return sub not in _GIT_NO_SHELL
+    return name not in _NO_SHELL_HEADS
 
 
 def _may_start_powershell(command: str) -> bool:
-    """In a call bash runs: a word, read as bash reads it (quotes and escapes gone), names
-    pwsh or powershell, or a word cannot be read (`$`, a backquote, an open quote), so the
-    program it starts is not known."""
-    for word in _BASH_RAW_WORD.findall(command):
-        text = _read_text(word, _BASH_PART)
-        if text is None or _PS_LAUNCH.search(text):
-            return True
-    return False
+    """In a call bash runs: some stage may start PowerShell (_stage_may_start_shell). The call is
+    split by bash's own rules, so a comment is no part of any stage: a name or a PowerShell line
+    after `#` starts nothing."""
+    return any(_stage_may_start_shell(stage) for st in split_statements(command, "bash")
+               for stage in st.stages if stage)
 
 
 def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, str | None]]:
@@ -2776,23 +2820,28 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
     [Environment]::SetEnvironmentVariable. _HIDDEN_EXPORT when the name cannot be read.
     In a call bash runs, the env drive is read only when the call may start PowerShell
     (_may_start_powershell): bash itself has no env drive, so `grep "env:" ci.yml` or a commit
-    message holding `env:` sets nothing."""
+    message holding `env:` sets nothing. That holds for every PowerShell form, `$env:NAME = v` in
+    a bash comment too. A printer piped into a stage that may start a shell feeds it code, so in
+    a bash call its words are read whatever the printer."""
     drive = shell != "bash" or _may_start_powershell(command)
     found: list[tuple[str, str | None]] = [
         (m.group(1).lower(), _read_text(m.group(2), _PS_PART)
          if m.group(2) and _PS_VALUE_END.match(command, m.end()) else None)
-        for m in _PS_ENV_ASSIGN.finditer(command)]
+        for m in _PS_ENV_ASSIGN.finditer(command)] if drive else []
     for st in split_statements(command, "powershell") if drive else ():
-        for stage in st.stages:
+        fed = [False] * len(st.stages)  # a later stage of the pipeline may start a shell
+        if shell == "bash":
+            for j in range(len(st.stages) - 2, -1, -1):
+                fed[j] = fed[j + 1] or _stage_may_start_shell(st.stages[j + 1] or "")
+        for j, stage in enumerate(st.stages):
             words = _PS_RAW_WORD.findall(stage or "")
             texts = [_read_text(w, _PS_PART) or w for w in words]
             while len(texts) > 2 and texts[0].startswith("$") and texts[1] == "=":
                 texts = texts[2:]  # `$null = New-Item ...`, `$r = Set-Item ...`: the command runs
             head = texts[0].lower().lstrip("&") if texts else ""
             # PowerShell runs nothing from a bare `$x args`; bash starts the program `$x` holds.
-            if not head or (head.startswith("$") and shell != "bash") or head in _PS_SAFE \
-                    or head in _PS_ENV_READERS \
-                    or _PS_GET.fullmatch(head):
+            if not head or (head.startswith("$") and shell != "bash") or not fed[j] and (
+                    head in _PS_SAFE or head in _PS_ENV_READERS or _PS_GET.fullmatch(head)):
                 continue
             paths = [(i, m) for i, t in enumerate(texts[1:], 1)
                      for m in [_PS_ENV_PATH.search(" " + t)] if m]
@@ -2816,7 +2865,7 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
         # `$p = @{Path='Env:'; Name='A'}; New-Item @p`: the parameters come from a table the
         # command does not show, and the env drive is named in the call: names not read.
         found.append((_HIDDEN_EXPORT, None))
-    if "setenvironmentvariable" in lowered:
+    if drive and "setenvironmentvariable" in lowered:
         named = {m.group(2).lower(): m.group(4) for m in _PS_SET_ENV_VALUE.finditer(command)}
         for match in _PS_SET_ENV_CALL.finditer(command):
             name = match.group(2).lower() if match.group(1) and match.group(2) else None
