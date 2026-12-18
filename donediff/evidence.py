@@ -108,7 +108,7 @@ CHECK_TYPES = frozenset({
 # Both patterns begin a line with blanks, then `=` and blanks only when an `=` is there: blanks, any
 # `=`, blanks again split one long line of blanks every way before it failed (square time).
 _RUNNER_ERROR_LINE = (
-    r"^[ \t]*(?:=+[ \t]*)?(?:\d+ \w+, )*[1-9]\d* errors?(?:, \d+ \w+)* in \d+(?:\.\d+)?s\b"
+    r"^[ \t]*(?:=+[ \t]*)?(?:\d+ \w+, )*[1-9]\d* errors?(?:, \d+ \w+)* in \d+(?:\.\d+)? ?s(?:econds)?\b"
     r"|^!{3,} .* !{3,}[ \t]*$"
     r"|^[_ ]*ERROR collecting\b|^=+ ERRORS =+[ \t]*$"
     r"|^[ \t]*Errors[ \t]+[1-9]\d* errors?\b"
@@ -136,8 +136,15 @@ _RUNNER_FAILED_LINE = (
     r"|^\d+% tests passed, [1-9]\d* tests? failed out of \d+"
     r"|^[ \t]*[1-9]\d* tests? failed[ \t\r]*$"
     r"|^[^\w\n]*Test run with \d+ tests? failed after\b"
+    # Counts in brackets after a leading count (cucumber "5 scenarios (1 failed,
+    # 4 passed)"); a count before the failed one is never a failed word, so the
+    # line splits one way only.
+    r"|^[ \t]*\d+ \w+ \((?:\d+ (?!fail)\w+(?:,| \|) )*[1-9]\d* (?:failed|failing|failures?)"
+    r"(?:(?:,| \|) \d+ \w+)*\)[ \t]*$"
+    r"|^[ \t]*(?:\d+ \w+ passed, )+[1-9]\d* failed(?:, \d+ \w+)*[ \t]*$"  # behave
+    r"|^#[ \t]+failed [1-9]\d* of \d+ tests?\b"  # tap
 )
-FAILURE_IN_OUTPUT = re.compile(
+_FAILURE_MARKERS = re.compile(
     r"(?-i:" + _RUNNER_FAILED_LINE + r")"
     r"|(?-i:\bFAILED\b)|(?<!\d[ \t])\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
     r"|test result: FAILED"
@@ -146,6 +153,58 @@ FAILURE_IN_OUTPUT = re.compile(
     r"|(?-i:" + _RUNNER_ERROR_LINE + r")",
     re.IGNORECASE | re.MULTILINE,
 )
+
+# A runner's summary line is the same line wherever the runner's text sits on
+# it. Workspace runners put a prefix before each line they pass on (pnpm
+# "packages/api test: ", turbo "@scope/pkg:test: ", lerna "@scope/pkg: ", yarn
+# "[@scope/pkg]: ", concurrently "[1] ", a compose "api-1  | "), a CI log puts a
+# timestamp there, a terminal colours the counts and ends a progress line with
+# a carriage return. The markers are read on the output as it is, then on a
+# view of it with colour codes gone, a carriage return read as a line end and
+# such a prefix read past at each line start. The shapes stay whole-line, so
+# prose after a prefix stays prose. A colon part of a label starts with a
+# letter: a file:line location ("a_test.go:12: ") is no label.
+_COLOUR_CODE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_LINE_PREFIX = re.compile(
+    r"[ \t]*(?:"
+    r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?[ \t]+"  # ISO time
+    r"|\d\d?:\d\d:\d\d(?:[.,]\d+)?[ \t]+"                                            # clock time
+    r"|\[[^\]\n]{1,100}\]:?[ \t]*"                                                   # [1] [pkg]:
+    r"|[@\w][\w@./+-]*(?::[A-Za-z][\w.+-]*)*(?: [A-Za-z][\w:.+-]*)?:[ \t]+"           # pkg test:
+    r"|[\w.@/-]+[ \t]*\|[ \t]+"                                                      # api-1  |
+    r")")
+_PREFIX_PARTS = 4  # a timestamp, a label and a package prefix in a row, with room for one more
+
+
+def _runner_view(output: str) -> str:
+    """The output with colour codes gone and a carriage return read as a line
+    end; each line comes once as it is and once more after each prefix part
+    above, so a runner word that looks like a label ("Tests:") is read both
+    ways."""
+    view = []
+    for line in _COLOUR_CODE.sub("", output).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        view.append(line)
+        start = 0
+        for _ in range(_PREFIX_PARTS):
+            found = _LINE_PREFIX.match(line, start)
+            if not found or found.end() == start:
+                break
+            start = found.end()
+            view.append(line[start:])
+    return "\n".join(view)
+
+
+class _FailureInOutput:
+    """A failure marker in the output as it is, or in its runner view: the
+    view only adds, so every line read as a failure before still is."""
+
+    __slots__ = ()
+
+    def search(self, output: str) -> re.Match[str] | None:
+        return _FAILURE_MARKERS.search(output) or _FAILURE_MARKERS.search(_runner_view(output))
+
+
+FAILURE_IN_OUTPUT = _FailureInOutput()
 
 # A positive pass marker: what a passing run prints, framework by
 # framework. A run whose exit code a pipe hid backs a claim only when its
