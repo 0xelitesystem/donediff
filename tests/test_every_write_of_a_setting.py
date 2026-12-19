@@ -136,7 +136,8 @@ CASES = [
     ("maven arguments that skip the tests", [sh("export MAVEN_ARGS=-DskipTests"), MVN_OK], U17),
     ("control maven options for memory only", [sh("export MAVEN_OPTS=-Xmx2g"), MVN_OK], V100),
     ("a build property before dotnet test", [sh("export NoBuild=true"), DOT], U17),
-    ("the build property in upper case before dotnet test", [sh("export NOBUILD=true"), DOT], U25),
+    # off the short list of ordinary names, exported for later calls: the setup signal
+    ("the build property in upper case before dotnet test", [sh("export NOBUILD=true"), DOT], U17),
     ("PowerShell build property before dotnet test", [ps("$env:NoBuild = 'true'"), PSDOT], U17),
     ("an ordinary name before dotnet test (the build reads every variable)",
      [sh("export DATABASE_URL=postgres://localhost/app_test"), DOT], U25),
