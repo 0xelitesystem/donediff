@@ -149,7 +149,7 @@ _FAILURE_MARKERS = re.compile(
     r"(?-i:" + _RUNNER_FAILED_LINE + r")"
     r"|(?-i:\bFAILED\b)|(?<!\d[ \t])\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
     r"|test result: FAILED"
-    r"|^\S*\s*fail\s+[1-9]\d*\s*$"
+    r"|^\S*[ \t]*fail\s+[1-9]\d*\s*$"
     r"|(?-i:^(?:--- )?FAIL(?::|\s|$))"
     r"|(?-i:" + _RUNNER_ERROR_LINE + r")",
     re.IGNORECASE | re.MULTILINE,
@@ -252,7 +252,7 @@ FAILURE_IN_OUTPUT = _FailureInOutput()
 # output shows one of these (and no failure marker).
 PASS_IN_OUTPUT = re.compile(
     r"\b[1-9]\d*\s+(?:passed|passing)\b"                 # pytest, jest, vitest, mocha
-    r"|^\S*\s*fail\s+0\s*$"                              # node --test, TAP: "# fail 0"
+    r"|^\S*[ \t]*fail\s+0\s*$"                            # node --test, TAP: "# fail 0"
     r"|test result: ok\b"                                # cargo test
     r"|^OK(?:\s+\(.*\))?\s*$"                            # unittest, phpunit
     r"|^ok\s+\S+|^PASS\s*$"                              # go test
@@ -260,7 +260,7 @@ PASS_IN_OUTPUT = re.compile(
     r"|\bAll checks passed\b|\bSuccess: no issues found\b"  # ruff, mypy
     r"|\bFound 0 errors\b|\b0 errors?, 0 warnings?\b"    # tsc, pyright
     r"|\bBUILD SUCCESS(?:FUL)?\b|\bBuild succeeded\b|\bbuilt in \d"
-    r"|\bcompiled successfully\b|\bSuccessfully built\b|^\s*Finished\b",
+    r"|\bcompiled successfully\b|\bSuccessfully built\b|^[ \t]*Finished\b",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -269,7 +269,7 @@ PASS_IN_OUTPUT = re.compile(
 # unittest ("Ran N tests").
 _PASSED_COUNT = re.compile(
     r"\b(\d+)\s+(?:passed|passing)\b"
-    r"|^\S*\s*pass\s+(\d+)\s*$"
+    r"|^\S*[ \t]*pass\s+(\d+)\s*$"
     r"|^Ran\s+(\d+)\s+tests?\b",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -317,7 +317,7 @@ _RAN_NOTHING = re.compile(
     # dotnet test with a filter that matches nothing; pytest when
     # every test was deselected (the summary line starts with the count).
     r"|\bNo test matches the given testcase filter\b|\bdeselecting all items\b"
-    r"|^[=\s]*\d+ deselected\b",
+    r"|^[= \t]*\d+ deselected\b",
     re.IGNORECASE | re.MULTILINE)
 _GO_OK_LINE = re.compile(r"^ok\s+\S+.*$", re.MULTILINE)
 # Maven Surefire and JUnit: "Tests run: N, Failures: ...".
