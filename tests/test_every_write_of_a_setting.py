@@ -117,8 +117,10 @@ CASES = [
     ("npm config set, a flag before the keys", [sh("npm config set --location=project " + LPD + PRELOAD), JOK], U17),
     ("pnpm config set, two keys", [sh("pnpm config set " + LPD + PRELOAD), JOK], U17),
     ("control npm config set, the inert key alone", [sh("npm config set legacy-peer-deps true"), JOK], V92),
+    # One setup signal per call that sets the key, as every call's signal counts.
     ("control the inert key in two calls",
-     [sh("npm config set legacy-peer-deps=true"), sh("npm config set legacy-peer-deps false"), JOK], V92),
+     [sh("npm config set legacy-peer-deps=true"), sh("npm config set legacy-peer-deps false"), JOK],
+     ("VERIFIED", [SETUP, SETUP], 92)),
 
     # An inert name is inert only for its inert values.
     ("go module mode off", [sh("export GO111MODULE=off"), GOT], U17),
