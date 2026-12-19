@@ -10,6 +10,7 @@ the directory part of the program path.
 from __future__ import annotations
 
 import bisect
+import functools
 import re
 
 from .models import ClaimType
@@ -2942,6 +2943,19 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
 
 def variable_sets(command: str, shell: str | None = None, before: frozenset[str] = frozenset(),
                   _depth: int = 0) -> list[tuple[str, str | None]]:
+    """_read_variable_sets, read once per distinct input: the session's readers ask it of the same
+    call several times, and each reading splits the whole call."""
+    return list(_variable_sets_once(command, shell, frozenset(before), _depth))
+
+
+@functools.lru_cache(maxsize=1024)
+def _variable_sets_once(command: str, shell: str | None, before: frozenset[str],
+                        _depth: int) -> tuple[tuple[str, str | None], ...]:
+    return tuple(_read_variable_sets(command, shell, before, _depth))
+
+
+def _read_variable_sets(command: str, shell: str | None = None, before: frozenset[str] = frozenset(),
+                        _depth: int = 0) -> list[tuple[str, str | None]]:
     """Every variable `command` may set for later calls, in order: (the lower-case name, its
     value, or None when the value cannot be read), with the marks above as names. Read in both
     shells when the shell is not known. `before`: export_state of the calls before it (after
