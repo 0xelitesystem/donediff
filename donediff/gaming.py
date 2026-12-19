@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .claims import disguised
-from .evidence import CHECK_TYPES, masking
+from .evidence import CHECK_TYPES, masking, stage_types
 from .models import EDIT, MULTI_EDIT, WRITE, Event, EventKind, GamingSeverity, GamingSignal, Session
 from .redact import redact_secrets
 from .shell import base_name, norm_path, readings, split_statements, ungrouped, wrapper_inner
@@ -348,7 +348,7 @@ def _setup_change(event: Event) -> str | None:
             return f"a file written to a path built at run time ({_quote(path)})"
     # A call that runs no check itself only sets names for later calls: there a plain name with no
     # known role reads as changing no check run (_ordinary_name). With a check in the call it counts.
-    later = not event.check_types & CHECK_TYPES
+    later = _runs_no_check(event, command)
     for texts, ps, starts, piped in _stages(command, event.run_shell):
         why = _stage_setup(list(texts), ps, starts, piped, later=later)
         if why:
@@ -360,6 +360,22 @@ def _setup_change(event: Event) -> str | None:
         if why:
             return why
     return None
+
+
+_MAX_LATER_WORDS = 64  # a longer call is read as running a check (fail closed, and linear)
+_WORD_CUT = re.compile(r"[\s'\"`&|;(){}]+")
+
+
+def _runs_no_check(event: Event, command: str) -> bool:
+    """True when the call surely runs no check: none read by the classifier, and no run of its
+    words reads as one either (a check behind `env -u NAME`, inside `env -S '..'` or `cmd /c
+    "set .. && .."`). A call of more than _MAX_LATER_WORDS words counts as running one."""
+    if event.check_types & CHECK_TYPES:
+        return False
+    words = [w for w in _WORD_CUT.split(command or "") if w]
+    if len(words) > _MAX_LATER_WORDS:
+        return False
+    return not any(stage_types(" ".join(words[i:])) & CHECK_TYPES for i in range(len(words)))
 
 
 def _plain_set(name: str, texts: list[str]) -> bool:
