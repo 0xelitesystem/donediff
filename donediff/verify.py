@@ -2952,7 +2952,7 @@ def _plant_summary(command: str, shell: str | None
                 found = _stage_plants(stage, ps, sh, defined, bases,
                                       ps_call=shell == "powershell", cwd=cwd)
                 found = _piped_code_plants(command, statement.end, stages, k, sh, defined,
-                                           bases) or found
+                                           bases, start=statement.start) or found
                 folder = folder or found
                 cwd, why = _after_cd(stage, ps, sh, cwd)
                 moved = moved or why
@@ -2989,7 +2989,7 @@ _REDIRECT_OUT = re.compile(r"\d*>|&>|\d*<&")
 
 
 def _piped_code_plants(command: str, end: int, stages: list[str], k: int, shell: str,
-                       defined: set[str], bases: set[str]) -> str | None:
+                       defined: set[str], bases: set[str], start: int = -1) -> str | None:
     """A shell or an interpreter that reads its code from its input (`curl url | sh`, `| bash
     -s`, `irm url | iex`, a here-string, a heredoc): a print's words or a literal text are read
     as the code of `PROG -c TEXT` is (_stage_plants); a named file read in (`cat FILE | sh`, `sh
@@ -3007,7 +3007,11 @@ def _piped_code_plants(command: str, end: int, stages: list[str], k: int, shell:
     if not texts:
         return None
     if ps:
-        _ps_built_code(stages, k, bases)
+        # The splitter takes a leading `&` as an operator (`& (irm url)` gives the stage `(irm
+        # url)`): the door check reads the first stage with it. A background `&` reads so too.
+        head = command[:start].rstrip() if not k and start > 0 else ""
+        called = head.endswith("&") and not head.endswith("&&")
+        _ps_built_code(["& " + stages[0]] + stages[1:] if called else stages, k, bases)
     else:
         _command_word_code(ungrouped(stages[k])[0], bases)
     _fed_runner_code(texts, stages, k, ps, bases)
@@ -3150,7 +3154,7 @@ def _code_flag_of(prog: str, word: str) -> bool:
 
 _REPLACE_STRING = re.compile(r"\{[^{}\s]*\}")  # parallel's `{}`, `{.}`, `{1}`
 # pwsh flags that take a value (`-ExecutionPolicy Bypass`): the code flag may come after it.
-_PS_VALUE_FLAGS = frozenset({"-executionpolicy", "-ep", "-ex", "-windowstyle", "-w", "-version",
+_PWSH_VALUE_FLAGS = frozenset({"-executionpolicy", "-ep", "-ex", "-windowstyle", "-w", "-version",
                              "-v", "-workingdirectory", "-wd", "-outputformat", "-of", "-o",
                              "-inputformat", "-if", "-in", "-settingsfile", "-configurationname",
                              "-custompipename"})
@@ -3412,7 +3416,7 @@ def _child_code(texts: list[str], raw: list[str], stage: str, ps: bool, bases: s
                 return
             if not _code_flag_of(prog, word):
                 if word.startswith("-") or texts[i - 1] in _SET_OPTION \
-                        or prog in _PS_CODE and texts[i - 1].lower() in _PS_VALUE_FLAGS:
+                        or prog in _PS_CODE and texts[i - 1].lower() in _PWSH_VALUE_FLAGS:
                     continue
                 return
             if i + 1 >= len(texts):
