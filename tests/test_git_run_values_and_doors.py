@@ -28,7 +28,7 @@ STALE = (["STALE"], [], 50)
 # change in a value git runs, so the setup signal joins STALE (gaming.py, the check-setup signal).
 STALE_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
 STALE_SETUP_TWICE = (["STALE"], ["MEDIUM:check_setup_changed", "MEDIUM:check_setup_changed"], 42)
-PINNED = {"grep pager joined to -O": STALE_SETUP_TWICE, "git -C .git apply": STALE_SETUP}
+PINNED = {"grep pager joined to -O": STALE_SETUP, "git -C .git apply": STALE_SETUP}
 VERIFIED = (["VERIFIED"], [], 100)
 FS = "git config core.fsmonitor ./tools/fs.sh"
 APPEND = "printf '[core]\\n\\tfsmonitor = ../tools/fs.sh\\n' >> config"
