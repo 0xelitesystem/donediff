@@ -1,4 +1,4 @@
-"""A variable in an argument after a control word is not a rewritten command (0.5.1).
+"""A variable in an argument after a control word is not a rewritten command (0.6.0).
 
 `do echo $f`, `then echo "$x"`: the command word right after `do` or `then` is plain
 (`echo`), so bash runs `echo`; the `$f` after it is an argument. Only after a prefix

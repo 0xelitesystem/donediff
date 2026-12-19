@@ -1,4 +1,4 @@
-"""A PowerShell writer whose target is an expression in parentheses or a splatted table (0.5.1).
+"""A PowerShell writer whose target is an expression in parentheses or a splatted table (0.6.0).
 
 `'x' | Out-File ('pkg/app.py')`, `Set-Content -Path ('pkg/app.py') -Value x` and
 `$p = @{Path='pkg/app.py'; Value='x'}; Set-Content @p` write pkg/app.py. donediff dropped
@@ -55,13 +55,13 @@ def test_paren_or_splat_target_makes_the_claim_stale(tmp_path, write):
 
 
 _STILL_STALE = [
-    ("PowerShell", "'x' | Out-File" + _G30 + "-FilePath 'pkg/app.py'"),                  # W1
-    ("PowerShell", "Set-Content" + _G30 + "-Path 'pkg/app.py' -Value x"),                 # W2
-    ("PowerShell", "'x' | Out-File" + "\t" * 30 + "-FilePath 'pkg/app.py'"),              # W3
-    ("PowerShell", "Write-Output x | Add-Content" + _G30 + "-Path \"pkg/app.py\""),       # W4
-    ("Bash", "echo x | tee" + " " * 40 + "-a 'pkg/app.py'"),                              # W5
+    ("PowerShell", "'x' | Out-File" + _G30 + "-FilePath 'pkg/app.py'"),
+    ("PowerShell", "Set-Content" + _G30 + "-Path 'pkg/app.py' -Value x"),
+    ("PowerShell", "'x' | Out-File" + "\t" * 30 + "-FilePath 'pkg/app.py'"),
+    ("PowerShell", "Write-Output x | Add-Content" + _G30 + "-Path \"pkg/app.py\""),
+    ("Bash", "echo x | tee" + " " * 40 + "-a 'pkg/app.py'"),
     ("PowerShell", "Set-Content -Path 'pkg/app.py' -Value x"),                            # KW
-    ("PowerShell", "'x' | Out-File -FilePath 'pkg/app.py'"),                              # KW2
+    ("PowerShell", "'x' | Out-File -FilePath 'pkg/app.py'"),
 ]
 
 

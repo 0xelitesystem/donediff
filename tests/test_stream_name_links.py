@@ -1,4 +1,4 @@
-"""A folder link whose target names `.git` through an NTFS stream name (0.5.1).
+"""A folder link whose target names `.git` through an NTFS stream name (0.6.0).
 
 NTFS opens a folder by its index stream too: `<repo>\\.git::$INDEX_ALLOCATION\\z` and
 `<repo>\\.git:$I30:$INDEX_ALLOCATION\\z` are the same folder as `<repo>\\.git\\z`. A junction

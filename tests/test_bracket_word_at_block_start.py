@@ -1,4 +1,4 @@
-"""A `[` word at the start of a script block handed to a command (0.5.1).
+"""A `[` word at the start of a script block handed to a command (0.6.0).
 
 In `Invoke-Command { [int]::MaxValue.x# ; check` PowerShell starts a new statement inside
 the block, in expression mode, so the `#` after the member access starts a comment and

@@ -68,9 +68,9 @@ def test_main_only_flag_on_the_cli(capsys):
 def test_workflow_agent_runs_back_relayed_claims():
     result = _audit(WORKFLOW)
     where = "workflow wf_fx-001, agent b1build (build and test)"
-    # BUILD_OK was VERIFIED. SEC-675 (0.5.1): `npm test` runs after `npm run build`
+    # BUILD_OK was VERIFIED. From 0.6.0: `npm test` runs after `npm run build`
     # and is a script runner that may write, so the build reads stale.
-    # Round 23, row 172 (c), expectation change: `npm test 2>&1 | tail -3` is no check shape
+    # Expectation change: `npm test 2>&1 | tail -3` is no check shape
     # now (npm does not end with one summary line), so the relayed tests claim reads
     # UNVERIFIED; the relay facts (source, relayed) are unchanged.
     for claim_type, want in ((ClaimType.TESTS_PASS, Verdict.UNVERIFIED),

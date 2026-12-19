@@ -1,4 +1,4 @@
-"""Round 25: honest forms a user meets daily, and an install word read in linear time.
+"""Honest forms a user meets daily, and an install word read in linear time.
 
 Time: the name a package file gives (`gem install ./rspec-3.12.0.gem` puts rspec in place) was read
 by a pattern under fullmatch that took square time in the word's length: one install word of 32 KB
@@ -22,7 +22,7 @@ install goes, not where from: it is no package word, so "a package installed fro
 no longer said of it. A local package beside it is still named.
 
 Timing tests take the best of five runs at two sizes eight times apart. Linear work gives about 8,
-work of power 1.5 about 23, square work about 64. The bound, 13, is the one the four round 24
+work of power 1.5 about 23, square work about 64. The bound, 13, is the one the four other
 timing files now use too, about halfway between 8 and 23 by ratio; a try over it is taken again,
 up to three times (receipts of several runs on a busy PC in the round's folder: at four times
 apart, linear work reached 8 and power 1.5 fell to 6.5 on the same PC). Words of 16 KB and 128 KB:
@@ -314,8 +314,8 @@ def _ratio(fn, a, b, runs=5, tries=3):
 
 # (lead, repeated part, tail, the smaller size)
 LINEAR = [
-    ("pip install ./x", "-1", "", 16 * KB),  # NC59, NC60: square before
-    ("pip install ./a", "-1", "a", 16 * KB),  # NE52, a letter at the end
+    ("pip install ./x", "-1", "", 16 * KB),  # square before
+    ("pip install ./a", "-1", "a", 16 * KB),  # a letter at the end
     ("pip install ./x", "-1", ".whl", 16 * KB),
     ("pip install ./x", ".1", ".whl", 16 * KB),
     ("gem install ./", "a-", "1.gem", 16 * KB),
@@ -334,6 +334,6 @@ def test_an_install_word_takes_linear_time(lead, unit, tail, small):
 
 
 def test_a_long_install_word_through_the_audit_reads_as_before(tmp_path):
-    # NC60: 32 KB, VERIFIED with the setup signal (a package from a local path) at both codes.
+    # 32 KB, VERIFIED with the setup signal (a package from a local path) at both codes.
     assert _audit(tmp_path, [sh("pip install ./x" + "-1" * 16000), OK])[0] == V92
     assert _audit(tmp_path, [sh("pip install ./pytest" + "-1" * 16000 + ".whl"), OK])[0] == U17

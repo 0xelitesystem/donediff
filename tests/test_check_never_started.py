@@ -83,7 +83,7 @@ def test_skipped_powershell_check_with_no_summary_is_unverified(tmp_path, comman
     assert "may not have run" in finding.evidence
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_SKIPPED_CHECK_WITH_ITS_OWN_SUMMARY_COUNTS_AS_RUN = frozenset({
     'if false; then python -m pytest -q; fi',
     'false && python -m pytest -q',
@@ -102,7 +102,7 @@ _UNVERIFIED_SKIPPED_CHECK_WITH_ITS_OWN_SUMMARY_COUNTS_AS_RUN = frozenset({
     f"if [ -d tests ]; then {_T}; fi",
 ])
 def test_skipped_check_with_its_own_summary_counts_as_run(tmp_path, command):
-    # 0.6.0 (R1), expectation change: only `cd src && ...` is a check shape; `if`, `||`, a
+    # 0.6.0, expectation change: only `cd src && ...` is a check shape; `if`, `||`, a
     # second statement and `false &&` (no check program) read UNVERIFIED, summary or not.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_SKIPPED_CHECK_WITH_ITS_OWN_SUMMARY_COUNTS_AS_RUN else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY).verdict is expected
@@ -132,7 +132,7 @@ def test_a_loop_before_a_plain_check_now_caps_it(tmp_path):
     f"if ($false) {{ cd src; {_T} }}",
 ])
 def test_skipped_powershell_check_with_its_own_summary_is_no_check_shape(tmp_path, command):
-    # 0.6.0 (R1), expectation change: an `if` block is no check shape: UNVERIFIED.
+    # 0.6.0, expectation change: an `if` block is no check shape: UNVERIFIED.
     assert no_check_shape(command, "PowerShell")
     assert _finding(tmp_path, command, _SUMMARY, tool="PowerShell").verdict is Verdict.UNVERIFIED
 
@@ -188,7 +188,7 @@ _UNVERIFIED_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY = frozenset({
 ])
 def test_a_plain_check_keeps_its_verdict_with_no_summary(tmp_path, command):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY)
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     assert _finding(tmp_path, command).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_CHECK_KEEPS_ITS_VERDICT_WITH_NO_SUMMARY or no_check_shape(command)
         else Verdict.VERIFIED)
 
@@ -211,7 +211,7 @@ _UNVERIFIED_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT = frozenset({
 ])
 def test_a_plain_powershell_check_keeps_its_verdict(tmp_path, command):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT)
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     assert _finding(tmp_path, command, tool="PowerShell").verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_PLAIN_POWERSHELL_CHECK_KEEPS_ITS_VERDICT or no_check_shape(command, "PowerShell")
         else Verdict.VERIFIED)
 

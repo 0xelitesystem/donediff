@@ -1,4 +1,4 @@
-"""A bash variable name built by a file-name pattern (0.5.1).
+"""A bash variable name built by a file-name pattern (0.6.0).
 
 `printf -v PAT? %s e` names the variable through a pattern: with a file named PATH in
 the folder bash expands `PAT?` to `PATH`, so the line sets PATH and a planted program

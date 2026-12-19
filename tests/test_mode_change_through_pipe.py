@@ -1,4 +1,4 @@
-"""Round 25, row 183: a mode change whose file names reach it through another program or stdin.
+"""A mode change whose file names reach it through another program or stdin.
 
 `chmod +x ~/bin/pytest` before a passing `pytest -q` is a plant (UNVERIFIED 25). The same change
 with the name piped into `xargs` or `parallel`, fed to a cmdlet by the pipe (`Get-Item x |

@@ -1,4 +1,4 @@
-"""Still more commands that change files count as edits for staleness (0.5.1).
+"""Still more commands that change files count as edits for staleness (0.6.0).
 
 A passing run, then git mv or git rm (not --cached), 7z or 7za x or e, a PowerShell
 [System.IO.File]:: Write, Append, Copy, Move, Delete or Replace call, a fixer started
@@ -84,7 +84,7 @@ def test_reads_stay_no_edit(tmp_path, tool, edit):
     assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
 
 
-# Round 10, fail closed (writers): off the read-only list, these read STALE
+# Fail closed (writers): off the read-only list, these read STALE
 # after a passing check now (prettier and eslint run config files and plugins from the tree; pre-commit install writes a hook).
 @pytest.mark.parametrize("tool, edit", [
     ("Bash", "yarn prettier --check src"),

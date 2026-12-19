@@ -1,4 +1,4 @@
-"""A bash assigner after `if`, `while` or `until`, in a function body or in a case arm (0.5.1).
+"""A bash assigner after `if`, `while` or `until`, in a function body or in a case arm (0.6.0).
 
 `if printf -v PATH %s e; then :; fi`, `f() { printf -v PATH %s e; }; f` and
 `case 1 in 1) printf -v PATH %s e;; esac` set PATH before the check as surely as a bare

@@ -1,4 +1,4 @@
-"""PowerShell: a `#` after member access in expression mode starts a comment (0.5.1).
+"""PowerShell: a `#` after member access in expression mode starts a comment (0.6.0).
 
 PowerShell ends the token and starts a comment at the `#` in `$x = [int]::MaxValue# ; T`
 (an assignment value is read in expression mode), `Write-Output @{a=1}.a# ; T` (member

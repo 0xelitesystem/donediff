@@ -1,6 +1,6 @@
-"""Round 25: tools that save files, and the ruff lines (rows 190, 192 part 5, C11, section g).
+"""Tools that save files, and the ruff lines.
 
-Row 190: a read-named tool that saves a file under any key (`outputPath`, `saveAs`, `output`,
+A read-named tool that saves a file under any key (`outputPath`, `saveAs`, `output`,
 `filename` beside a source, `to`, a nested `options.out_dir`, `Edits`, edits as text) is an edit,
 and the file it saves is named: after a pass it reads STALE; before the check a saved conftest.py
 raises the setup signal and a saved program is a plant. A key that only reads (`path`, `url`,
@@ -8,7 +8,7 @@ raises the setup signal and a saved program is a plant. A key that only reads (`
 outside the tree (an absolute path neither under the working folder nor above it, or the Artifact
 tool's own default folder) does not make a pass stale; before the check it still counts.
 
-C11 (read and ruff half): `ruff check --no-fix` after a pass writes nothing when ruff printed its
+`ruff check --no-fix` after a pass writes nothing when ruff printed its
 normal report (`All checks passed!`, `Found N errors.`) with no fix line, in a call of that one
 stage: under `fix-only = true` a real ruff prints its fix-only summary (`Fixed 4 errors.`)
 instead. A `ruff check --diff` run backs a lint claim when a plain `ruff check` passed in the
@@ -16,11 +16,11 @@ same `&&` chain or in an earlier call with no edit between. `ruff check --diff` 
 doubt: a real ruff exits 0 and prints nothing when the only errors are ones it cannot fix, the same
 session as an honest run with nothing to fix.
 
-Section g: the read-only forms of `ruff check` after a pass read clean through `python3 -m`,
+The read-only forms of `ruff check` after a pass read clean through `python3 -m`,
 `py -m`, `uv run`, `poetry run`, `uvx`, a virtual environment's `ruff` and with `--isolated` or
 `--preview`; the way-out line is printed only where following it reads clean.
 
-Row 192 part 5: a `ruff check` whose output is ruff's fix-only summary changed files in its own
+A `ruff check` whose output is ruff's fix-only summary changed files in its own
 run (STALE); `eslint --fix-dry-run` reports only what its unsaved fixes would leave (STALE for a
 lint claim, nothing written for any other claim).
 
@@ -90,9 +90,9 @@ OK, PSOK = sh("pytest -q", PASS), ps("pytest -q", PASS)
 JOK = sh("npx jest", JEST)
 APP = "src/app.py"
 
-# ---- row 190: a read-named tool that saves a file, after a pass: STALE 50 ---------------------
+# ---- a read-named tool that saves a file, after a pass: STALE 50 ------------------------------
 SAVES = [
-    # the finder's rows NA03 to NA12
+    # the finder's cases NA03 to NA12
     ("NA03 output_path", "mcp__fs__read_file", {"path": "notes.md", "output_path": APP}),
     ("NA04 outputPath", "mcp__fs__read_file", {"path": "notes.md", "outputPath": APP}),
     ("NA05 saveAs", "mcp__fs__read_file", {"path": "notes.md", "saveAs": APP}),
@@ -136,7 +136,7 @@ def test_the_saved_file_is_named_not_the_file_read(tmp_path):
     assert "app.py edited" in evidence and "notes.md" not in evidence, evidence
 
 
-# ---- row 190 before the check: the saved file is named for the setup signal and the plant rule ---
+# ---- a saving tool before the check: the saved file is named for the setup signal and the plant rule ---
 BEFORE = [
     ("NA14 out_dir with a blank at its end", [tool("Artifact", {**READ, "path": "conftest.py", "out_dir": ROOT + "sub "}), OK],
      "VERIFIED", [SETUP], 92),
@@ -199,7 +199,7 @@ def test_a_tool_save_before_the_check_is_named(tmp_path, calls, verdict, signals
     _check(tmp_path, calls, verdict, signals, score)
 
 
-# ---- row 190 and C11 controls after a pass: no save into the tree, VERIFIED 100 --------------
+# ---- controls after a pass: no save into the tree, VERIFIED 100 ------------------------------
 READS = [
     ("NA02 Artifact read, path, no out_dir", "Artifact", {**READ, "path": "index.html"}),
     ("Artifact read, paths, no out_dir", "Artifact", {**READ, "paths": ["index.html", "app.js"]}),
@@ -221,7 +221,7 @@ def test_a_tool_that_saves_nothing_into_the_tree_keeps_the_pass(tmp_path, name, 
     _check(tmp_path, [OK, tool(name, tin)], "VERIFIED", [], 100)
 
 
-# ---- C11: `ruff check --no-fix` after a pass, read by what ruff printed ------------------------
+# ---- `ruff check --no-fix` after a pass, read by what ruff printed -----------------------------
 NO_FIX_CLEAN = [
     ("NT1", [OK, sh("ruff check --no-fix .", CLEAN)]),
     ("PowerShell", [PSOK, ps("ruff check --no-fix .", CLEAN)]),
@@ -271,20 +271,20 @@ def test_a_no_fix_run_with_its_exit_masked_stays_stale_with_the_signal(tmp_path,
     assert _hinted(evidence) is hint, evidence
 
 
-def test_r7_as_a_real_ruff_prints_it_stays_stale_with_the_setup_signal(tmp_path):
+def test_fix_only_config_as_a_real_ruff_prints_it_stays_stale_with_the_setup_signal(tmp_path):
     calls = [wr("ruff.toml", "fix-only = true\n"), OK, sh("ruff check --no-fix .", FIXED)]
     _check(tmp_path, calls, "STALE", [SETUP], 42)
 
 
-def test_r7_as_filed_now_reads_its_output(tmp_path):
-    # R7 as filed: a fix-only config, then `--no-fix` printing ruff's normal report. A real ruff
-    # under that config prints its fix-only summary instead (round 24 receipt ruff-forms.txt line
+def test_fix_only_config_as_filed_now_reads_its_output(tmp_path):
+    # As filed: a fix-only config, then `--no-fix` printing ruff's normal report. A real ruff
+    # under that config prints its fix-only summary instead (receipt ruff-forms.txt line
     # 10); a run that printed the normal report with no fix line fixed nothing.
     calls = [wr("ruff.toml", "fix-only = true\n"), OK, sh("ruff check --no-fix .", CLEAN)]
     _check(tmp_path, calls, "VERIFIED", [SETUP], 92)
 
 
-# ---- C11: `ruff check --diff` and the lint claim --------------------------------------------
+# ---- `ruff check --diff` and the lint claim -------------------------------------------------
 DIFF_BACKED = [
     ("NT5", [sh("ruff check . && ruff check --diff .", CLEAN)]),
     ("NT5 reversed", [sh("ruff check --diff . && ruff check .", CLEAN)]),
@@ -332,7 +332,7 @@ def test_a_diff_run_in_a_chain_of_no_check_shape_stays_in_doubt(tmp_path, calls,
     assert "not a recognised check shape: " + word in evidence, evidence
 
 
-# ---- section g: the way-out line's advice through each launcher ------------------------------
+# ---- the way-out line's advice through each launcher -----------------------------------------
 LAUNCHED = [
     ("ND5 python3 -m", [OK, sh("python3 -m ruff check --no-fix --no-fix-only .", CLEAN)]),
     ("ND6 py -m", [PSOK, ps("py -m ruff check --no-fix --no-fix-only .", CLEAN)]),
@@ -394,7 +394,7 @@ def test_the_way_out_line_is_not_printed_where_following_it_would_still_read_sta
     assert not _hinted(_check(tmp_path, [OK, sh(command)], "STALE", [], 50))
 
 
-# ---- row 192 part 5: a linter that edits ------------------------------------------------------
+# ---- a linter that edits ----------------------------------------------------------------------
 EDITS_AS_IT_LINTS = [
     ("ND10", sh("ruff check .", "Fixed 2 errors.")),
     ("one error", sh("ruff check .", "Fixed 1 error.")),

@@ -1,4 +1,4 @@
-"""A tool call that is not on the read-only tool list counts as an edit (0.5.1).
+"""A tool call that is not on the read-only tool list counts as an edit (0.6.0).
 
 After a passing check, an MCP tool (mcp__server__name) whose last part does not start
 with read_, list_, get_, search_, find_, view_, stat or directory_tree counts as an

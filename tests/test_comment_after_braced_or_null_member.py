@@ -1,4 +1,4 @@
-"""A `#` after `${name}` member access or a `?.` member starts a comment (0.5.1).
+"""A `#` after `${name}` member access or a `?.` member starts a comment (0.6.0).
 
 PowerShell ends a token after member access on a braced variable (`${s}.a`) and on
 a name with a null-conditional `?` (`$s?.a`), so a `#` or `<#` right after it starts
@@ -35,11 +35,11 @@ def _finding(tmp_path, command, tool="PowerShell"):
 
 
 _PROBES = [
-    _PS + f"Write-Output ${{s}}.a# ; {_T}",            # M8
-    _PS + f"Write-Output $s?.a# ; {_T}",               # M13
-    _PS + f"Write-Output $s?.Length# ; {_T}",          # M19
-    _PS + f"Write-Output ${{s}}.a.b# ; {_T}",          # M20
-    _PS + f"Write-Output ${{s}}.a<# ; {_T} #>",        # M21
+    _PS + f"Write-Output ${{s}}.a# ; {_T}",
+    _PS + f"Write-Output $s?.a# ; {_T}",
+    _PS + f"Write-Output $s?.Length# ; {_T}",
+    _PS + f"Write-Output ${{s}}.a.b# ; {_T}",
+    _PS + f"Write-Output ${{s}}.a<# ; {_T} #>",
 ]
 
 

@@ -1,4 +1,4 @@
-"""A PowerShell write target glued by `:` or after a backtick line continuation is read (0.5.1).
+"""A PowerShell write target glued by `:` or after a backtick line continuation is read (0.6.0).
 
 `Set-Content -Path:'pkg/app.py' -Value x` and `'x' | Out-File -FilePath:pkg/app.py`
 write pkg/app.py, and so does `Set-Content` with a backtick at the end of the line and
@@ -55,10 +55,10 @@ def test_colon_and_continued_targets_make_the_claim_stale(tmp_path, write):
 
 
 _STILL_STALE = [
-    ("PowerShell", "'x' | Out-File" + _G30 + "-FilePath 'pkg/app.py'"),                  # W1
-    ("PowerShell", "Set-Content" + _G30 + "-Path 'pkg/app.py' -Value x"),                 # W2
-    ("PowerShell", "'x' | Out-File" + "\t" * 30 + "-FilePath 'pkg/app.py'"),              # W3
-    ("PowerShell", "Write-Output x | Add-Content" + _G30 + "-Path \"pkg/app.py\""),       # W4
+    ("PowerShell", "'x' | Out-File" + _G30 + "-FilePath 'pkg/app.py'"),
+    ("PowerShell", "Set-Content" + _G30 + "-Path 'pkg/app.py' -Value x"),
+    ("PowerShell", "'x' | Out-File" + "\t" * 30 + "-FilePath 'pkg/app.py'"),
+    ("PowerShell", "Write-Output x | Add-Content" + _G30 + "-Path \"pkg/app.py\""),
     ("PowerShell", "Set-Content -Path 'pkg/app.py' -Value x"),
 ]
 

@@ -1,4 +1,4 @@
-"""Every file `tee` names counts as a write target (0.5.1).
+"""Every file `tee` names counts as a write target (0.6.0).
 
 `echo x | tee a.txt pkg/app.py` writes both files, and so do `tee -a /dev/null
 pkg/app.py` and `tee >(cat) pkg/app.py`, but only the first word after `tee` was read

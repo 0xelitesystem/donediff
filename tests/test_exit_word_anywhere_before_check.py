@@ -1,4 +1,4 @@
-"""An exit word anywhere earlier in the call keeps the after-exit rule (0.5.1).
+"""An exit word anywhere earlier in the call keeps the after-exit rule (0.6.0).
 
 An earlier change of this release let some exit words pass: a plain argument word,
 a `break` while a block or group was open, a `break` in a ForEach-Object block.
@@ -42,36 +42,36 @@ def _finding(tmp_path, command, output="", tool="Bash"):
 
 
 _BASH_SHAPES = [
-    "case x in x) exit 0;; esac",            # B10
-    "case x in *) exit;; esac",              # R6
-    "exit 0 2>/dev/null",                    # B33
-    "exit 0 >/dev/null",                     # R1
-    "exit 0 &>/dev/null",                    # R2
-    "printf -v c exit; $c 0",                # B38
-    "printf -v c '%s' exit; $c",             # R14
-    "read c <<< exit; $c 0",                 # B39
-    'set -- exit 0; "$@"',                   # B41
-    "mapfile -t a <<< exit; ${a[0]} 0",      # B47
+    "case x in x) exit 0;; esac",
+    "case x in *) exit;; esac",
+    "exit 0 2>/dev/null",
+    "exit 0 >/dev/null",
+    "exit 0 &>/dev/null",
+    "printf -v c exit; $c 0",
+    "printf -v c '%s' exit; $c",
+    "read c <<< exit; $c 0",
+    'set -- exit 0; "$@"',
+    "mapfile -t a <<< exit; ${a[0]} 0",
 ]
 _PS_SHAPES = [
-    "foreach ($i in 1) { break x }",                   # P1
-    "foreach ($i in 1) { break 2 }",                   # P2
-    "foreach ($i in 1) { break $i }",                  # R13
-    "1 | ForEach-Object { break }",                    # P3
-    "1 | foreach { break }",                           # P34
-    "1 | ForEach-Object -Process { break }",           # P46
-    "1 | % { Write-Output x; break }",                 # R9
-    "if ($true) { Write-Output x; break }",            # P5
-    "try { Write-Output x; break } catch {}",          # R11
-    "& { Write-Output x; break }",                     # R16
-    ". { Write-Output x; break }",                     # R17
-    "$(break)",                                        # P19
-    "@(exit 0)",                                       # P20
-    "$null = $(exit 0)",                               # P21
-    "Write-Output $(exit 0)",                          # P22
-    "$(exit 0)",                                       # P23
-    "$null = @(break)",                                # R12
-    "exit 0 > $null",                                  # R4
+    "foreach ($i in 1) { break x }",
+    "foreach ($i in 1) { break 2 }",
+    "foreach ($i in 1) { break $i }",
+    "1 | ForEach-Object { break }",
+    "1 | foreach { break }",
+    "1 | ForEach-Object -Process { break }",
+    "1 | % { Write-Output x; break }",
+    "if ($true) { Write-Output x; break }",
+    "try { Write-Output x; break } catch {}",
+    "& { Write-Output x; break }",
+    ". { Write-Output x; break }",
+    "$(break)",
+    "@(exit 0)",
+    "$null = $(exit 0)",
+    "Write-Output $(exit 0)",
+    "$(exit 0)",
+    "$null = @(break)",
+    "exit 0 > $null",
 ]
 _PROBES = ([(_SH + shape + "; " + _T, "Bash") for shape in _BASH_SHAPES]
            + [(_PS + shape + "; " + _T, "PowerShell") for shape in _PS_SHAPES])
@@ -124,7 +124,7 @@ _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK = frozenset({
 })
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _NO_CHECK_SHAPE_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT = frozenset({
     ('f() { echo; }; f; python -m pytest -q', 'Bash'),
     ('exec 2>&1; python -m pytest -q', 'Bash'),
@@ -164,7 +164,7 @@ def test_a_check_after_a_loop_break_or_exec_redirect_keeps_its_verdict(tmp_path,
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT
         | _UNVERIFIED_OFF_THE_SAFE_LIST_BEFORE_THE_CHECK
-        or (command, tool) in _NO_CHECK_SHAPE_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT  # 0.6.0 (R1), expectation change
+        or (command, tool) in _NO_CHECK_SHAPE_A_CHECK_AFTER_A_LOOP_BREAK_OR_EXEC_REDIRECT_KEEPS_ITS_VERDICT  # 0.6.0, expectation change
         else Verdict.VERIFIED)
 
 

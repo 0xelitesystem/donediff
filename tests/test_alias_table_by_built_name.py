@@ -1,4 +1,4 @@
-"""Bash's alias table or program-hash table written through a name built at run time (0.5.1).
+"""Bash's alias table or program-hash table written through a name built at run time (0.6.0).
 
 With `shopt -s expand_aliases`, `x=ALIASES` then `printf -v "BASH_${x}[q]" %s ex''it`
 (or `declare "BASH_${x}[q]=ex''it"`) makes `q` an alias for `exit`, and

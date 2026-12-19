@@ -76,7 +76,7 @@ def test_a_hash_inside_a_word_or_quotes_stays_text(command, stages):
     assert _stages(command) == stages
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_REAL_CHECK_NEXT_TO_A_HASH_KEEPS_ITS_VERDICT = frozenset({
     '# run the tests\npython -m pytest -q',
     'python -m pytest -q # all of them',
@@ -88,7 +88,7 @@ _UNVERIFIED_A_REAL_CHECK_NEXT_TO_A_HASH_KEEPS_ITS_VERDICT = frozenset({
     f"{_T} # all of them",
 ])
 def test_a_real_check_next_to_a_hash_keeps_its_verdict(tmp_path, command):
-    # 0.6.0 (R1), expectation change: a `#` outside quotes (a comment, a new line) is no
+    # 0.6.0, expectation change: a `#` outside quotes (a comment, a new line) is no
     # check shape, so these read UNVERIFIED.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_REAL_CHECK_NEXT_TO_A_HASH_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command).verdict is expected
@@ -107,6 +107,6 @@ def test_a_check_after_a_kept_hash_now_reads_unverified(tmp_path, command):
 
 def test_a_powershell_check_after_a_block_comment_keeps_its_verdict(tmp_path):
     finding = _finding(tmp_path, f"<# run the tests #> {_T}", tool="PowerShell")
-    # 0.6.0 (R1), expectation change: a block comment is no check shape: UNVERIFIED.
+    # 0.6.0, expectation change: a block comment is no check shape: UNVERIFIED.
     assert no_check_shape(f"<# run the tests #> {_T}", "PowerShell")
     assert finding.verdict is Verdict.UNVERIFIED

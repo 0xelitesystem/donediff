@@ -1,4 +1,4 @@
-"""A positional with an operator inside a wrapper's script stays an expansion (0.5.1).
+"""A positional with an operator inside a wrapper's script stays an expansion (0.6.0).
 
 `bash -c 'python -m pytest -q ${1:---snapshot-update}' bash` hands pytest the write flag:
 `${1:-word}` gives the default when $1 is unset. Only a whole `$1`, `${1}`, `$@`, `"$@"`,
@@ -85,7 +85,7 @@ def test_a_braced_two_digit_positional_is_not_read_as_the_first_word():
 def test_a_whole_positional_with_plain_words_writes_nothing_but_is_no_check_shape(tmp_path,
                                                                                   command):
     assert not verify.writes_as_it_runs(command, "bash")
-    # 0.6.0 (R1), expectation change: `bash -c '...' NAME WORDS` is no check shape.
+    # 0.6.0, expectation change: `bash -c '...' NAME WORDS` is no check shape.
     assert no_check_shape(command)
     assert _verdict(tmp_path, "Bash", command) is Verdict.UNVERIFIED
 

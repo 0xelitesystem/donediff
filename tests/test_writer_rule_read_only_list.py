@@ -1,4 +1,4 @@
-"""After a passing check, only a read-only statement leaves the claim fresh (0.5.1).
+"""After a passing check, only a read-only statement leaves the claim fresh (0.6.0).
 
 Every shell statement after a passing check is an edit of the work tree unless each
 stage of it is on the read-only list: its command word (read the way the shell reads
@@ -36,7 +36,7 @@ def _verdict(tmp_path, tool, command, scene="root"):
     return finding.verdict
 
 
-# Rows that read VERIFIED at 2cc7af8 while a real shell changes pkg/app.py.
+# Rows that read VERIFIED before this rule while a real shell changes pkg/app.py.
 _RED = [
     # a writer that is not the first word, or after a keyword, wrapper or launcher
     ("Bash", "root", "if cp other.py pkg/app.py; then echo ok; fi"),
@@ -227,7 +227,7 @@ def test_a_named_file_is_kept_and_an_unread_command_reads_the_work_tree():
 
 def test_a_check_by_its_own_name_is_a_run_not_an_edit():
     # a check that writes nothing (a script runner such as `npm test` is not one)
-    # Was []. 0.6.0 (R2), expectation change: with a redirect the stage is not in the
+    # Was []. 0.6.0, expectation change: with a redirect the stage is not in the
     # check-shape table, so it is an unread command; without one it is still a run.
     assert verify.shell_edit_paths("pytest > /dev/null 2>&1; mypy .") == [verify.UNREAD_COMMAND]
     assert verify.shell_edit_paths("pytest -q 2>&1; mypy .") == []

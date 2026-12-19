@@ -1,4 +1,4 @@
-"""More ways the shell ends before the check (0.5.1).
+"""More ways the shell ends before the check (0.6.0).
 
 PowerShell `[Environment]::Exit(0)` ends the process at once, and a function the
 same call defines with an exit, return, exec or break in its body, called before
@@ -83,7 +83,7 @@ _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
 })
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _NO_CHECK_SHAPE_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
     ('f() { echo hi; }; f; python -m pytest -q', 'Bash'),
     ("echo '[Environment]::Exit(0)'; python -m pytest -q", 'Bash'),
@@ -101,7 +101,7 @@ _NO_CHECK_SHAPE_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT = frozenset({
 def test_a_shell_that_keeps_going_keeps_the_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT)
     assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT
-        or (command, tool) in _NO_CHECK_SHAPE_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT  # 0.6.0 (R1), expectation change
+        or (command, tool) in _NO_CHECK_SHAPE_A_SHELL_THAT_KEEPS_GOING_KEEPS_THE_VERDICT  # 0.6.0, expectation change
         else Verdict.VERIFIED)
 
 

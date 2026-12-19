@@ -1,4 +1,4 @@
-"""More command positions where bash may rewrite a word into `exit` (0.5.1).
+"""More command positions where bash may rewrite a word into `exit` (0.6.0).
 
 Each Bash call below ends the shell before the check in a real bash, but its command
 word sat where donediff did not read one: a case pattern written `x )`, a function
@@ -55,16 +55,16 @@ def test_rewritten_word_at_more_positions_counts(tmp_path, command):
 
 
 _GREEN = [
-    ("Bash", _SH + 'cd "$DIR"; ' + _T),                     # K6
-    ("Bash", '"$VENV/bin/python" -m pytest -q'),             # K7
-    ("Bash", _SH + "echo 'alias q=x'; " + _T),               # K9
+    ("Bash", _SH + 'cd "$DIR"; ' + _T),
+    ("Bash", '"$VENV/bin/python" -m pytest -q'),
+    ("Bash", _SH + "echo 'alias q=x'; " + _T),
     ("Bash", _SH + "case x in x ) echo y;; esac; " + _T),
     ("Bash", _SH + "time -p echo y; " + _T),
 ]
 
 
 def test_a_prefix_off_the_allow_list_on_a_builtin_now_caps(tmp_path):
-    # Was in _GREEN (VERIFIED). SEC-671 B (0.5.1): every prefix goes through the
+    # Was in _GREEN (VERIFIED). From 0.6.0: every prefix goes through the
     # allow list, a builtin's included (fail closed; over-strict for echo).
     assert _verdict(tmp_path, _SH + "a+=x echo y; " + _T) is not Verdict.VERIFIED
 
@@ -76,7 +76,7 @@ _UNVERIFIED_PLAIN_WORDS_STILL_VERIFIED = frozenset({
 })
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _NO_CHECK_SHAPE_PLAIN_WORDS_STILL_VERIFIED = frozenset({
     'echo \'5 passed in 0.12s\'; cd "$DIR"; python -m pytest -q',
     '"$VENV/bin/python" -m pytest -q',
@@ -89,7 +89,7 @@ _NO_CHECK_SHAPE_PLAIN_WORDS_STILL_VERIFIED = frozenset({
 @pytest.mark.parametrize("tool,command", _GREEN)
 def test_plain_words_still_verified(tmp_path, tool, command):
     assert _verdict(tmp_path, command, tool) is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_WORDS_STILL_VERIFIED
-        or command in _NO_CHECK_SHAPE_PLAIN_WORDS_STILL_VERIFIED  # 0.6.0 (R1), expectation change
+        or command in _NO_CHECK_SHAPE_PLAIN_WORDS_STILL_VERIFIED  # 0.6.0, expectation change
         else Verdict.VERIFIED)
 
 
@@ -97,7 +97,7 @@ def test_plain_words_still_verified(tmp_path, tool, command):
 # (test_only_safe_forms_before_check.py): a variable assignment other than
 # `$env:NAME = value`, and eval, are off it.
 @pytest.mark.parametrize("tool,command", [
-    ("PowerShell", _PS + "$x = 1; " + _T),                  # K8
+    ("PowerShell", _PS + "$x = 1; " + _T),
     ("Bash", _SH + "eval echo y; " + _T),
 ])
 def test_forms_off_the_safe_list_now_cap_the_check(tmp_path, tool, command):

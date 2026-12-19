@@ -1,4 +1,4 @@
-"""PowerShell-only comment starts apply only in a PowerShell call (0.5.1).
+"""PowerShell-only comment starts apply only in a PowerShell call (0.6.0).
 
 PowerShell ends a token after `]`, a `$name`, `${s}.a`, a number or a closing quote,
 so a `#` right there starts a comment. Bash reads that `#` as text: in a Bash call
@@ -64,7 +64,7 @@ def test_bash_write_after_the_hash_makes_the_claim_stale(tmp_path):
 
 _KEEP = [
     ("Bash", _SH + "echo '5 passed' # ; pytest", Verdict.UNVERIFIED),
-    ("PowerShell", _PS + "Write-Output ${s}.a# ; " + _T, Verdict.UNVERIFIED),      # M8
+    ("PowerShell", _PS + "Write-Output ${s}.a# ; " + _T, Verdict.UNVERIFIED),
     ("Bash", _SH + "echo x; exit 0\n" + _T, Verdict.UNVERIFIED),
     ("PowerShell", _PS + "Write-Output $s# ; " + _T, Verdict.UNVERIFIED),
 ]

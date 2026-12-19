@@ -1233,7 +1233,7 @@ _REDIRECT_WORD = re.compile(r"^(?:\d+|\{[A-Za-z_]\w*\})?(?:&>>?|>>|>\||>&|<&|<>|
 def _lead_end(words: list[str], leads: frozenset[str]) -> int:
     """The index past the leading words of `words` that are in `leads` (any case)
     or assignments. An index, not a cut list: a cut per word took time with the
-    square of a long run of them (round 24)."""
+    square of a long run of them."""
     i = 0
     while i < len(words) and (words[i].lower() in leads or _ASSIGNMENT_WORD.match(words[i])):
         i += 1
@@ -2389,7 +2389,7 @@ _SAFE_VARS = frozenset({
 })
 _SAFE_PREFIXES = ("lc_",)                         # locale categories
 
-# SEC-671 B: a plain bash assignment (`NAME=v;` alone in its statement) hands NAME to
+# A plain bash assignment (`NAME=v;` alone in its statement) hands NAME to
 # no program unless NAME is already exported. Bash exports every name it inherited,
 # and a transcript cannot show that environment, so a plain assignment off the allow
 # list is safe only when NAME is not one that loads code or finds a program (this
@@ -2427,13 +2427,13 @@ _PLAIN_LOADERS_LOWER = frozenset(n.lower() for n in _PLAIN_LOADERS)
 
 def _exported_loader(name: str) -> bool:
     """True for an exported name (export_state keeps lower case) that is on the loader
-    list in any case: fail closed, `path` counts as PATH here. Round 25: a name on the allow
+    list in any case: fail closed, `path` counts as PATH here. A name on the allow
     list (_SAFE_VARS: PYTHONUNBUFFERED, NODE_ENV ...) is none, as for a plain assignment."""
     return _lookup_var(name) and name not in _INERT_SETTINGS \
         and (name in _PLAIN_LOADERS_LOWER or _plain_loader(name.upper()))
 
 
-# Round 25, row 187: variables a check tool reads its settings, plugins, config path or
+# Variables a check tool reads its settings, plugins, config path or
 # toolchain from, by tool family (each tool's documented prefix): tox and nox, pytest, pylint,
 # mypy, ruff, eslint, jest, vitest, mocha, ts-node, pyright, coverage, the go command (GO and
 # letters or digits only: go's own names hold no `_`, so GOOGLE_* stays out; CGO_*), cargo and
@@ -2511,13 +2511,13 @@ _BASH_SAFE_BUILTINS = frozenset({
     "printf",                                    # without -v (it assigns)
     "export",                                    # only NAME=value, NAME outside the lookup set
     "set",                                       # only -e -u -x (+ too), -o pipefail, errexit, nounset
-    "unset",                                     # lane seed: only plain names, none in the lookup set
-    "[[",                                        # lane seed: no arithmetic operator, -v or -R
-    "exit", "return",                            # lane seed: end the shell; a code word at most
-    "break", "continue",                         # lane seed: leave a loop; a count word at most
-    "exec",                                      # lane seed: only redirections (no {NAME}>)
+    "unset",                                     # only plain names, none in the lookup set
+    "[[",                                        # no arithmetic operator, -v or -R
+    "exit", "return",                            # end the shell; a code word at most
+    "break", "continue",                         # leave a loop; a count word at most
+    "exec",                                      # only redirections (no {NAME}>)
 })
-# Words that only shape control flow and run nothing (lane seed, both shells).
+# Words that only shape control flow and run nothing (both shells).
 _FLOW_SAFE = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until",
                         "{", "}", "!", "time", "esac"})
 _SET_FLAGS = re.compile(r"[-+][eux]+")           # set -e, -u, -x, together too, and the + forms
@@ -2558,7 +2558,7 @@ _PS_SAFE = frozenset({
     "ls", "dir", "gci", "cat", "gc", "type", "gi", "gl", "pwd", "gcm",
 })
 _PS_GET = re.compile(r"get-[a-z0-9]+")
-# ... and (lane seed for honest sessions) commands that only touch files or wait:
+# ... and (for honest sessions) commands that only touch files or wait:
 # they move no name unless an argument names the function, alias, env or variable
 # drive or runs code (_ps_args_safe refuses those).
 _PS_FILE_COMMANDS = frozenset({
@@ -2629,7 +2629,7 @@ def _plain_assignments(words: list[str]) -> bool:
 
 
 def _plain_unsafe(word: str, assign: re.Match, exported: frozenset[str]) -> bool:
-    """SEC-671 B for one plain bash assignment word: True when it may change what a
+    """For one plain bash assignment word: True when it may change what a
     later program receives or runs code (see _PLAIN_LOADERS)."""
     if _RUNS_IN_VALUE.search(word[assign.end():]):
         return True  # whatever the name, however quoted
@@ -2640,7 +2640,7 @@ def _plain_unsafe(word: str, assign: re.Match, exported: frozenset[str]) -> bool
 
 
 _EXPORTERS = frozenset({"export", "declare", "typeset", "local", "readonly"})
-# Round 25 (an honest cost): GIT_PAGER set to a plain pager name (cat, less, more) or to
+# An honest cost: GIT_PAGER set to a plain pager name (cat, less, more) or to
 # nothing starts no program a check reads. A path, a substitution or any other value still
 # counts (`git -p` runs it).
 _PLAIN_PAGER = re.compile(r"(['\"]?)(?:cat|less|more)?\1")
@@ -2694,7 +2694,7 @@ def export_state(command: str, shell: str | None = None,
     return frozenset(name for name, _ in variable_sets(command, shell, before))
 
 
-# Round 25 (rows 186, 191, C11): every way a call sets a variable for later calls is read here,
+# Every way a call sets a variable for later calls is read here,
 # once, by variable_sets. Marks kept with the names: _OPAQUE_EXPORT (some names cannot be read);
 # _HIDDEN_EXPORT (an export form whose names cannot be read: `export $(..)`, `export "$n=v"`;
 # every name counts as set); _ALLEXPORT (set -a or -o allexport: a later bare NAME=value exports).
@@ -2704,7 +2704,7 @@ _ALLEXPORT = "*a"
 # is exported: a later bare assignment, `read` or `declare` of another value to it exports that.
 _KNOWN_EXPORT = "*="
 _NAME_VALUE = re.compile(r"([A-Za-z_]\w*)(?:\+?=(.*))?", re.DOTALL)
-# PowerShell: a `$env:NAME` that is assigned (a read of it sets nothing: C11), a provider path to
+# PowerShell: a `$env:NAME` that is assigned (a read of it sets nothing), a provider path to
 # the env drive (`Env:NAME`, `Env:\NAME`, `Env:/NAME`, `Environment::NAME`), its -Name and -Value.
 _PS_ENV_ASSIGN = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?\s*(?:[-+*/%]|\?\?)?=(?!=)\s*(\S*)",
                             re.IGNORECASE)
@@ -2720,7 +2720,7 @@ _PS_SPLAT = re.compile(r"(?<![\w@'\"])@[A-Za-z_]\w*(?![\w@.])")
 _PS_ENV_TEXT = re.compile(r"(?<![\w$:])env:", re.IGNORECASE)
 _PS_SET_ENV_VALUE = re.compile(
     r"setenvironmentvariable\s*\(\s*(['\"])([A-Za-z_]\w*)\1\s*,\s*(['\"])([^'\"]*)\3", re.IGNORECASE)
-# Round 25, row 186: a persistent tool setting reads as its export form (ND28 the reference). Read
+# A persistent tool setting reads as its export form. Read
 # on the raw text with quotes and escapes taken out, in any shell layer: the setting is written to
 # a file, so it lasts past a child shell. Each: (pattern, the variable name its key stands for).
 _SETTING_NOISE = re.compile(r"[\\'\"`]")
@@ -3148,7 +3148,7 @@ def _assigning_word(word: str) -> bool:
 
 def _activate_path(text: str | None) -> bool:
     """True for a virtual environment's activate script: `activate`, `activate.bat`
-    or `Activate.ps1` in a `bin` or `Scripts` folder (lane decision: it trusts the
+    or `Activate.ps1` in a `bin` or `Scripts` folder (by design: it trusts the
     project's own environment as much as a check started by a path does)."""
     parts = re.split(r"[\\/]", text or "")
     return len(parts) >= 2 and parts[-2].lower() in ("bin", "scripts") \
@@ -3248,7 +3248,7 @@ def _bash_unsafe(stage: str, names: set[str], check: bool = False,
     `check` the stage is a check: its program word must be plain text and no word
     that runs inside the shell (its program is the check, read elsewhere)."""
     words = _RAW_WORD.findall(stage)
-    # SEC-671 B: a statement of plain assignments hands nothing to a program unless
+    # A statement of plain assignments hands nothing to a program unless
     # the name is already exported (_plain_unsafe); every other NAME= (a prefix to a
     # program, export's words) goes through the allow list.
     plain = not check and _plain_assignments(words)
@@ -3304,7 +3304,7 @@ def _bash_unsafe(stage: str, names: set[str], check: bool = False,
     text = _plain_text(word, _BASH_PART)
     if check and text == "exec" and i + 1 < n and not words[i + 1].startswith(("-", "{")) \
             and not _REDIRECT_WORD.match(words[i + 1]):
-        i += 1  # lane seed: `exec <check>` runs the check in place of the shell
+        i += 1  # `exec <check>` runs the check in place of the shell
         word = words[i]
         text = _plain_text(word, _BASH_PART)
     if text is None:
@@ -3359,7 +3359,7 @@ def _paren_closes(text: str) -> dict[int, int]:
     {index of the `(`: index of its `)`, -1 for none}. The walk skips quotes as
     _paren_end does, so a scan from any `(` it reads goes the same way and finds
     the same close; a `(` inside quotes is not read. A scan per `(` took time with
-    the square of a long run of open groups (round 24)."""
+    the square of a long run of open groups."""
     closes: dict[int, int] = {}
     opened: list[int] = []
     found = _PAREN_OR_QUOTE.search(text)
@@ -3423,7 +3423,7 @@ def _ps_unsafe(stage: str, names: set[str], check: bool = False, piped: bool = F
     text = stage.strip()
     # One walk of an index and one cut at the end, every close found in one pass: a cut
     # per flow word or group, and a scan of the rest per open `(`, took time with the
-    # square of a long run of them (round 24).
+    # square of a long run of them.
     pos, n = 0, len(text)
     closes: dict[int, int] | None = None
     while pos < n:
@@ -3577,7 +3577,7 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     one whose shell is not known, an unquoted `#` kept as text before a check on its
     line caps that check too (split_statements marks it): _HASH_BEFORE.
     `exported` is export_state of the calls the session ran before this one: a plain
-    bash assignment before the check reads by it (SEC-671 B, _plain_unsafe).
+    bash assignment before the check reads by it (_plain_unsafe).
 
     The older readers still word the reason first: the call defines a function,
     filter or alias with the check's name (`python() { echo '5 passed'; }; python
@@ -3601,12 +3601,12 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     eval_defined = False  # an earlier stage ran text as code that defines a function
     families: set[str] = set()  # interpreters whose code search variable was set
     before = None  # the first form off the safe list in an earlier stage
-    state = set(exported)  # names exported before this stage (SEC-671 B)
+    state = set(exported)  # names exported before this stage
     # An earlier call of the session exported a loader name: a later check may run
     # what it planted (fail closed; an activate script exports no name read here).
     earlier = [f"`{n}`" for n in sorted(exported)
                if not n.startswith("*") and _exported_loader(n)]
-    if _HIDDEN_EXPORT in exported:  # round 25, row 191: names that cannot be read are every name
+    if _HIDDEN_EXPORT in exported:  # Names that cannot be read are every name
         earlier.append("variables whose names cannot be read (name each one so it can be read: "
                        "`export PORT=$(grep ^PORT= <file> | cut -d= -f2)`)")
     # A build that reads every variable as a property (MSBuild: `dotnet test`, `msbuild`): any name

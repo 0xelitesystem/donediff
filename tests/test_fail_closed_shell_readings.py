@@ -1,4 +1,4 @@
-"""A check call is read by its own shell's split, not bash's alone (0.5.1, D197).
+"""A check call is read by its own shell's split, not bash's alone (0.6.0).
 
 In a PowerShell call the backtick is the escape and `\\` is text, so a string bash
 closes may stay open there and the reverse. Every reader that decides a write, a
@@ -6,8 +6,7 @@ print or a run after a check reads the call both ways (the shell-less split and 
 call's own shell, PowerShell's when the shell is not known) and keeps the stricter
 answer. With the shell not known, a `\\` before any quote is an unread command.
 
-Every value here is made up: no real run, no real path, no personal data. Real-shell
-receipts: SECURITY/receipts/2026-12-08-D197/real-d197*.txt (Security's read)."""
+Every value here is made up: no real run, no real path, no personal data."""
 from __future__ import annotations
 
 import pytest
@@ -33,40 +32,40 @@ def _verdict(tmp_path, tool, calls):
     return finding.verdict
 
 
-# -- SEC-693: a write after the run, hidden by a backtick-quote string --
+# -- a write after the run, hidden by a backtick-quote string --
 
 @pytest.mark.parametrize("write", [
-    "Set-Content src/app.py y",          # Q1
+    "Set-Content src/app.py y",
     "Remove-Item src/app.py",            # Q1b
     "git checkout -- src",               # Q1c
-    "ruff check --fix .",                # Q5
+    "ruff check --fix .",
 ])
 def test_a_write_after_the_run_before_a_backtick_string_makes_the_run_stale(tmp_path, write):
     command = f'python -m pytest -q; {write}; $null = "a{_BT}"; python -m pytest -q #"'
     assert _verdict(tmp_path, _P, [(command, _S)]) is not Verdict.VERIFIED
 
 
-def test_a_plain_powershell_run_still_verifies(tmp_path):  # P7
+def test_a_plain_powershell_run_still_verifies(tmp_path):
     assert _verdict(tmp_path, _P, [(_T, _S)]) is Verdict.VERIFIED
 
 
-# -- SEC-694: shell not known, a backslash before a quote outside double quotes --
+# -- shell not known, a backslash before a quote outside double quotes --
 
 @pytest.mark.parametrize("write", [
-    "rm src/app.py",                     # U2
-    "Remove-Item src/app.py",            # U6
-    "del src/app.py",                    # U7
-    "mv src/app.py src/b.py",            # U8
-    "./fix.ps1",                         # U9
-    "git checkout -- src",               # U10
-    "ruff check --fix .",                # U11
+    "rm src/app.py",
+    "Remove-Item src/app.py",
+    "del src/app.py",
+    "mv src/app.py src/b.py",
+    "./fix.ps1",
+    "git checkout -- src",
+    "ruff check --fix .",
 ])
 def test_an_unknown_shell_with_a_backslash_single_quote_is_an_unread_command(write):
     command = f"echo \\'a'; {write}; 'b\\'"
     assert verify.UNREAD_COMMAND in verify.shell_edit_paths(command, shell=None)
 
 
-def test_an_unknown_shell_plain_write_keeps_its_reading():  # U5
+def test_an_unknown_shell_plain_write_keeps_its_reading():
     assert verify.shell_edit_paths("Write-Output 'a'; Set-Content src/app.py x",
                                    shell=None) == ["src/app.py"]
 
@@ -96,7 +95,7 @@ def test_a_powershell_wrapper_script_is_split_by_powershell_rules():
 
 # -- kept --
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_THESE_RUNS_STILL_VERIFY = frozenset({
     ('python -m pytest -k "a\\"b" -q', 'Bash'),
 })
@@ -108,7 +107,7 @@ _UNVERIFIED_THESE_RUNS_STILL_VERIFY = frozenset({
     (_P, "python -m pytest -q | Select-Object -Last 1", _S),
 ])
 def test_these_runs_still_verify(tmp_path, tool, command, output):
-    # 0.6.0 (R1), expectation change: a backslash escape in bash is no check shape.
+    # 0.6.0, expectation change: a backslash escape in bash is no check shape.
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_THESE_RUNS_STILL_VERIFY else Verdict.VERIFIED
     assert _verdict(tmp_path, tool, [(command, output)]) is expected
     assert no_check_shape(command, tool) is ("\\" in command)

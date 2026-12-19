@@ -1,4 +1,4 @@
-"""The check shapes a check claim may rest on (rule R1, 0.6.0): an allow-list, fail closed.
+"""The check shapes a check claim may rest on (0.6.0): an allow-list, fail closed.
 
 A check claim (tests, build, lint, type check) reads VERIFIED only when the whole call that backs
 it matches this grammar; anything else reads UNVERIFIED with the part that did not match. It is
@@ -60,7 +60,7 @@ class Spec:
     need: frozenset = frozenset()  # at least one of these flags must be given
     lint_tail: bool = False  # `-- -D LINT ...` after the flags (cargo clippy)
     no_slash: bool = False  # a word starting `/` is a switch (MSBuild `/t:Clean`): refused, but
-    # a path (`/home/u/p/Tests.csproj`, see _slash_path) is an operand (round 24, row C10)
+    # a path (`/home/u/p/Tests.csproj`, see _slash_path) is an operand
 
 
 def _s(*words: str) -> frozenset:
@@ -116,7 +116,7 @@ _FLAKE8 = Spec(bools=_s("--count", "--statistics", "--show-source", "-q"),
                          "--extend-exclude", "--max-complexity"))
 _PYLINT = Spec(bools=_s("-E", "--errors-only"),
                values={**_v("--disable", "--enable", "--fail-under"),
-                       # round 23, row 166: `text:pkg/app.py` writes the report to that file
+                       # `text:pkg/app.py` writes the report to that file
                        "--output-format": _s("text", "parseable", "colorized", "json", "json2",
                                              "msvs"),
                        **_v("-j", "--jobs", kind=NUM), "--score": _s("y", "n", "yes", "no")})
@@ -168,7 +168,7 @@ _PHPUNIT = Spec(bools=_s("--testdox", "--stop-on-failure", "--no-coverage"),
                 values={**_v("--filter", "--testsuite"), "--colors": _s("auto", "never", "always")})
 _DOTNET = Spec(bools=_s("--no-restore", "--no-build", "--nologo"),
                values=_v("-c", "--configuration", "-v", "--verbosity", "--filter", "-f", "--framework"),
-               no_slash=True)  # round 23, row 169: `/t:Clean`, `/p:VSTestNoBuild=true`
+               no_slash=True)  # `/t:Clean`, `/p:VSTestNoBuild=true`
 _MVN = Spec(bools=_s("-q", "-B", "--batch-mode", "-am", "-o", "-e", "-U", "--no-transfer-progress", "-ntp"),
             values=_v("-pl", "-T"),
             operand_set=_s("clean", "test", "package", "compile", "install", "verify"), operand_needed=True)
@@ -350,12 +350,12 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
         if not part or any(not isinstance(t, _Word) and t != "&" for t in part):
             raise Refused("an empty part or a misplaced operator")
     if cut:
-        # Round 23, row 172 (c): only a runner whose last lines are one whole-run summary
+        # Only a runner whose last lines are one whole-run summary
         # keeps that summary under a last-lines cut (go and cargo print one line per package
         # or binary: `go test ./... | tail -3` hides a failing package above).
         if not any(isinstance(t, _Word) for t in parts[-1]):
             # A last part of `&` alone names no program to cut after; without the cut
-            # it reads "`&`", so it reads the same here (round 24: it raised IndexError).
+            # it reads "`&`", so it reads the same here (it used to raise IndexError).
             raise Refused("`&`")
         if not _runners(parts[-1], sh) & _SUMMARY_LAST:
             raise Refused("a line cut after a runner that does not end with one summary line")
@@ -364,7 +364,7 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
 
 def _runners(part: list, sh: str) -> set[str]:
     """The program names a part starts: its program and the tool or module a runner starts.
-    Round 25, section g: in bash, past the settings and `timeout N` before it, as programs()
+    In bash, past the settings and `timeout N` before it, as programs()
     reads them (`CI=1 python -m pytest -q | tail -n 5` cuts after pytest); _check_part still
     reads each of them."""
     started: list[str] = []
@@ -379,7 +379,7 @@ def _runners(part: list, sh: str) -> set[str]:
 
 def _past_settings(words: list[str]) -> int:
     """The index of the first word past the settings (`NAME=value`) and `timeout N` that
-    start a part: walked by index, the list cut once (round 24)."""
+    start a part: walked by index, the list cut once."""
     lead = 0
     while lead < len(words) and ("=" in words[lead] or words[lead] == "timeout"):
         lead += 2 if words[lead] == "timeout" else 1
@@ -389,7 +389,7 @@ def _past_settings(words: list[str]) -> int:
 def _lines_ok(tail: list, sh: str) -> bool:
     """True for one last-lines cut after the pipe: bash `tail` with a line count, PowerShell
     `Select-Object -Last N`. Nothing else, and no quoted word. A first-lines cut (`head`,
-    `-First`) is refused (round 23, row 172 (b)): it drops the summary, and under PowerShell
+    `-First`) is refused: it drops the summary, and under PowerShell
     it stops the program early, which hid its exit code in a real run."""
     words = [t.text for t in tail if isinstance(t, _Word) and not t.quoted]
     if len(words) != len(tail) or not words:
@@ -404,10 +404,10 @@ def _lines_ok(tail: list, sh: str) -> bool:
     return False
 
 
-# Runners whose last output lines are one whole-run summary (round 23, row 172 (c)).
+# Runners whose last output lines are one whole-run summary.
 _SUMMARY_LAST = frozenset({"pytest", "py.test", "mypy", "ruff", "jest", "vitest"})
 # Of those, jest and vitest end with two summary lines, the suites (files) line first, and a
-# test file that fails to load shows only there (round 24, row 177): a cut must keep it.
+# test file that fails to load shows only there: a cut must keep it.
 _SUITES_LINE = {"jest": "Test Suites:", "vitest": "Test Files"}
 
 
@@ -523,7 +523,7 @@ def _args(spec: Spec, args: list[str], what: str) -> None:
 
 
 def _slash_path(word: str) -> bool:
-    """A word starting `/` that names a path, not an MSBuild switch (round 24, row C10): its
+    """A word starting `/` that names a path, not an MSBuild switch: its
     first part is not empty, holds no `:`, and another `/` follows (`/home/u/p/Tests.csproj`)."""
     first, slash, _ = word[1:].partition("/")
     return bool(first) and ":" not in first and bool(slash)
@@ -549,7 +549,7 @@ def _lint_tail(rest: list[str]) -> bool:
 def _reading(command: str, sh: str) -> str | None:
     text = command.strip()
     if sh == "powershell":
-        at = 0  # each `$env:NAME=v;` setting moves an index; the text is cut once (round 24)
+        at = 0  # each `$env:NAME=v;` setting moves an index; the text is cut once
         while True:
             m = _PS_ENV.match(text, at)
             if not m:
@@ -587,19 +587,19 @@ def accepts(command: str, shell: str | None) -> bool:
 
 def printed_text(command: str) -> str:
     """`command` with its quote and escape characters dropped: the words as a program it
-    starts prints them back (round 25, row 189: `pytest -q 5" passed in 0.10s"` prints
+    starts prints them back (`pytest -q 5" passed in 0.10s"` prints
     `5 passed in 0.10s`), for the tests of a marker the output may only echo."""
     return re.sub(r"[\"'`\\]", "", command)
 
 
 def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | None:
     """For a call `accepts` takes that cuts the output of jest or vitest to its last lines: why
-    the kept output does not show the whole run, else None (round 24, row 177). The suites line
+    the kept output does not show the whole run, else None. The suites line
     (jest `Test Suites:`, vitest `Test Files`) must start a line of the output, and the command
     must not carry its words (the output may then only echo them)."""
     for sh in ("bash", "powershell") if shell is None else (shell,):
         text = command.strip()
-        at = 0  # past the `$env:NAME=v;` settings by index; the text is cut once (round 24)
+        at = 0  # past the `$env:NAME=v;` settings by index; the text is cut once
         while sh == "powershell" and (m := _PS_ENV.match(text, at)):
             at = m.end()
         text = text[at:]
@@ -623,12 +623,12 @@ def cut_summary_doubt(command: str, shell: str | None, output: str) -> str | Non
 def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:
     """For a call `accepts` takes: (the program words it starts, as written, runners and the
     tools they start included: `npx jest` gives npx and jest; the modules `python -m` runs).
-    Rule R4 reads these against the files written before the check."""
+    The plant rule reads these against the files written before the check."""
     words_out: list[str] = []
     modules: list[str] = []
     for sh in ("bash", "powershell") if shell is None else (shell,):
         text = command.strip()
-        at = 0  # past the `$env:NAME=v;` settings by index; the text is cut once (round 24)
+        at = 0  # past the `$env:NAME=v;` settings by index; the text is cut once
         while sh == "powershell" and (m := _PS_ENV.match(text, at)):
             at = m.end()
         text = text[at:]
@@ -638,7 +638,7 @@ def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:
             continue
         for part in parts:
             words = [t.text for t in part if isinstance(t, _Word)]
-            words = words[_past_settings(words):]  # settings and `timeout N` (round 24)
+            words = words[_past_settings(words):]  # settings and `timeout N`
             if not words or (words[0].lower() in ("cd", "set-location", "sl") and len(words) == 2):
                 continue
             _program_words(words, words_out, modules)
@@ -648,7 +648,7 @@ def programs(command: str, shell: str | None) -> tuple[list[str], list[str]]:
 def _program_words(words: list[str], out: list[str], modules: list[str]) -> None:
     at = 0
     # `uv run X`, `poetry run X` and `bundle exec X` (any second word) start X too: walked by
-    # index, not by a call per pair on the rest of the list (round 24: a long run of pairs took
+    # index, not by a call per pair on the rest of the list (a long run of pairs took
     # square time and raised RecursionError).
     while program_name(words[at]) in ("uv", "poetry", "bundle") and len(words) - at > 2:
         out.append(words[at])

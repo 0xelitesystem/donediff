@@ -1,13 +1,13 @@
-"""Round 24: read-only tools that save files, line cuts that drop the suites line, dotnet
-operands, and the echoed-marker test in linear time (rows 173, 177, C10, 172 (a)).
+"""Read-only tools that save files, line cuts that drop the suites line, dotnet
+operands, and the echoed-marker test in linear time.
 
-Row 173: Claude Code's Artifact tool reads a published page, but with `path` or `paths` it saves
+Claude Code's Artifact tool reads a published page, but with `path` or `paths` it saves
 published files into `out_dir`: that form is an edit, and the files it saves are named for the
-edit listing, the planted-file rule (R4) and the check-setup signal. A save-target key (`out_dir`,
-`output_path`, `save_as`, `destination` ...) makes any read-only-named tool an edit. Row 177: jest
+edit listing, the planted-file rule and the check-setup signal. A save-target key (`out_dir`,
+`output_path`, `save_as`, `destination` ...) makes any read-only-named tool an edit. jest
 and vitest end with two summary lines, the suites (files) line first, and a test file that fails
-to load shows only there: a last-lines cut must keep that line. Row C10: `dotnet test
-/home/u/p/Tests.csproj` names a project, not an MSBuild switch. Row 172 (a): a pass marker the
+to load shows only there: a last-lines cut must keep that line. `dotnet test
+/home/u/p/Tests.csproj` names a project, not an MSBuild switch. A pass marker the
 command itself carries is found in one pass over each text, not one pass per marker.
 
 Each case asserts the exact verdict, the exact signals and the exact score.
@@ -68,7 +68,7 @@ OK = sh("pytest -q", PASS)
 JOK = sh("npx jest", JEST)
 READ = {"action": "read", "url": URL}
 
-# ---- row 173: a read-only-named tool that saves a file ---------------------------------------
+# ---- a read-only-named tool that saves a file ------------------------------------------------
 # After a pass, the saved file is an edit: STALE 50, no signal.
 SAVES_AFTER_PASS = [
     ("T1", "Artifact", {**READ, "path": "app.py", "out_dir": ROOT + "src"}),
@@ -120,7 +120,7 @@ def test_an_artifact_read_saving_into_a_program_folder_plants_the_program(tmp_pa
 # Controls after a pass: no file saved, VERIFIED 100, no signal.
 READS = [
     ("artifact read, url only", "Artifact", dict(READ)),
-    # round 25 (C11): with no `out_dir` the tool saves into its own scratchpad folder
+    # With no `out_dir` the tool saves into its own scratchpad folder
     ("path, no out_dir", "Artifact", {**READ, "path": "app.py"}),
     ("T3 publish, file_path", "Artifact", {"file_path": ROOT + "report.html"}),
     ("publish action, file_path", "Artifact", {"action": "publish", "file_path": ROOT + "report.html"}),
@@ -148,7 +148,7 @@ def test_a_tool_write_naming_a_setup_file_before_the_check_raises_the_signal(tmp
     _check(tmp_path, calls, "VERIFIED", [SETUP], 92)
 
 
-# ---- row 177: a last-lines cut must keep the suites (files) line ------------------------------
+# ---- a last-lines cut must keep the suites (files) line ---------------------------------------
 JCUT = "Tests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        1.5 s\nRan all test suites."
 J3 = "Tests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        1.5 s"
 VCUT = "      Tests  12 passed (12)\n   Start at  10:00:00\n   Duration  1.20s"
@@ -196,7 +196,7 @@ def test_a_line_cut_must_keep_the_suites_line(tmp_path, call, verdict, signals, 
         assert why in evidence
 
 
-# ---- row C10: dotnet operands ------------------------------------------------------------------
+# ---- dotnet operands ---------------------------------------------------------------------------
 # Each switch form is refused (the argument as given, the reason as the check-shape rule words it).
 SWITCHES = {
     "/t:Clean": "the switch `/t:Clean`", "/p:X=Y": "the switch `/p:X=Y`",
@@ -229,7 +229,7 @@ def test_a_dotnet_project_path_is_an_operand(tmp_path, call):
     _check(tmp_path, [call], "VERIFIED", [], 100)
 
 
-# ---- row 172 (a): the echoed-marker test stays linear --------------------------------------------
+# ---- the echoed-marker test stays linear ---------------------------------------------------------
 SIZE = 32 * 1024
 
 

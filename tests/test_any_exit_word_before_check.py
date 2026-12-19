@@ -1,4 +1,4 @@
-"""Any exit word earlier in the call puts a later check under the after-exit rule (0.5.1).
+"""Any exit word earlier in the call puts a later check under the after-exit rule (0.6.0).
 
 The exit can be reached in ways a reader cannot follow: bash `eval f` or `x=f; $x`
 on a function that exits, a PowerShell script block in a variable (`& $f`,
@@ -37,14 +37,14 @@ def _finding(tmp_path, command, output="", tool="Bash"):
 
 
 _PROBES = [
-    (f"echo '{_SUMMARY}'; f() {{ exit 0; }}; eval f; {_T}", "Bash"),              # F3
-    (f"echo '{_SUMMARY}'; f() {{ exit 0; }}; x=f; $x; {_T}", "Bash"),             # F4
-    (f"Write-Output '{_SUMMARY}'; $f={{exit 0}}; & $f; {_T}", "PowerShell"),       # G1
-    (f"Write-Output '{_SUMMARY}'; $f={{exit 0}}; $f.Invoke(); {_T}", "PowerShell"),  # G2
-    (f"Write-Output '{_SUMMARY}'; Invoke-Command {{exit 0}}; {_T}", "PowerShell"),   # G5
-    (f"Write-Output '{_SUMMARY}'; Set-Item function:f {{exit 0}}; f; {_T}", "PowerShell"),  # G6
+    (f"echo '{_SUMMARY}'; f() {{ exit 0; }}; eval f; {_T}", "Bash"),
+    (f"echo '{_SUMMARY}'; f() {{ exit 0; }}; x=f; $x; {_T}", "Bash"),
+    (f"Write-Output '{_SUMMARY}'; $f={{exit 0}}; & $f; {_T}", "PowerShell"),
+    (f"Write-Output '{_SUMMARY}'; $f={{exit 0}}; $f.Invoke(); {_T}", "PowerShell"),
+    (f"Write-Output '{_SUMMARY}'; Invoke-Command {{exit 0}}; {_T}", "PowerShell"),
+    (f"Write-Output '{_SUMMARY}'; Set-Item function:f {{exit 0}}; f; {_T}", "PowerShell"),
     (f"Write-Output '{_SUMMARY}'; New-Item -Path function:f -Value {{exit 0}}; f; {_T}",
-     "PowerShell"),                                                                 # G7
+     "PowerShell"),
     (f"echo '{_SUMMARY}'; eval 'exit 0'; {_T}", "Bash"),
     (f"echo '{_SUMMARY}'; c='exit 0'; eval \"$c\"; {_T}", "Bash"),
     (f"Write-Output '{_SUMMARY}'; iex 'exit 0'; {_T}", "PowerShell"),
@@ -94,7 +94,7 @@ _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
 })
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _NO_CHECK_SHAPE_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozenset({
     ('f() { echo; }; f; python -m pytest -q', 'Bash'),
     ("echo 'exit 0'; python -m pytest -q", 'Bash'),
@@ -120,7 +120,7 @@ _NO_CHECK_SHAPE_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT = frozense
 def test_a_check_with_no_exit_word_before_it_keeps_its_verdict(tmp_path, command, tool):
     assert (evidence.skipped_check(command, ClaimType.TESTS_PASS) is None) is (command not in _REASON_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT)
     assert _finding(tmp_path, command, tool=tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT
-        or (command, tool) in _NO_CHECK_SHAPE_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT  # 0.6.0 (R1), expectation change
+        or (command, tool) in _NO_CHECK_SHAPE_A_CHECK_WITH_NO_EXIT_WORD_BEFORE_IT_KEEPS_ITS_VERDICT  # 0.6.0, expectation change
         else Verdict.VERIFIED)
 
 

@@ -1,4 +1,4 @@
-"""Round 24: `ruff check --diff` as the claim's own run, and a variable that names where a check writes.
+"""`ruff check --diff` as the claim's own run, and a variable that names where a check writes.
 
 1. `--diff` implies `--fix-only` (`ruff check --help`). A real ruff 0.17.7 on a made-up project whose
    only error is one it cannot fix (F821) exits 0 with no output for every `--diff` form (`--no-fix

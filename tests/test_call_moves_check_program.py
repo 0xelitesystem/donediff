@@ -1,4 +1,4 @@
-"""More ways a call replaces the check's program (0.5.1).
+"""More ways a call replaces the check's program (0.6.0).
 
 PowerShell defines a function through the `function:` drive too (`Set-Item
 function:python {...}`, `New-Item -Path function:python -Value {...}`,
@@ -93,7 +93,7 @@ def test_the_path_change_is_named(command):
     assert why == "the call can change where `python` is found"
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
     ('echo $PATH; python -m pytest -q', 'Bash'),
     ("echo 'PATH=x'; python -m pytest -q", 'Bash'),
@@ -114,13 +114,13 @@ _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is expected
 
 
 def test_a_prefix_off_the_allow_list_now_caps_it(tmp_path):
-    # Was a control above (None, VERIFIED). SEC-671 B (0.5.1): a prefix hands the
+    # Was a control above (None, VERIFIED). From 0.6.0: a prefix hands the
     # name to the check's program, so it goes through the allow list.
     command = f"MYPATH=x {_T}"
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS)

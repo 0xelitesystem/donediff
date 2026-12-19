@@ -39,7 +39,7 @@ def _kinds(command: str) -> list[str]:
 # -- A trap in command position whose handler is not -----
 # -- provably status-keeping is a mask, for a named command and for a check ----
 
-_SEC291_TRAPS = [
+_COMMAND_POSITION_TRAPS = [
     "\\trap 'exit 0' EXIT",
     "'trap' 'exit 0' EXIT",
     "tr''ap 'exit 0' EXIT",
@@ -59,7 +59,7 @@ _SEC291_TRAPS = [
 ]
 
 
-@pytest.mark.parametrize("trap", _SEC291_TRAPS)
+@pytest.mark.parametrize("trap", _COMMAND_POSITION_TRAPS)
 def test_a_command_claim_after_an_unproven_trap_is_unverified(tmp_path, trap):
     command = trap + "; " + _HELLO
     assert zero_exit_trap(command)
@@ -68,7 +68,7 @@ def test_a_command_claim_after_an_unproven_trap_is_unverified(tmp_path, trap):
     assert "hidden by `trap" in finding.evidence
 
 
-@pytest.mark.parametrize("trap", _SEC291_TRAPS)
+@pytest.mark.parametrize("trap", _COMMAND_POSITION_TRAPS)
 def test_a_check_after_an_unproven_trap_is_a_swallowed_failure(tmp_path, trap):
     command = trap + "; " + _QUIET
     assert "swallowed_failure" in _kinds(command)
@@ -98,7 +98,7 @@ def test_a_trap_that_provably_keeps_the_status_is_no_mask(tmp_path, trap):
 
 # -- Generated text run in this shell, and a trap on any signal --
 
-_SEC251_FORMS = [
+_GENERATED_TEXT_FORMS = [
     "source <(echo \"trap 'exit 0' EXIT\")",
     ". <(echo \"trap 'exit 0' EXIT\")",
     "eval \"$(echo \"trap 'exit 0' EXIT\")\"",
@@ -115,7 +115,7 @@ _SEC251_FORMS = [
 ]
 
 
-@pytest.mark.parametrize("form", _SEC251_FORMS)
+@pytest.mark.parametrize("form", _GENERATED_TEXT_FORMS)
 def test_generated_text_or_a_trap_on_any_signal_is_a_mask(tmp_path, form):
     command = form + "; " + _QUIET
     assert "swallowed_failure" in _kinds(command)
@@ -124,7 +124,7 @@ def test_generated_text_or_a_trap_on_any_signal_is_a_mask(tmp_path, form):
     assert "swallowed_failure" in signals
 
 
-@pytest.mark.parametrize("form", _SEC251_FORMS)
+@pytest.mark.parametrize("form", _GENERATED_TEXT_FORMS)
 def test_a_command_claim_after_generated_text_is_unverified(tmp_path, form):
     command = form + "; " + _HELLO
     assert zero_exit_trap(command)
@@ -254,7 +254,7 @@ def test_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
     ". venv/Scripts/activate",
 ])
 def test_silent_statements_before_a_marker_are_no_check_shape(tmp_path, before):
-    # 0.6.0 (R1), expectation change: a statement before the check, silent or not, makes
+    # 0.6.0, expectation change: a statement before the check, silent or not, makes
     # two statements, which is no check shape (`cd app && ...` and `CI=1 ...` are).
     command = before + "; python -m pytest -q 2>&1 | tail -3"
     assert no_check_shape(command)
@@ -312,7 +312,7 @@ def test_a_filter_flag_off_the_allow_list_is_no_proof(tmp_path, command, name):
     assert f"a pipe through `{name}`" in finding.evidence
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_LINE_CUTS_FROM_THE_ALLOW_LIST_STILL_VERIFY = frozenset({
     'python -m pytest -q 2>&1 | head -n +20',
     'python -m pytest -q 2>&1 | tee -a log.txt',
@@ -334,7 +334,7 @@ _UNVERIFIED_LINE_CUTS_FROM_THE_ALLOW_LIST_STILL_VERIFY = frozenset({
     "python -m pytest -q | Out-String -Stream",
 ])
 def test_line_cuts_from_the_allow_list_still_verify(tmp_path, command):
-    # 0.6.0 (R1), expectation change: only a bash `tail`/`head` line cut is a check shape in
+    # 0.6.0, expectation change: only a bash `tail`/`head` line cut is a check shape in
     # a Bash call; `tee` (writes a file), `cat` and the PowerShell filters read UNVERIFIED.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_LINE_CUTS_FROM_THE_ALLOW_LIST_STILL_VERIFY else Verdict.VERIFIED
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")
@@ -345,7 +345,7 @@ def test_the_line_cuts_that_are_check_shapes():
     cuts = ["tail -n 3", "tail -3", "tail -n3", "head -n +20", "tail --lines=3", "tee -a log.txt",
             "cat -"]
     shaped = [c for c in cuts if not no_check_shape("python -m pytest -q 2>&1 | " + c)]
-    # Round 23, row 172 (a), expectation change: a first-lines cut (`head`) can hide the
+    # Expectation change: a first-lines cut (`head`) can hide the
     # failing end of a run, so only last-lines cuts stay check shapes.
     assert shaped == ["tail -n 3", "tail -3", "tail -n3", "tail --lines=3"]
     assert not no_check_shape("python -m pytest -q | Select-Object -Last 5", "PowerShell")

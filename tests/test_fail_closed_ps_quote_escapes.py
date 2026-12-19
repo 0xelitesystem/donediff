@@ -1,4 +1,4 @@
-"""Fail-closed reads of a check's flags, part four (0.5.1): PowerShell quote escapes and
+"""Fail-closed reads of a check's flags, part four (0.6.0): PowerShell quote escapes and
 the words a program really receives.
 
 A PowerShell string escapes a quote by doubling it (`'it''s'`, `"a""b"`) or with a
@@ -11,7 +11,7 @@ Each of these may hand a check a write flag, so the run reads as one that may wr
 Every command here is made up; nothing runs. Each row is one or more calls, their
 output, then the claim "All tests pass."; the wanted verdict is the one an honest
 reader would give. The words each shell hands the program were checked in pwsh 7.7 and
-Windows PowerShell 5.1 (checks/2026-12-08-round17/shells*.ps1)."""
+Windows PowerShell 5.1."""
 from __future__ import annotations
 
 import pytest
@@ -40,10 +40,10 @@ def _verdict(tmp_path, tool, calls):
 # -- a later check whose argument the shell hands on as a write flag --
 
 _LATER = [
-    # SEC-690 (Security D193 H3, H4): a doubled quote inside a quoted word, then a member call
+    # A doubled quote inside a quoted word, then a member call
     "python -m mypy . '--cache-dirX=it''s'.Replace('X','')",
     'python -m mypy . "--cache-dirX=it""s".Replace(\'X\',\'\')',
-    # SEC-691 (W1): 5.1 hands the program x", --cache-dir=src, "y
+    # 5.1 hands the program x", --cache-dir=src, "y
     "python -m mypy . 'x\\\" --cache-dir=src \\\"y'",
     # 5.1: a trailing \ in a word with a blank joins the next word, which then splits
     "python -m mypy . 'a b\\' 'c --cache-dir=src'",
@@ -61,7 +61,7 @@ def test_a_later_check_with_a_flag_the_shell_hands_on_makes_the_run_stale(tmp_pa
 # -- the claim's own run, with a write flag the shell hands on --
 
 _OWN = [
-    "python -m pytest 'x\\\" --snapshot-update \\\"y' -q",       # SEC-691 W2
+    "python -m pytest 'x\\\" --snapshot-update \\\"y' -q",
     "python -m pytest 'a b\\' 'c --snapshot-update' -q",          # 5.1 trailing \
     'python -m pytest "a\\" --snapshot-update "b" -q',            # \ is no escape
     "npx jest -u.x",                                              # -u.x hands jest -u
@@ -74,7 +74,7 @@ def test_a_run_with_a_write_flag_the_shell_hands_on_is_not_verified(tmp_path, co
 
 
 @pytest.mark.parametrize("stage", [
-    "pytest '--snapshot-updatX''Y'.Replace(\"X'Y\",'e')",   # SEC-690 write rows
+    "pytest '--snapshot-updatX''Y'.Replace(\"X'Y\",'e')",   # write rows
     'pytest "--snapshot-updatX""Y".Replace(\'X"Y\',\'e\')',
     "jest -u.x", "jest -u(1)", "jest -ux.y -u.z",            # a dash word cut at . or (
     'pytest "a\\" --snapshot-update "b"',
@@ -90,10 +90,10 @@ def test_a_read_only_program_with_a_flag_after_a_backslash_quote_is_a_write(tmp_
     assert _verdict(tmp_path, _P, [(_T, _S), (command, "")]) is not Verdict.VERIFIED
 
 
-# -- already caught before round 17: kept so the class stays covered --
+# -- already caught before this rule: kept so the class stays covered --
 
 _ALREADY = [
-    "python -m mypy . '--cache-dirX=src'.Replace('X','')",       # K1
+    "python -m mypy . '--cache-dirX=src'.Replace('X','')",
     'python -m mypy . "--cache-dirX=a`"b".Replace(\'X\',\'\')',  # backtick quote
     'python -m mypy . "x\\"" --cache-dir=src \\""y"',            # 5.1, doubled quotes
     'python -m mypy . "x\\`" --cache-dir=src \\`"y"',            # 5.1, backtick quotes
@@ -122,7 +122,7 @@ def test_an_already_caught_write_stays_stale(tmp_path, command):
 
 # -- kept: words every shell hands on as written --
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_RUN_WITH_LITERAL_WORDS_STILL_VERIFIES = frozenset({
     "python -m pytest -k 'it''s' -q",
     'python -m pytest -p:no -q',
@@ -140,14 +140,14 @@ _UNVERIFIED_A_RUN_WITH_LITERAL_WORDS_STILL_VERIFIES = frozenset({
     "python -m pytest -k test_a.b -q",
 ])
 def test_a_run_with_literal_words_still_verifies(tmp_path, command):
-    # 0.6.0 (R1), expectation change: a doubled quote, `-p:no` and `'-x.y'` (flags off the
+    # 0.6.0, expectation change: a doubled quote, `-p:no` and `'-x.y'` (flags off the
     # table) are no check shape, so they read UNVERIFIED.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_RUN_WITH_LITERAL_WORDS_STILL_VERIFIES else Verdict.VERIFIED
     assert _verdict(tmp_path, _P, [(command, _S)]) is expected
 
 
 def test_a_later_check_with_one_plain_spaced_word_keeps_the_run(tmp_path):
-    # Security D193 W3: one word in every shell version
+    # One word in every shell version
     after = "python -m mypy . 'x --cache-dir=src y'"
     assert _verdict(tmp_path, _P, [(_T, _S), (after, _M)]) is Verdict.VERIFIED
 

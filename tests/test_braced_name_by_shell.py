@@ -1,4 +1,4 @@
-"""A braced name `${...}` is read whole only under PowerShell rules (0.5.1).
+"""A braced name `${...}` is read whole only under PowerShell rules (0.6.0).
 
 PowerShell ends a braced name at its first `}`; bash does not when that `}` sits in
 quotes inside `${...}`. In a Bash call `echo ${x:-'}'}; e\\xit 0; : \\'` runs `exit 0`:

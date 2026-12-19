@@ -1,4 +1,4 @@
-"""A clause word counts only in its own chain, and `do {` only at a statement start (0.5.1).
+"""A clause word counts only in its own chain, and `do {` only at a statement start (0.6.0).
 
 Without its `if`, a PowerShell `else` is a command name: `function else { . $args[-1] };
 else {} while (1) { break }; T` passes `{}`, `while`, `(1)` and `{ break }` to the function,
@@ -53,12 +53,12 @@ def test_statement_word_out_of_its_chain_is_a_command(tmp_path, command):
 
 
 _GREEN = [
-    ("PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T),                 # K1
-    ("PowerShell", _PS + "while ($true) { break }; " + _T),                       # K2
-    ("PowerShell", _PS + "do { break } while ($false); " + _T),                   # K3
-    ("PowerShell", _PS + "switch (1) { 1 { break } }; " + _T),                    # K4
-    ("Bash", _SH + "for x in a b; do break; done; " + _T),                        # K5
-    ("PowerShell", _PS + "if ($true) { }\nwhile ($x) { break }; " + _T),          # K600
+    ("PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T),
+    ("PowerShell", _PS + "while ($true) { break }; " + _T),
+    ("PowerShell", _PS + "do { break } while ($false); " + _T),
+    ("PowerShell", _PS + "switch (1) { 1 { break } }; " + _T),
+    ("Bash", _SH + "for x in a b; do break; done; " + _T),
+    ("PowerShell", _PS + "if ($true) { }\nwhile ($x) { break }; " + _T),
     ("PowerShell", _PS + "if ($true) { } else { }\nforeach ($x in 1,2) { break }; " + _T),
     ("PowerShell", _PS + "function g { }\nwhile ($x) { break }; " + _T),
     ("PowerShell", _PS + "try { } catch { }\nwhile ($x) { break }; " + _T),

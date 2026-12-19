@@ -1,4 +1,4 @@
-"""Round 25, row 183: a write whose destination comes from the input.
+"""A write whose destination comes from the input.
 
 `cp stub ~/bin/pytest` before a passing `pytest -q` is a plant (UNVERIFIED 25). The same write with
 the destination fed by the input is the same plant: the replace string of `xargs` (-I{}, -I {},

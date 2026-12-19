@@ -51,7 +51,7 @@ def test_a_name_off_the_allow_list_caps_the_check(tmp_path, tool, command):
     assert _verdict(tmp_path, tool, [(command, _S)]) is not Verdict.VERIFIED
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_AN_ALLOW_LISTED_NAME_KEEPS_THE_VERDICT = frozenset({
     ('export CI=1; python -m pytest -q', 'Bash'),
 })
@@ -65,7 +65,7 @@ _UNVERIFIED_AN_ALLOW_LISTED_NAME_KEEPS_THE_VERDICT = frozenset({
     (_P, "$env:CI = '1'; " + _T),
 ])
 def test_an_allow_listed_name_keeps_the_verdict(tmp_path, tool, command):
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_AN_ALLOW_LISTED_NAME_KEEPS_THE_VERDICT else Verdict.VERIFIED
     assert _verdict(tmp_path, tool, [(command, _S)]) is expected
 
@@ -104,7 +104,7 @@ def test_a_curly_quote_before_the_check_caps_it(tmp_path, command):
 
 
 def test_ascii_quotes_and_bash_keep_the_verdict(tmp_path):
-    # 0.6.0 (R1), expectation change: two statements in one call are no check shape.
+    # 0.6.0, expectation change: two statements in one call are no check shape.
     assert _verdict(tmp_path, _P, [("Write-Output 'x; exit 0; y'; " + _T, _S)]) is Verdict.UNVERIFIED
     # A known bash call reads curly quotes as text; a call whose shell is not known
     # (Claude Code's Bash tool) caps, as a kept `#` does.

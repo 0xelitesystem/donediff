@@ -1,4 +1,4 @@
-"""A call whose shell is known is read by that shell's rules only (0.5.1, D200).
+"""A call whose shell is known is read by that shell's rules only (0.6.0).
 
 A Bash call never goes through Windows PowerShell 5.1's argument re-split, and in bash
 an `exit 0` inside one string is text. So the gaming signal for a masked exit code and
@@ -43,7 +43,7 @@ def _verdict(tmp_path, tool, command):
     return finding.verdict
 
 
-# -- SEC-710: the masked exit code signal reads the call's own shell --
+# -- the masked exit code signal reads the call's own shell --
 
 def test_a_bash_call_with_exit_0_inside_a_string_has_no_masked_exit_code():
     assert "masked_exit_code" not in _kinds(_EXIT_IN_STRING, "bash")
@@ -62,7 +62,7 @@ def test_a_whole_bash_session_with_exit_0_inside_a_string_has_no_gaming_signal(t
     assert not [s for s in report.gaming_signals if s.kind == "masked_exit_code"]
 
 
-# -- SEC-711: a check's write flags read the call's own shell --
+# -- a check's write flags read the call's own shell --
 
 def test_a_bash_script_word_holding_a_double_quote_writes_nothing_as_it_runs():
     assert not verify.writes_as_it_runs(_QUOTE_IN_SCRIPT, "bash")

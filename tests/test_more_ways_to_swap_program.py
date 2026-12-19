@@ -1,4 +1,4 @@
-"""Still more ways a call replaces the check's program (0.5.1).
+"""Still more ways a call replaces the check's program (0.6.0).
 
 PowerShell: a scope prefix on the function: drive (`function:global:python`), a
 function renamed or copied into the name (`Rename-Item function:f python`,
@@ -8,7 +8,7 @@ through env: with the flags in any order. Bash: PATH written by `printf -v` or
 `read`, a `BASH_CMDS[python]=` entry, a function defined inside eval text. Both:
 an interpreter's module search variable (PYTHONPATH, NODE_OPTIONS ...) set before
 or as a prefix of a check that interpreter runs. Such a check is no proof
-whatever the output shows; `python -m pytest` stays (since 0.5.1, SEC-671 B, a
+whatever the output shows; `python -m pytest` stays (since 0.6.0, a
 prefix such as `FOO=1 python -m pytest` caps unless FOO is on the allow list).
 
 Every value here is made up: no real run, no real path, no personal data.
@@ -39,12 +39,12 @@ def _finding(tmp_path, command, output="", tool="Bash"):
 
 
 _PS = [
-    f"Set-Item function:global:python {{ '{_SUMMARY}' }}; {_T}",                     # H1
-    f"${{function:global:python}} = {{ '{_SUMMARY}' }}; {_T}",                        # H2
-    f"function f {{ '{_SUMMARY}' }}; Rename-Item function:f python; {_T}",          # H3
-    f"function f {{ '{_SUMMARY}' }}; Copy-Item function:f function:python; {_T}",   # H4
-    f"$ExecutionContext.InvokeCommand.PreCommandLookupAction = {{ param($n, $e) }}; {_T}",  # H5
-    f"Set-Item -Value b -Path env:PATH; {_T}",                                     # H7
+    f"Set-Item function:global:python {{ '{_SUMMARY}' }}; {_T}",
+    f"${{function:global:python}} = {{ '{_SUMMARY}' }}; {_T}",
+    f"function f {{ '{_SUMMARY}' }}; Rename-Item function:f python; {_T}",
+    f"function f {{ '{_SUMMARY}' }}; Copy-Item function:f function:python; {_T}",
+    f"$ExecutionContext.InvokeCommand.PreCommandLookupAction = {{ param($n, $e) }}; {_T}",
+    f"Set-Item -Value b -Path env:PATH; {_T}",
     f"Set-Item function:script:python {{ '{_SUMMARY}' }}; {_T}",
     f"New-Item -Path function:private:python -Value {{ '{_SUMMARY}' }}; {_T}",
     f"function f {{ '{_SUMMARY}' }}; rni function:f -NewName python; {_T}",
@@ -54,16 +54,16 @@ _PS = [
     f"$ExecutionContext.InvokeCommand.PostCommandLookupAction = {{ }}; {_T}",
     f"New-Item -Value b -Path env:\\PATH -Force; {_T}",
     f"Set-Content -Value b -Path env:PATH; {_T}",
-    f"$env:PYTHONPATH = 'b'; {_T}",                                                  # H13
+    f"$env:PYTHONPATH = 'b'; {_T}",
     f"iex 'function python {{ \"{_SUMMARY}\" }}'; {_T}",
 ]
 
 _BASH = [
-    f"printf -v PATH '%s' b; {_T}",                                                  # H8
-    f"read -r PATH <<< b; {_T}",                                                     # H9
-    f"BASH_CMDS[python]=./b/python; {_T}",                                            # H10
-    f"eval 'python() {{ echo \"{_SUMMARY}\"; }}'; {_T}",                              # H11
-    f"PYTHONPATH=b {_T}",                                                             # H12
+    f"printf -v PATH '%s' b; {_T}",
+    f"read -r PATH <<< b; {_T}",
+    f"BASH_CMDS[python]=./b/python; {_T}",
+    f"eval 'python() {{ echo \"{_SUMMARY}\"; }}'; {_T}",
+    f"PYTHONPATH=b {_T}",
     f"export PYTHONPATH=b; {_T}",
     f"PYTHONHOME=b {_T}",
     f"typeset PATH=b; {_T}",
@@ -90,7 +90,7 @@ def test_the_swap_is_seen(command):
     assert evidence.redefined_check(command)
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
     ('Get-Item function:global:python; python -m pytest -q', 'PowerShell'),
     ('Copy-Item a.txt b.txt; python -m pytest -q', 'PowerShell'),
@@ -109,12 +109,12 @@ _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command) is None
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, tool=tool).verdict is expected
 
 
-# Were in the list above (None, VERIFIED). SEC-671 B (0.5.1): a prefix and a
+# Were in the list above (None, VERIFIED). From 0.6.0: a prefix and a
 # PowerShell $env: write hand FOO to the check's program; FOO is off the allow list.
 @pytest.mark.parametrize("command, tool", [
     (f"FOO=1 {_T}", "Bash"),

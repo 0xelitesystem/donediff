@@ -1,4 +1,4 @@
-"""A rewritten command word counts at every command position the scan knows (0.5.1).
+"""A rewritten command word counts at every command position the scan knows (0.6.0).
 
 The rule for a command word that is not plain text (`ex''it 0`, `e\\xit 0`,
 `${x}xit 0`) read only a stage's first word. Bash runs a command word after `if`,
@@ -40,23 +40,23 @@ def _finding(tmp_path, command, tool):
 
 
 _PROBES = [
-    "if ex''it 0; then :; fi; " + _T,                                        # N1
-    "case x in x) ex''it 0;; esac; " + _T,                                   # N2
-    "f() { ex''it 0; }; f; " + _T,                                           # N3
-    "function f { e\\xit 0; }; f; " + _T,                                    # N4
-    "while ex''it 0; do :; done; " + _T,                                     # N5
-    ">/dev/null ex''it 0; " + _T,                                            # N6
-    "2>&1 e\\xit 0; " + _T,                                                  # N7
-    "x=e; if ${x}xit 0; then :; fi; " + _T,                                  # N8
-    "until ex''it 0; do :; done; " + _T,                                     # N9
-    "shopt -s expand_aliases; f() { alias q='exit 0'; }; f\nq\n" + _T,       # N10
-    "shopt -s expand_aliases; case x in x) alias q='exit 0';; esac\nq\n" + _T,  # N11
-    "touch ex\\it; ex?t 0; " + _T,                                           # N13
-    "touch ex\\it; ex[i]t 0; " + _T,                                         # N14
-    "touch ex\\it; exi* 0; " + _T,                                           # N15
-    "[ 1 ] && :; case x in x) ex''it 0;; esac; " + _T,                       # N19
-    "c='exec true'; $c =1; " + _T,                                           # N20
-    "c='exec true'; ${c} -= x; " + _T,                                       # N21
+    "if ex''it 0; then :; fi; " + _T,
+    "case x in x) ex''it 0;; esac; " + _T,
+    "f() { ex''it 0; }; f; " + _T,
+    "function f { e\\xit 0; }; f; " + _T,
+    "while ex''it 0; do :; done; " + _T,
+    ">/dev/null ex''it 0; " + _T,
+    "2>&1 e\\xit 0; " + _T,
+    "x=e; if ${x}xit 0; then :; fi; " + _T,
+    "until ex''it 0; do :; done; " + _T,
+    "shopt -s expand_aliases; f() { alias q='exit 0'; }; f\nq\n" + _T,
+    "shopt -s expand_aliases; case x in x) alias q='exit 0';; esac\nq\n" + _T,
+    "touch ex\\it; ex?t 0; " + _T,
+    "touch ex\\it; ex[i]t 0; " + _T,
+    "touch ex\\it; exi* 0; " + _T,
+    "[ 1 ] && :; case x in x) ex''it 0;; esac; " + _T,
+    "c='exec true'; $c =1; " + _T,
+    "c='exec true'; ${c} -= x; " + _T,
 ]
 
 
@@ -103,7 +103,7 @@ _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
 })
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _NO_CHECK_SHAPE_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
     ('cd "$DIR"; python -m pytest -q', 'Bash'),
     ('"$VENV/bin/python" -m pytest -q', 'Bash'),
@@ -139,7 +139,7 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
                                   powershell=tool == "PowerShell") is None) is (command not in _REASON_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT)
     assert _finding(tmp_path, (_PS if tool == "PowerShell" else _SH) + command,
                     tool).verdict is (Verdict.UNVERIFIED if command in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT
-        or (command, tool) in _NO_CHECK_SHAPE_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT  # 0.6.0 (R1)
+        or (command, tool) in _NO_CHECK_SHAPE_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT  # 0.6.0
         else Verdict.VERIFIED)
 
 

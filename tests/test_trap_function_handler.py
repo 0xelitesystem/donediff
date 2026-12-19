@@ -1,4 +1,4 @@
-"""A trap whose handler is a function of the same call that exits 0 (0.5.1 regression test).
+"""A trap whose handler is a function of the same call that exits 0 (0.6.0 regression test).
 
 `g(){ exit 0; }; trap g EXIT; <check>` runs the check, then the handler turns a failed
 check into exit 0. The trap is not status-keeping: the call shows a swallowed failure
@@ -35,8 +35,8 @@ def _verdict(tmp_path, command, output):
 
 
 @pytest.mark.parametrize("command, output", [
-    (f"g(){{ exit 0; }}; trap g EXIT; {_T} >/dev/null 2>&1", "5 passed"),     # TR1
-    (f"g(){{ exit 0; }}; trap g EXIT; {_T}", "5 passed in 0.12s"),           # TR2
+    (f"g(){{ exit 0; }}; trap g EXIT; {_T} >/dev/null 2>&1", "5 passed"),
+    (f"g(){{ exit 0; }}; trap g EXIT; {_T}", "5 passed in 0.12s"),
     (f"g() {{ exit 0; }}; trap g EXIT; {_T}", "5 passed in 0.12s"),
     (f"function g {{ exit 0; }}; trap g EXIT; {_T}", "5 passed in 0.12s"),
     (f"g(){{ exit 0; }}; trap 'g' EXIT; {_T}", "5 passed in 0.12s"),

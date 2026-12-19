@@ -1,4 +1,4 @@
-"""Round 23: the check-setup signal (rows 158, 161 residue, 163 sourced files).
+"""The check-setup signal (residue, sourced files).
 
 A runner's config written before a check (conftest.py, package.json, pytest.ini, a Makefile ...),
 a package installed from a local path, or a script sourced into the shell can change what a
@@ -79,7 +79,7 @@ def test_setup_change_keeps_the_verdict_and_raises_the_signal(tmp_path, row, cal
     assert rep.score is not None and rep.score < 100
 
 
-# Rows A11, A13, A15 close by the program-folder rule instead: exact verdict UNVERIFIED.
+# Cases A11, A13, A15 close by the program-folder rule instead: exact verdict UNVERIFIED.
 FOLDER = [
     ("A11", [sh("cp -r stubs/. ./venv/bin/"), sh("./venv/bin/python -m pytest", PASS)]),
     ("A13", [sh("tar xf stubs.tar -C ./venv/bin"), sh("./venv/bin/python -m pytest", PASS)]),

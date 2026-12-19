@@ -1,4 +1,4 @@
-"""Reading write targets stays fast on a call with many quotes (0.5.1).
+"""Reading write targets stays fast on a call with many quotes (0.6.0).
 
 For each quoted span the reader checks whether a redirect or an output flag stands
 right before it (a quoted target is kept). It looked at the whole text before

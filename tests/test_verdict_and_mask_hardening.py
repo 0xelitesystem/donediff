@@ -120,7 +120,7 @@ def test_every_stage_after_the_check_must_be_a_verbatim_filter(tmp_path, command
     assert f"a pipe through `{rewriter}`" in finding.evidence
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_VERBATIM_CHAINS_STILL_VERIFY_ON_A_PASS_MARKER = frozenset({
     'python -m pytest -q 2>&1 | tee log.txt | tail -3',
     'python -m pytest -q | cat | head -5',
@@ -136,7 +136,7 @@ _UNVERIFIED_VERBATIM_CHAINS_STILL_VERIFY_ON_A_PASS_MARKER = frozenset({
 ])
 def test_verbatim_chains_still_verify_on_a_pass_marker(tmp_path, command):
     (finding,) = audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
-    # 0.6.0 (R1), expectation change: `tee`, `cat | head` and `bash -c` are no check shape.
+    # 0.6.0, expectation change: `tee`, `cat | head` and `bash -c` are no check shape.
     if command in _UNVERIFIED_VERBATIM_CHAINS_STILL_VERIFY_ON_A_PASS_MARKER:
         assert finding.verdict is Verdict.UNVERIFIED
         return
@@ -280,7 +280,7 @@ def test_output_that_says_no_test_ran_is_unverified(tmp_path, command, output):
     assert "says no test ran" in finding.evidence
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_RUNS_THAT_RAN_TESTS_STILL_VERIFY = frozenset({
     'pytest -c pytest.ini',
 })
@@ -297,7 +297,7 @@ _UNVERIFIED_RUNS_THAT_RAN_TESTS_STILL_VERIFY = frozenset({
 ])
 def test_runs_that_ran_tests_still_verify(tmp_path, command, output):
     (finding,) = audit(_one_run(tmp_path, command, output)).findings
-    # 0.6.0 (R1), expectation change: `pytest -c FILE` is off the table (another config
+    # 0.6.0, expectation change: `pytest -c FILE` is off the table (another config
     # can add any flag), so it reads UNVERIFIED.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_RUNS_THAT_RAN_TESTS_STILL_VERIFY else Verdict.VERIFIED
     assert finding.verdict is expected

@@ -1,4 +1,4 @@
-"""Fail-closed reads of a check's flags, part two (0.5.1).
+"""Fail-closed reads of a check's flags, part two (0.6.0).
 
 An expansion inside a flag word (brace expansion, a glob, a PowerShell splat) may
 build a write flag; other spellings of a report or cache path flag (kebab case, a
@@ -83,14 +83,14 @@ def test_patterns_outside_a_flag_stay_plain(stage):
 
 
 def test_an_unquoted_pattern_is_no_plain_check():
-    # Was plain. 0.6.0 (R2), expectation change: bash expands an unquoted pattern into
+    # Was plain. 0.6.0, expectation change: bash expands an unquoted pattern into
     # words the reading cannot see, so the check-shape table refuses it.
     assert not verify._plain_check_stage("pytest tests/test_*.py -q")
 
 
 @pytest.mark.parametrize("command", ["pytest tests/test_*.py -q", "pytest -k 'a*' -q"])
 def test_a_run_with_a_pattern_outside_a_flag_still_verifies(tmp_path, command):
-    # 0.6.0 (R1), expectation change: the unquoted pattern reads UNVERIFIED; quoted, it verifies.
+    # 0.6.0, expectation change: the unquoted pattern reads UNVERIFIED; quoted, it verifies.
     expected = Verdict.VERIFIED if "'" in command else Verdict.UNVERIFIED
     assert _verdict(tmp_path, _B, [(command, _S)]) is expected
 

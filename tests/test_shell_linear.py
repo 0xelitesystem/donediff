@@ -9,7 +9,7 @@ list once, at the end; every function returns what it returned before, for every
 
 The timing tests take the best of five runs at 32 KB and at 256 KB, the two sizes run in turn:
 eight times the words take about 8 times as long when the work is linear, about 23 times at power
-1.5 and about 64 times when it grows with the square. The bound, 13 (round 25: it was 8 at four
+1.5 and about 64 times when it grows with the square. The bound, 13 (it was 8 at four
 times apart, which power 1.5 passed), leaves room for the load of other runs on the same machine;
 a try over it is taken again, up to three times, and work that grows faster fails each one.
 

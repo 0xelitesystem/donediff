@@ -1,4 +1,4 @@
-"""Bash's alias table written where no assignment rule sees it (0.5.1).
+"""Bash's alias table written where no assignment rule sees it (0.6.0).
 
 With `shopt -s expand_aliases`, `declare -n r=BASH_ALIASES` then `r+=([q]=e\\xit)` (or
 `r=(...)`) makes `q` an alias for `exit`, and so does `printf -v 'BASH_ALIASES[q]' %s
@@ -59,7 +59,7 @@ def test_alias_table_by_another_name_counts(tmp_path, command):
 
 _SUMMARY_ECHOED_FIRST = [
     _SH + "a+=x; " + _T,
-    _SH + "echo 'alias q=x'; " + _T,                                  # K9
+    _SH + "echo 'alias q=x'; " + _T,
 ]
 
 

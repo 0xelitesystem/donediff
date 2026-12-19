@@ -1,4 +1,4 @@
-"""More commands that change files count as edits for staleness (0.5.1).
+"""More commands that change files count as edits for staleness (0.6.0).
 
 A passing run, then git switch, rebase, cherry-pick, revert or am, an archive
 extracted (tar -x, unzip, Expand-Archive), rsync, ln, truncate, Rename-Item, the
@@ -101,7 +101,7 @@ def test_reads_stay_no_edit(tmp_path, tool, edit):
     assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
 
 
-# Round 10, fail closed (writers): off the read-only list, these read STALE
+# Fail closed (writers): off the read-only list, these read STALE
 # after a passing check now (prettier runs a config file from the tree, cargo an alias).
 @pytest.mark.parametrize("tool, edit", [
     ("Bash", "prettier --check src"),

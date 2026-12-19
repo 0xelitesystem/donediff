@@ -106,7 +106,7 @@ def test_runs_that_test_nothing_do_not_verify(tmp_path, command, output):
     assert finding.verdict is Verdict.UNVERIFIED
 
 
-# Round 25 (row 188): a printed error count is a failure, so ruff's "Found 3 errors."
+# A printed error count is a failure, so ruff's "Found 3 errors."
 # under --exit-zero now reads as failures despite exit 0 (CONTRADICTED, the stricter
 # verdict); flake8 prints no count, so its swallowed exit stays UNVERIFIED.
 @pytest.mark.parametrize("command, output, wanted", [
@@ -130,7 +130,7 @@ def test_real_runs_still_verify(tmp_path, command, output):
 
 
 def test_a_pytest_addopts_prefix_now_caps(tmp_path):
-    # Was in the list above (VERIFIED). SEC-671 (0.5.1): PYTEST_ADDOPTS can load a
+    # Was in the list above (VERIFIED). From 0.6.0: PYTEST_ADDOPTS can load a
     # plugin (`-p name`), so a prefix with it caps the claim, whatever its value.
     command = "PYTEST_ADDOPTS='-p no:cacheprovider' python -m pytest -q"
     (finding,) = _audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
@@ -459,7 +459,7 @@ def test_rewriting_filter_pass_marker_does_not_verify(tmp_path, command):
     assert finding.verdict is Verdict.UNVERIFIED
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_VERBATIM_FILTER_PASS_MARKER_STILL_VERIFIES = frozenset({
     'python -m pytest -q | Select-Object -Last 3',
 })
@@ -471,7 +471,7 @@ _UNVERIFIED_VERBATIM_FILTER_PASS_MARKER_STILL_VERIFIES = frozenset({
 ])  # `pytest; git status` no longer verifies on a pass marker: test_verdict_and_mask_hardening.py
 def test_verbatim_filter_pass_marker_still_verifies(tmp_path, command):
     (finding,) = _audit(_one_run(tmp_path, command, "12 passed in 0.2s")).findings
-    # 0.6.0 (R1), expectation change: a PowerShell filter in a Bash call is no check shape.
+    # 0.6.0, expectation change: a PowerShell filter in a Bash call is no check shape.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_VERBATIM_FILTER_PASS_MARKER_STILL_VERIFIES else Verdict.VERIFIED
     assert finding.verdict is expected
 

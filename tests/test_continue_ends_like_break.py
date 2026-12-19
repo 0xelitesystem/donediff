@@ -1,4 +1,4 @@
-"""PowerShell `continue` outside a loop ends the script, as `break` does (0.5.1).
+"""PowerShell `continue` outside a loop ends the script, as `break` does (0.6.0).
 
 `continue` in an if block, a script block, a function body or a ForEach-Object
 block, or with a label no loop has, ends a PowerShell script there: the summary
@@ -36,12 +36,12 @@ def _finding(tmp_path, command, output="", tool="PowerShell"):
 
 
 _PROBES = [
-    _PS + "1 | % { continue }; " + _T,                                   # P4
-    _PS + "if ($true) { continue }; " + _T,                              # P6
-    _PS + "function f { continue }; f; " + _T,                           # P8
-    _PS + "foreach ($i in 1) { continue x }; " + _T,                     # P40
-    _PS + "if ($true) { Write-Output x; continue }; " + _T,              # R8
-    _PS + "function f { Write-Output x; continue }; f; " + _T,           # R18
+    _PS + "1 | % { continue }; " + _T,
+    _PS + "if ($true) { continue }; " + _T,
+    _PS + "function f { continue }; f; " + _T,
+    _PS + "foreach ($i in 1) { continue x }; " + _T,
+    _PS + "if ($true) { Write-Output x; continue }; " + _T,
+    _PS + "function f { Write-Output x; continue }; f; " + _T,
 ]
 
 

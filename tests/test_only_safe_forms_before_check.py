@@ -4,7 +4,7 @@ A check counts as running its real program only when every stage before it in th
 same call, and every word in front of its own program word, is a form on a fixed
 safe list: an external program run by a plain name the call does not define, a
 plain `NAME=value;` statement for a name off the loader list (PATH, PYTHONPATH,
-LD_* ...) that no earlier export form named (SEC-671 B), a prefix `NAME=value` for
+LD_* ...) that no earlier export form named, a prefix `NAME=value` for
 an allow-listed name only,
 a few builtins (`cd`, `echo`, `test`, `[`, `true`, `false`, `:`, `pwd`, `printf`
 without `-v`, `export NAME=value` with an allow-listed name, `set` with only
@@ -50,7 +50,7 @@ def _verdict(tmp_path, command, tool="Bash"):
 
 
 # Rows of the class 1 finding (a variable name built by an extended pattern) and
-# Mythos's leads L1-L5: each one stops reading VERIFIED through the rule.
+# Each case below stops reading VERIFIED through the rule.
 _RED = [
     ("X1", _SH + _X + "printf -v @(PATH) %s e\n" + _T, "Bash"),
     ("X2", _SH + _X + "printf -v +(PATH) %s e\n" + _T, "Bash"),
@@ -212,7 +212,7 @@ _SAFE = [
 ]
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_SAFE_FORM_NAMES_NOTHING_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
     ("echo '5 passed in 0.12s'; git status; python -m pytest -q", 'Bash'),
     ("echo '5 passed in 0.12s'; ./tools/prep.sh; python -m pytest -q", 'Bash'),
@@ -262,7 +262,7 @@ _UNVERIFIED_A_SAFE_FORM_NAMES_NOTHING_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozense
 @pytest.mark.parametrize("name, command, tool", _SAFE, ids=[r[0] for r in _SAFE])
 def test_a_safe_form_names_nothing_and_only_a_check_shape_verifies(tmp_path, name, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
-    # 0.6.0 (R1), expectation change: this rule still names nothing, but only a call that is a
+    # 0.6.0, expectation change: this rule still names nothing, but only a call that is a
     # check shape keeps VERIFIED; a safe form as its own statement is a second statement,
     # which is no check shape, so the call reads UNVERIFIED (the names: next test).
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_SAFE_FORM_NAMES_NOTHING_AND_ONLY_A_CHECK_SHAPE_VERIFIES else Verdict.VERIFIED
@@ -274,7 +274,7 @@ def test_only_the_prefix_and_cd_forms_are_check_shapes():
     assert shaped == ["prefix assignment, allow list", "cd"]
 
 
-# Were in _SAFE (None, VERIFIED) with FOO and BAR. SEC-671 B (0.5.1): a prefix and
+# Were in _SAFE (None, VERIFIED) with FOO and BAR. From 0.6.0: a prefix and
 # export hand the name to a program, so only allow-listed names stay safe there
 # (the allow-listed forms took their place in _SAFE).
 @pytest.mark.parametrize("command", ["FOO=1 " + _T, _SH + "export FOO=1 BAR=2; " + _T])
@@ -325,7 +325,7 @@ _PS_ONLY_SAFE = [
 @pytest.mark.parametrize("name, command", _PS_ONLY_SAFE, ids=[r[0] for r in _PS_ONLY_SAFE])
 def test_a_powershell_error_setting_names_nothing_but_is_no_check_shape(tmp_path, name, command):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, "powershell") is None
-    # 0.6.0 (R1), expectation change: three statements in one call are no check shape.
+    # 0.6.0, expectation change: three statements in one call are no check shape.
     assert no_check_shape(command, "PowerShell")
     assert _verdict(tmp_path, command, "PowerShell") is Verdict.UNVERIFIED
 
@@ -385,7 +385,7 @@ def test_a_known_shell_reads_its_own_rules_only():
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="bash") is None
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell")
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS)  # not known: both readings
-    command = "$env:CI = 'x'; " + _T  # was $env:FOO; SEC-671 B: allow-listed names only
+    command = "$env:CI = 'x'; " + _T  # was $env:FOO; allow-listed names only
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell") is None
     command = "$env:FOO = 'x'; " + _T
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS, shell="powershell")

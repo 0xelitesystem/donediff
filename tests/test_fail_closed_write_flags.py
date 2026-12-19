@@ -1,4 +1,4 @@
-"""Fail-closed reads of a call after a check, and of a check's own flags (0.5.1).
+"""Fail-closed reads of a call after a check, and of a check's own flags (0.6.0).
 
 `|&` before a quoted path in a PowerShell call, write flags in quotes, after an
 escape or in a variable, `-u` after a script runner, inline snapshots, report and
@@ -137,7 +137,7 @@ def test_terminal_reports_stay_plain(stage):
 
 
 def test_an_ini_override_is_no_plain_check():
-    # Was a plain check. 0.6.0 (R2), expectation change: `-o` is off pytest's flag list
+    # Was a plain check. 0.6.0, expectation change: `-o` is off pytest's flag list
     # (`-o addopts=...` can add any flag), so a later run with it is an unread command.
     assert not verify.writes_as_it_runs("pytest -o log_cli=true")
     assert not verify._plain_check_stage("pytest -o log_cli=true")

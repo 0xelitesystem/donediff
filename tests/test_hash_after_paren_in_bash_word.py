@@ -1,4 +1,4 @@
-"""A `#` right after `)` inside a bash word is text to bash (0.5.1).
+"""A `#` right after `)` inside a bash word is text to bash (0.6.0).
 
 In `echo $(echo a)#; exit 0` bash reads `$(echo a)#` as one word and runs `exit 0`;
 donediff started a comment at that `#` for every shell, so an exit (or a write) after it

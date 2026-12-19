@@ -1,4 +1,4 @@
-"""The reason shown when a call may swap the check's program says "can change" (0.5.1).
+"""The reason shown when a call may swap the check's program says "can change" (0.6.0).
 
 A lookup hook, a PATH change or a code search variable may change which program
 answers for the check, or may not: donediff cannot tell. So the reason says the

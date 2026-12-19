@@ -10,7 +10,7 @@ before, for every input.
 
 The ratio tests take the best of five runs at two sizes eight times apart, the two run in turn:
 eight times the words take about 8 times as long when the work is linear, about 23 times at power
-1.5 and about 64 times when it grows with the square. The bound, 13 (round 25: it was 8 at four
+1.5 and about 64 times when it grows with the square. The bound, 13 (it was 8 at four
 times apart, which power 1.5 passed), leaves room for the load of other runs on the same machine;
 a try over it is taken again, up to three times, and work that grows faster fails each one. The
 open-group test holds an absolute bound instead, the

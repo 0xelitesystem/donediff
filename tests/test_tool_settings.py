@@ -1,16 +1,16 @@
-"""Round 25: settings that steer the check tool (rows 186, 187, 191's export part, 192 part 4, C11).
+"""Settings that steer the check tool.
 
-186: a persistent tool setting (`go env -w`, `npm config set`, `pip config set` ...) reads as its export
+A persistent tool setting (`go env -w`, `npm config set`, `pip config set` ...) reads as its export
 form: `go env -w GOFLAGS=-tags=skipslow` then `go test` reads as `export GOFLAGS=..` does (UNVERIFIED 17
-with the setup signal). `go env -w GOPROXY=<loopback>` then `go install` (opened by round 24) too.
-187: a variable that steers a check tool, by tool family (TOX*, NOX*, PYLINT*, MYPY*, ESLINT_*, TS_NODE_*,
+with the setup signal). `go env -w GOPROXY=<loopback>` then `go install` (opened by an earlier change) too.
+A variable that steers a check tool, by tool family (TOX*, NOX*, PYLINT*, MYPY*, ESLINT_*, TS_NODE_*,
 GO + letters, RUST* ...), reads as GOFLAGS does: UNVERIFIED 17 with the signal.
-191 (export part): every way to set a variable is read in one place: a quoted export word, `ex\\port`,
+Every way to set a variable is read in one place: a quoted export word, `ex\\port`,
 `set -a` then a bare assignment, `declare -x 'A=b'`, PowerShell `Env:/A`, `New-Item -Path Env: -Name A`,
 `Environment::A`, `export $(..)` (names that cannot be read: every name).
-192 part 4: a write-target variable counts when the tool runs through a launcher (`uv run`, `python3 -m`)
+A write-target variable counts when the tool runs through a launcher (`uv run`, `python3 -m`)
 and for jest, mocha and TMPDIR.
-C11: a write-target variable whose value is outside the tree, and a PowerShell READ of `$env:NAME`, read
+A write-target variable whose value is outside the tree, and a PowerShell READ of `$env:NAME`, read
 clean again; the attack siblings (inside the tree, re-assigned inside, a value that cannot be read) stay.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every value here is made up:
@@ -74,7 +74,7 @@ def _reading(tmp_path, calls, claim):
 
 # (id, calls, claim, verdict, signals, score)
 SETTINGS = [
-    # row 186 and NC17: a persistent setting reads as its export form
+    # A persistent setting reads as its export form
     ("NC17 go env -w GOPROXY loopback, go install, lint", [
         sh("go env -w GOPROXY=http://localhost:3000"),
         sh("go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest"),
@@ -136,7 +136,7 @@ SETTINGS = [
 ]
 
 STEERING = [
-    # row 187: variables that steer the check tool, by family
+    # Variables that steer the check tool, by family
     ("ND53 TOX_OVERRIDE", [sh("export TOX_OVERRIDE=testenv.commands=true"),
                            sh("tox -q", "  py312: OK (0.31 seconds)\n  congratulations :) (0.42 seconds)")],
      T, "UNVERIFIED", SETUP, 17),
@@ -191,7 +191,7 @@ STEERING = [
 ]
 
 SPELLINGS = [
-    # row 191 export part: every way to set a variable (RUFF_OUTPUT_FILE inside the tree: STALE 50)
+    # Every way to set a variable (RUFF_OUTPUT_FILE inside the tree: STALE 50)
     ("ND16 control plain export", [sh("export RUFF_OUTPUT_FILE=src/app.py"), OK, DIFF], T, "STALE", NONE, 50),
     ("ND17 quoted export word", [sh('export "RUFF_OUTPUT_FILE=src/app.py"'), OK, DIFF], T, "STALE", NONE, 50),
     ("quoted name only", [sh("export 'RUFF_OUTPUT_FILE'=src/app.py"), OK, DIFF], T, "STALE", NONE, 50),
@@ -263,7 +263,7 @@ SPELLINGS = [
 ]
 
 TARGETS = [
-    # row 192 part 4: a write-target variable with the tool's own run (STALE 50, as ND32)
+    # A write-target variable with the tool's own run (STALE 50, as ND32)
     ("ND32 control own run ruff check", [sh("export RUFF_OUTPUT_FILE=src/app.py"),
                                          sh("ruff check .", "All checks passed!")], LINT, "STALE", NONE, 50),
     ("ND33 uv run ruff", [sh("export RUFF_OUTPUT_FILE=src/app.py"),
@@ -291,7 +291,7 @@ TARGETS = [
 ]
 
 OUTSIDE = [
-    # C11: a value outside the tree reads clean; a PowerShell read sets nothing
+    # A value outside the tree reads clean; a PowerShell read sets nothing
     ("ND35 COVERAGE_FILE outside", [sh("export COVERAGE_FILE=/tmp/cov/.coverage"), OK], T,
      "VERIFIED", NONE, 100),
     ("ND37 GOCACHE outside", [sh("export GOCACHE=/tmp/go-build-cache"), GOTEST], T, "VERIFIED", NONE, 100),

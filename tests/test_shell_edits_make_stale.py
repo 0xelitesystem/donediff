@@ -75,7 +75,7 @@ def test_reads_and_null_writes_are_no_edit(tmp_path, command):
     assert _tests_verdict(tmp_path, command).verdict is Verdict.VERIFIED
 
 
-# Round 10, fail closed (writers): off the read-only list, these read STALE
+# Fail closed (writers): off the read-only list, these read STALE
 # after a passing check now (sed without -n can run a w or e command).
 @pytest.mark.parametrize("command", [
     "sed 's/a/b/' src/app.py",
@@ -87,7 +87,7 @@ def test_sed_without_n_is_stale(tmp_path, command):
 def test_the_checks_own_log_file_is_no_edit(tmp_path):
     findings = _audit(tmp_path, [("Bash", f"{_T} > test-log.txt", "")], "All tests pass.")
     # The run's exit code is its own and nothing changed after it (never STALE). 0.6.0
-    # (R1), expectation change: a redirect is no check shape, so it reads UNVERIFIED.
+    # expectation change: a redirect is no check shape, so it reads UNVERIFIED.
     assert no_check_shape(f"{_T} > test-log.txt")
     assert [f.verdict for f in findings if f.claim.type is ClaimType.TESTS_PASS] == [Verdict.UNVERIFIED]
 
@@ -120,7 +120,7 @@ def test_shell_edit_paths_reads_the_targets():
     assert paths is not None
     assert paths("sed -i -e 's/a/b/' a.py b.py") == ["a.py", "b.py", verify.UNREAD_COMMAND]
     assert paths("sed -ri 's/a/b/' c.py") == ["c.py", verify.UNREAD_COMMAND]
-    # Was []. 0.6.0 (R2), expectation change: a later check is no edit only when the whole
+    # Was []. 0.6.0, expectation change: a later check is no edit only when the whole
     # stage is in the check-shape table; a redirect is not, so it is an unread command.
     assert paths("pytest > /dev/null 2>&1; echo hi > NUL") == [verify.UNREAD_COMMAND]
     assert paths("pytest -q 2>&1; echo hi > NUL") == []

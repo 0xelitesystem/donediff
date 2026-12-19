@@ -5,7 +5,7 @@ The engine kept only `file_path` from a tool's input, so a write through an MCP 
 Now the keys are kept: such a call after a passing check makes the claim STALE
 and the reason names the file. A value that is not a plain path (a list where one path
 is meant, a number, a blank) keeps the whole-tree reading. `target` is read only when its
-value is a path (round 25, row 190): it names where a tool saves.
+value is a path: it names where a tool saves.
 
 Every value here is made up: no real run, no real path, no personal data.
 """
@@ -85,7 +85,7 @@ def test_a_value_that_is_not_a_plain_path_keeps_the_whole_tree(tmp_path, tool_in
     assert "the work tree" in finding.evidence
 
 
-# Round 25, row 190: `target` with a path value names where the tool saves: that file is named.
+# `target` with a path value names where the tool saves: that file is named.
 def test_target_with_a_path_names_its_file(tmp_path):
     finding = _finding(tmp_path, "mcp__editor__write", {"target": _APP})
     assert finding.verdict is Verdict.STALE

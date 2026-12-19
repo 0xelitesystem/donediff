@@ -1,4 +1,4 @@
-"""More fail-closed reads after a passing check (0.5.1).
+"""More fail-closed reads after a passing check (0.6.0).
 
 A call operator before a quoted path with a comment after it, EXECIGNORE, a curly
 quote that hides an edit, a check judged by more than its program name, an export in

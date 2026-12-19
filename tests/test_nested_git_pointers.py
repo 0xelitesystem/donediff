@@ -1,4 +1,4 @@
-"""A `.git` pointer file in a folder of the work tree (0.5.1).
+"""A `.git` pointer file in a folder of the work tree (0.6.0).
 
 `git status --untracked-files=all --ignored=matching` checks every untracked
 folder (and ignored folders whose parent it walks) for a nested repository,

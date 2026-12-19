@@ -107,7 +107,7 @@ def test_claude_code_stays_first_in_auto(tmp_path, monkeypatch):
 @pytest.mark.parametrize("schema", SCHEMAS)
 def test_demo_tests_read_stale_after_git_commit_with_real_exit_code(tmp_path, schema):
     result = audit(mk.demo(tmp_path / "o.db", schema))
-    # Round 10, fail closed (writers): the git commit after the passing run is off the
+    # Fail closed (writers): the git commit after the passing run is off the
     # read-only list (a hook may rewrite files), so the tests claim reads STALE.
     assert [(f.claim.type, f.verdict) for f in result.findings] == [
         (ClaimType.TESTS_PASS, Verdict.STALE), (ClaimType.COMMIT_MADE, Verdict.VERIFIED)]

@@ -1,13 +1,13 @@
-"""Round 24: git settings and git reads (rows 174, 175 and 176, and a config written from code).
+"""Git settings and git reads, and a config written from code.
 
-Row 168 (round 23) made a plain git diff, show, log, blame or stash after a git config write an
+An earlier rule made a plain git diff, show, log, blame or stash after a git config write an
 edit of the whole tree. A re-test found four ways past it, each VERIFIED 100 with no signal:
-- row 174: both scans read the raw command text, while the read-only reader reads the words, so
+- both scans read the raw command text, while the read-only reader reads the words, so
   a quote splice (`gi""t diff`, `git d''iff`), an escape (`g\\it`) or another case (`GIT diff`)
   passed the reader as git and missed the scan, on the read side and on the write side;
-- row 175: any word that started with a read flag counted as a read, a value's words too
+- any word that started with a read flag counted as a read, a value's words too
   (`git config diff.external "./tools/d.sh --list"`);
-- row 176: only seven git words became edits, but `git status` starts the program
+- only seven git words became edits, but `git status` starts the program
   `core.fsmonitor` names, and any alias call starts what its value names;
 - a config written from code (`python -c` with subprocess) was not seen at all.
 
@@ -94,7 +94,7 @@ def test_the_probe_rows_read_stale(tmp_path, calls):
     assert _read(tmp_path, calls) == STALE
 
 
-# ---- rows 175 and 176 and their siblings: a setting change, a pass, then git diff ---------------
+# ---- read flags and program starts, and their siblings: a setting change, a pass, then git diff ---
 CHANGES = [sh(c) for c in (
     "git config core.pager x", "git config pager.diff x", "git config diff.x.textconv x",
     "git config include.path x", 'git config includeIf."gitdir:x/".path y',
@@ -141,12 +141,12 @@ def test_a_git_variable_exported_before_the_pass_reads_unverified(tmp_path, call
     assert _read(tmp_path, calls) == (["UNVERIFIED"], [], 25)
 
 
-# ---- row 176 and row 174 on the read side: every later git call, however it is spelled --------
+# ---- the read side: every later git call, however it is spelled -------------------------------
 READS = [
     "git status", "git log -1", "git show HEAD", "git blame x", "git grep x", "git ls-files",
     "git --no-pager diff", '"git" diff', "g\\it diff", "GIT diff", 'git d"if"f',
     "GIT_EXTERNAL_DIFF=./x git diff",
-    "git -C . diff",  # another repository's config: an edit already before this round
+    "git -C . diff",  # another repository's config: an edit already before this change
 ]
 
 
@@ -155,7 +155,7 @@ def test_any_git_read_after_an_unsafe_change_and_a_pass_reads_stale(tmp_path, re
     assert _read(tmp_path, [sh(CFG), OK, sh(read)]) == STALE
 
 
-# ---- row 174 on the write side: the change itself spelled another way ---------------------------
+# ---- the write side: the change itself spelled another way --------------------------------------
 SPELLED = [
     [sh('"git" config core.pager x'), OK, sh("git diff")],
     [sh('git co"nf"ig core.pager x'), OK, sh("git diff")],

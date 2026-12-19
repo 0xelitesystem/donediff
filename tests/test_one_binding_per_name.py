@@ -59,4 +59,4 @@ def test_the_check_finds_a_name_bound_twice() -> None:
 def test_the_files_are_found() -> None:
     names = {f"{path.parent.name}/{path.name}" for path in FILES}
     assert {"donediff/verify.py", "donediff/evidence.py",
-            "tests/test_round24_one_binding_per_name.py"} <= names
+            "tests/test_one_binding_per_name.py"} <= names

@@ -1,4 +1,4 @@
-"""A bare break or continue is left out only inside a real loop statement (0.5.1).
+"""A bare break or continue is left out only inside a real loop statement (0.6.0).
 
 A pipeline `foreach` is ForEach-Object, even with a `( )` argument: a `break` in its
 block ends a PowerShell script, so a check after it never runs (`1 | foreach ({}) {
@@ -38,18 +38,18 @@ def _finding(tmp_path, command, tool):
 
 
 _PS_PROBES = [
-    "1 | foreach ({}) { break }; " + _T,                          # L1
-    "1 | foreach ({ 'x' }) { break }; " + _T,                     # L2
-    "select x; break; done; " + _T,                               # L3
-    "1 | foreach ({}) { continue }; " + _T,                       # L5
-    "1 | foreach ({ 'x' }) { continue }; " + _T,                  # LX1
-    "Write-Output (1) | foreach ({}) { break }; " + _T,           # L6
-    "1 | foreach ($null) { break }; " + _T,                       # L7
-    "$a = 1 | foreach ({}) { break }; " + _T,                     # L8
-    "select x; continue; done; " + _T,                            # LX2
-    "1 | foreach ({}) {\nbreak\n}\n" + _T,                        # LX3
-    "1,2 | foreach ({}) { Write-Output x; break }; " + _T,        # LX4
-    "$null = 1 | foreach ({}) { break }; " + _T,                  # LX5
+    "1 | foreach ({}) { break }; " + _T,
+    "1 | foreach ({ 'x' }) { break }; " + _T,
+    "select x; break; done; " + _T,
+    "1 | foreach ({}) { continue }; " + _T,
+    "1 | foreach ({ 'x' }) { continue }; " + _T,
+    "Write-Output (1) | foreach ({}) { break }; " + _T,
+    "1 | foreach ($null) { break }; " + _T,
+    "$a = 1 | foreach ({}) { break }; " + _T,
+    "select x; continue; done; " + _T,
+    "1 | foreach ({}) {\nbreak\n}\n" + _T,
+    "1,2 | foreach ({}) { Write-Output x; break }; " + _T,
+    "$null = 1 | foreach ({}) { break }; " + _T,
 ]
 _SH_PROBES = [
     "select x; break; done; " + _T,

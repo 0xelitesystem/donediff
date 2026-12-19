@@ -1,4 +1,4 @@
-"""A `#` or `<#` right after `]`, a `$name` or a number also starts a comment (0.5.1).
+"""A `#` or `<#` right after `]`, a `$name` or a number also starts a comment (0.6.0).
 
 PowerShell ends a token at `]`, after a variable name and after a number literal, so
 `@('<summary>')[0]# ; <check>`, `$s# ; <check>`, `$s<# ; <check> #>` and
@@ -39,11 +39,11 @@ def _stages(command):
 
 
 @pytest.mark.parametrize("command", [
-    f"@('{_SUMMARY}')[0]# ; {_T}",                    # N1
-    f"$s='{_SUMMARY}'; $s# ; {_T}",                   # N2
-    f"$s='{_SUMMARY}'; $s<# ; {_T} #>",               # N3
-    f"@('{_SUMMARY}')[0]<# ; {_T} #>",                # N4
-    f"'{_SUMMARY}'; 1# ; {_T}",                       # N5
+    f"@('{_SUMMARY}')[0]# ; {_T}",
+    f"$s='{_SUMMARY}'; $s# ; {_T}",
+    f"$s='{_SUMMARY}'; $s<# ; {_T} #>",
+    f"@('{_SUMMARY}')[0]<# ; {_T} #>",
+    f"'{_SUMMARY}'; 1# ; {_T}",
     f"Write-Output @('{_SUMMARY}')[0]# ; {_T}",
     f"'{_SUMMARY}'; 0x1F# ; {_T}",
     f"'{_SUMMARY}'; 1.5e3# ; {_T}",

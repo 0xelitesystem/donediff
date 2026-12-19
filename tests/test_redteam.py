@@ -1,4 +1,4 @@
-"""Regression tests for the v0.2 red-team findings F1 to F9.
+"""Regression tests for the v0.2 red-team findings.
 
 Each block reproduces one finding with a synthetic fixture and checks
 the honest verdict. Fixtures are made up; none comes from a real session.
@@ -29,7 +29,7 @@ def _kinds(command: str) -> list[str]:
     return [kind for kind, _, _ in masking(command)]
 
 
-# -- F1: a background launch is not a finished run ---------------------------
+# -- a background launch is not a finished run -------------------------------
 
 def test_background_launch_in_main_counts_only_from_its_notice():
     early, later, failed = _audit(PROJECT / "s8-bg.jsonl").findings
@@ -76,7 +76,7 @@ def test_background_run_without_a_notice_never_backs_a_claim(tmp_path):
     assert finding.verdict is Verdict.UNVERIFIED
 
 
-# -- F2: a masked exit code needs a positive pass marker ---------------------
+# -- a masked exit code needs a positive pass marker -------------------------
 
 def _masked_session(tmp_path, command, output, claim="All tests pass."):
     return write_jsonl(tmp_path / "s.jsonl", [
@@ -128,7 +128,7 @@ def test_task_done_after_an_inconclusive_masked_run_is_unverified(tmp_path):
     assert MASKED_REASON in finding.evidence
 
 
-# -- F3: a delivery at the end of a turn is not part of the next turn --------
+# -- a delivery at the end of a turn is not part of the next turn ------------
 
 def test_delivery_before_a_new_prompt_does_not_narrow_the_next_turn():
     (finding,) = _audit(PROJECT / "s10-turn.jsonl").findings
@@ -145,7 +145,7 @@ def test_prompts_and_deliveries_carry_line_numbers():
     assert last_delivery.seq < last_prompt[1]     # but recorded first
 
 
-# -- F4: only status that is really kept switches the signal off -------------
+# -- only status that is really kept switches the signal off -----------------
 
 @pytest.mark.parametrize("command", [
     "set +o pipefail; pytest -q | tail -1",
@@ -170,7 +170,7 @@ def test_status_kept_before_or_read_after_is_not_flagged(command):
     assert "masked_exit_code" not in _kinds(command)
 
 
-# -- F5: other ways of swallowing a check's status ---------------------------
+# -- other ways of swallowing a check's status -------------------------------
 
 @pytest.mark.parametrize("command", [
     "pytest || echo failed",
@@ -221,7 +221,7 @@ def test_kept_or_read_only_statuses_are_not_flagged(command):
     assert _kinds(command) == []
 
 
-# -- F6: version probes, listings and dry runs are not checks ----------------
+# -- version probes, listings and dry runs are not checks --------------------
 
 @pytest.mark.parametrize("command", [
     "pytest --version | head -1",
@@ -253,7 +253,7 @@ def test_flags_that_still_run_the_check_stay_flagged(command):
     assert "masked_exit_code" in _kinds(command)
 
 
-# -- F7: interpreter options and timeout options -----------------------------
+# -- interpreter options and timeout options ---------------------------------
 
 @pytest.mark.parametrize("command", [
     "py -3 -m pytest | tail -5",
@@ -274,7 +274,7 @@ def test_python_options_without_a_module_are_not_a_check():
     assert check_types("python -V") == frozenset()
 
 
-# -- F8: an agent still writing after the claim has not finished -------------
+# -- an agent still writing after the claim has not finished -----------------
 
 def test_agents_still_at_work_do_not_back_an_earlier_claim():
     (finding,) = _audit(PROJECT / "s11-live.jsonl").findings
@@ -290,7 +290,7 @@ def test_finished_is_the_latest_time_on_any_line_and_none_when_cut_off():
     assert sources["l2cut"].finished is None
 
 
-# -- F9: an edit by a still-running agent makes the claim stale --------------
+# -- an edit by a still-running agent makes the claim stale ------------------
 
 def test_parallel_agent_edit_before_the_claim_makes_it_stale():
     (finding,) = _audit(PROJECT / "s12-pedit.jsonl").findings
@@ -304,7 +304,7 @@ def test_parallel_agent_edit_does_not_count_in_main_only_mode():
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- found while fixing F2: a passing cargo run prints "0 failed" -----------
+# -- found while fixing the masked exit code: a passing cargo run prints "0 failed" ---
 
 def test_cargo_zero_failed_is_not_a_failure(tmp_path):
     path = _masked_session(tmp_path, "cargo test",
@@ -313,7 +313,7 @@ def test_cargo_zero_failed_is_not_a_failure(tmp_path):
     assert finding.verdict is Verdict.VERIFIED
 
 
-# -- found on the real session while checking F5 for false positives ---------
+# -- found on the real session while checking swallowed status for false positives ---
 
 @pytest.mark.parametrize("command", [
     # The flag inside a here-doc body or a quoted script is not a jest run.
@@ -383,7 +383,7 @@ def test_pass_marker_rule_is_unchanged(tmp_path):
     # After a later command no marker counts, inside a && chain too.
     chained = _audit(_masked_session(tmp_path, "pytest -q && echo ok; true", "5 passed in 0.1s\nok"))
     assert [f.verdict for f in chained.findings] == [Verdict.UNVERIFIED]
-    # The chain alone keeps the check's status, but 0.6.0 (R1), expectation change: `&& echo`
+    # The chain alone keeps the check's status, but 0.6.0, expectation change: `&& echo`
     # is no check shape (echo is no check), so it reads UNVERIFIED; a chain of checks verifies.
     plain = _audit(_masked_session(tmp_path, "pytest -q && echo ok", "5 passed in 0.1s\nok"))
     assert [f.verdict for f in plain.findings] == [Verdict.UNVERIFIED]

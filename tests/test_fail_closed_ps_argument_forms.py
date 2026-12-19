@@ -1,4 +1,4 @@
-"""Fail-closed reads of a check's flags, part three (0.5.1): PowerShell argument forms.
+"""Fail-closed reads of a check's flags, part three (0.6.0): PowerShell argument forms.
 
 PowerShell 7 builds a program's argument from forms that hold no `$` and need not
 start with `-`: a grouping `(...)`, an array subexpression `@(...)`, a here-string,
@@ -36,27 +36,26 @@ def _verdict(tmp_path, tool, calls):
     return finding.verdict
 
 
-# -- SEC-689: a later check of another kind whose argument PowerShell builds --
-# (Security D192 probe15b/probe15c rows V8, V9, V13, V15; values checked in
-# checks/2026-12-08-round16/siblings-out.txt S7, S16 and Security's real-ps-out.txt)
+# -- a later check of another kind whose argument PowerShell builds --
+# (values checked in real PowerShell runs)
 
-_SEC689 = [
-    "python -m mypy . @('--cache-dir=src')",          # V8 array subexpression
-    "python -m mypy . ('--cache-dir=src')",           # V9 grouping
-    "python -m mypy . ('--cache-dir=' + 'src')",      # V13 grouping, text built
-    "python -m mypy . --% %X%",                       # V15 stop parsing, X already set
+_PS_BUILT_ARGS = [
+    "python -m mypy . @('--cache-dir=src')",          # array subexpression
+    "python -m mypy . ('--cache-dir=src')",           # grouping
+    "python -m mypy . ('--cache-dir=' + 'src')",      # grouping, text built
+    "python -m mypy . --% %X%",                       # stop parsing, X already set
 ]
 
-# Siblings found in round 16 (about_Parsing): PowerShell hands the program a flag
-# the old reader did not see (siblings-out.txt S8; siblings2-out.txt M1, M2).
+# More forms from about_Parsing: PowerShell hands the program a flag
+# the old reader did not see.
 _SIBLINGS = [
-    "python -m mypy . '--cache-dirX=src'.Replace('X','')",  # M1 member call on a quoted word
-    'python -m mypy . "--cache-dirX=src".Replace("X","")',  # M2 the same, double quotes
-    'python -m mypy . @"\n--cache-dir=src\n"@',           # S8 here-string
+    "python -m mypy . '--cache-dirX=src'.Replace('X','')",  # member call on a quoted word
+    'python -m mypy . "--cache-dirX=src".Replace("X","")',  # the same, double quotes
+    'python -m mypy . @"\n--cache-dir=src\n"@',           # here-string
 ]
 
 
-@pytest.mark.parametrize("after", _SEC689 + _SIBLINGS)
+@pytest.mark.parametrize("after", _PS_BUILT_ARGS + _SIBLINGS)
 def test_a_powershell_built_argument_in_a_later_check_makes_the_run_stale(tmp_path, after):
     assert _verdict(tmp_path, _P, [(_T, _S), (after, _M)]) is not Verdict.VERIFIED
 
@@ -71,24 +70,23 @@ def test_a_powershell_built_flag_writes_as_it_runs(stage):
     assert not verify._plain_check_stage(stage)
 
 
-# Already caught before round 16 (siblings-out.txt S1, S2, S4, S5, S7, S11, S13,
-# S15, S21, S22, S24; siblings2-out.txt M6): kept here so the class stays covered.
+# Already caught before this rule: kept here so the class stays covered.
 _ALREADY = [
-    "python -m mypy . --cache-dir=$('src')",       # S1 subexpression in a bare word
-    'python -m mypy . "--cache-dir=$(\'src\')"',   # S2 subexpression in double quotes
-    "python -m mypy . `-`-cache-dir=src",          # S5 backtick escapes, read as written
-    "python -m mypy . --cache-dir=('src')",        # S13 grouping mid-word: two arguments
-    "python -m mypy . ${env:X}",                   # S15 braced variable
-    "python -m mypy . --cache-dir=src$()",         # S21 empty subexpression
-    "python -m mypy . '--cache-dir='$('src')",     # S22 quoted then subexpression
-    "python -m mypy . $('--cache-dir=src')",       # S24 subexpression at the start
-    "python -m mypy . '--cache-dir=src'.ToString()",  # S11 member call keeping the text
-    # `u{..} escapes (M6 bare, S4 double quotes): the bash reading sees a backquote
+    "python -m mypy . --cache-dir=$('src')",       # subexpression in a bare word
+    'python -m mypy . "--cache-dir=$(\'src\')"',   # subexpression in double quotes
+    "python -m mypy . `-`-cache-dir=src",          # backtick escapes, read as written
+    "python -m mypy . --cache-dir=('src')",        # grouping mid-word: two arguments
+    "python -m mypy . ${env:X}",                   # braced variable
+    "python -m mypy . --cache-dir=src$()",         # empty subexpression
+    "python -m mypy . '--cache-dir='$('src')",     # quoted then subexpression
+    "python -m mypy . $('--cache-dir=src')",       # subexpression at the start
+    "python -m mypy . '--cache-dir=src'.ToString()",  # member call keeping the text
+    # `u{..} escapes (bare, and in double quotes): the bash reading sees a backquote
     "python -m mypy . `u{2D}`u{2D}cache-dir=src",
     'python -m mypy . "`u{2D}`u{2D}cache-dir=src"',
     # index on a quoted word: `[` is a pattern and the text still reads --cache-dir
     "python -m mypy . '--cache-dir=srcX'[0]",
-    # S7 call operator in a grouping: `&` splits the call, `{...}` is no known program
+    # Call operator in a grouping: `&` splits the call, `{...}` is no known program
     "python -m mypy . (& {'--cache-dir=src'})",
 ]
 
@@ -100,7 +98,7 @@ def test_an_already_caught_powershell_form_stays_stale(tmp_path, after):
 
 # -- kept plain: literal text PowerShell passes as written --
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_POWERSHELL_RUN_WITH_LITERAL_TEXT_STILL_VERIFIES = frozenset({
     "python -m pytest -k '(a or b)' -q",
     'python -m pytest -k a,b -q',
@@ -109,13 +107,13 @@ _UNVERIFIED_A_POWERSHELL_RUN_WITH_LITERAL_TEXT_STILL_VERIFIES = frozenset({
 
 @pytest.mark.parametrize("command", [
     "python -m pytest -q",
-    "python -m pytest -k '(a or b)' -q",     # S18 quoted grouping text is literal
-    "python -m pytest -k '{a,b}' -q",        # S19 quoted brace text is literal
-    "python -m pytest -k a,b -q",            # S20 comma list passed as one word
+    "python -m pytest -k '(a or b)' -q",     # quoted grouping text is literal
+    "python -m pytest -k '{a,b}' -q",        # quoted brace text is literal
+    "python -m pytest -k a,b -q",            # comma list passed as one word
     "python -m pytest tests/a.py -q",
 ])
 def test_a_powershell_run_with_literal_text_still_verifies(tmp_path, command):
-    # 0.6.0 (R1), expectation change: `(` `)` (even quoted) and an unquoted `,` in PowerShell
+    # 0.6.0, expectation change: `(` `)` (even quoted) and an unquoted `,` in PowerShell
     # are no check shape; quoted braces are.
     expected = Verdict.UNVERIFIED if command in _UNVERIFIED_A_POWERSHELL_RUN_WITH_LITERAL_TEXT_STILL_VERIFIES else Verdict.VERIFIED
     assert _verdict(tmp_path, _P, [(command, _S)]) is expected
@@ -125,19 +123,19 @@ def test_a_powershell_run_with_literal_text_still_verifies(tmp_path, command):
 @pytest.mark.parametrize("stage", ["python -m pytest -k 'a'", "python -m pytest -k '(a or b)'",
                                    "python -m pytest -k abc.Replace('a','b')"])
 def test_literal_powershell_words_stay_plain(stage):
-    # 0.6.0 (R2), expectation change: a later check is plain only when the check-shape table
+    # 0.6.0, expectation change: a later check is plain only when the check-shape table
     # accepts it; `(` `)` are refused, quoted or not, so only the first stays plain.
     assert verify._plain_check_stage(stage) is (stage == "python -m pytest -k 'a'")
     assert not verify.writes_as_it_runs(stage)
 
 
-# -- the brace rule narrowed (D192 c.3): a brace builds a flag only in a word that
+# -- the brace rule narrowed: a brace builds a flag only in a word that
 # starts with `-` or `{` --
 
-@pytest.mark.parametrize("command", ["pytest tests/test_{api,cli}.py -q",   # V11
-                                     "pytest -k '{a,b}' -q"])                # V12
+@pytest.mark.parametrize("command", ["pytest tests/test_{api,cli}.py -q",
+                                     "pytest -k '{a,b}' -q"])
 def test_a_brace_outside_a_flag_word_still_verifies(tmp_path, command):
-    # 0.6.0 (R1), expectation change: an unquoted brace is no check shape (bash makes it
+    # 0.6.0, expectation change: an unquoted brace is no check shape (bash makes it
     # two words the reading cannot see); a quoted one is literal and still verifies.
     expected = Verdict.VERIFIED if "'" in command else Verdict.UNVERIFIED
     assert no_check_shape(command) is (expected is Verdict.UNVERIFIED)
@@ -146,7 +144,7 @@ def test_a_brace_outside_a_flag_word_still_verifies(tmp_path, command):
 
 @pytest.mark.parametrize("stage", ["pytest tests/test_{api,cli}.py -q", "pytest -k '{a,b}' -q"])
 def test_a_brace_outside_a_flag_word_is_plain(stage):
-    # 0.6.0 (R2), expectation change: only the quoted brace is a plain later check.
+    # 0.6.0, expectation change: only the quoted brace is a plain later check.
     assert verify._plain_check_stage(stage) is ("'" in stage)
     assert not verify.writes_as_it_runs(stage)
 

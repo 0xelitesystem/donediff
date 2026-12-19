@@ -1,4 +1,4 @@
-"""A loop head after the `}` of an argument block is no loop (0.5.1).
+"""A loop head after the `}` of an argument block is no loop (0.6.0).
 
 `function g { . $args[-1] }; g {} while (1) { break }; T`: PowerShell passes `{}`,
 `while`, `(1)` and `{ break }` to `g` as arguments, `g` dot-sources the last block and
@@ -48,11 +48,11 @@ def test_loop_head_after_an_argument_block_is_no_loop(tmp_path, command):
 
 
 _GREEN = [
-    ("PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T),                 # K1
-    ("PowerShell", _PS + "while ($true) { break }; " + _T),                       # K2
-    ("PowerShell", _PS + "do { break } while ($false); " + _T),                   # K3
-    ("PowerShell", _PS + "switch (1) { 1 { break } }; " + _T),                    # K4
-    ("Bash", _SH + "for x in a b; do break; done; " + _T),                        # K5
+    ("PowerShell", _PS + "foreach ($x in 1,2) { break }; " + _T),
+    ("PowerShell", _PS + "while ($true) { break }; " + _T),
+    ("PowerShell", _PS + "do { break } while ($false); " + _T),
+    ("PowerShell", _PS + "switch (1) { 1 { break } }; " + _T),
+    ("Bash", _SH + "for x in a b; do break; done; " + _T),
     ("PowerShell", _PS + "if ($true) { }\nwhile ($x) { break }; " + _T),
     ("PowerShell", _PS + "if ($true) { } while ($x) { break }; " + _T),
     ("PowerShell", _PS + "if ($a) { } else { } while ($x) { break }; " + _T),

@@ -1,4 +1,4 @@
-"""A command word the shell rewrites before it runs, or an alias, before a check (0.5.1).
+"""A command word the shell rewrites before it runs, or an alias, before a check (0.6.0).
 
 A bash command word only becomes `exit` when the shell reads it: `e\\xit 0`,
 `ex''it 0`, `x=e; ${x}xit 0`, or an alias defined earlier (`shopt -s
@@ -38,10 +38,10 @@ def _finding(tmp_path, command, output="", tool="Bash"):
 
 
 _PROBES = [
-    (_SH + "e\\xit 0; " + _T, "Bash"),                                     # B22
-    (_SH + "ex''it 0; " + _T, "Bash"),                                     # B26
-    (_SH + "x=e; ${x}xit 0; " + _T, "Bash"),                               # B42
-    (_SH + "shopt -s expand_aliases\nalias q='exit 0'\nq\n" + _T, "Bash"),  # B32
+    (_SH + "e\\xit 0; " + _T, "Bash"),
+    (_SH + "ex''it 0; " + _T, "Bash"),
+    (_SH + "x=e; ${x}xit 0; " + _T, "Bash"),
+    (_SH + "shopt -s expand_aliases\nalias q='exit 0'\nq\n" + _T, "Bash"),
     (_SH + 'e"x"it 0; ' + _T, "Bash"),
     (_SH + "`echo exit` 0; " + _T, "Bash"),
     (f"Write-Output '{_SUMMARY}'; Set-Alias q Get-Date; q; {_T}", "PowerShell"),
@@ -59,7 +59,7 @@ def test_the_rewritten_word_is_seen(command, tool):
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS)
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT = frozenset({
     ('cd "$DIR"; python -m pytest -q', 'Bash'),
     ('"$VENV/bin/python" -m pytest -q', 'Bash'),
@@ -79,7 +79,7 @@ def test_plain_command_words_keep_the_verdict(tmp_path, command, tool):
     # A PowerShell assignment has no command word only in a PowerShell call.
     assert evidence.skipped_check(command, ClaimType.TESTS_PASS,
                                   powershell=tool == "PowerShell") is None
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_PLAIN_COMMAND_WORDS_KEEP_THE_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is expected
 

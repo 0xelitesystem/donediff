@@ -1,4 +1,4 @@
-"""A plain bash assignment before a check, read by its export state (0.5.1, SEC-671 B).
+"""A plain bash assignment before a check, read by its export state (0.6.0).
 
 Every form that hands a variable to a program goes through the allow list: a bash
 prefix (`NAME=v cmd`), `export`, `export NAME` after a plain assignment,
@@ -59,11 +59,11 @@ def test_a_plain_or_allow_listed_assignment_keeps_the_verdict(command):
 # --- (i) loader names, plain assignment -----------------------------------
 
 @pytest.mark.parametrize("name", [
-    "BASH_ENV", "ENV", "PS4", "PROMPT_COMMAND", "IFS",          # Security's five
+    "BASH_ENV", "ENV", "PS4", "PROMPT_COMMAND", "IFS",          # start-up, prompt and split names
     "PATH", "PYTHONPATH", "LD_PRELOAD", "NODE_OPTIONS",          # the old lookup list
     "PYTHONUSERBASE", "PYTEST_PLUGINS", "PYTEST_ADDOPTS", "PYTHONWARNINGS",
     "GOFLAGS", "RUSTC_WRAPPER", "npm_config_script_shell", "JAVA_TOOL_OPTIONS",
-    "DOTNET_STARTUP_HOOKS", "ComSpec", "HOME",                   # SEC-671 names + HOME
+    "DOTNET_STARTUP_HOOKS", "ComSpec", "HOME",                   # 0.6.0 loader names + HOME
 ])
 def test_a_plain_assignment_to_a_loader_name_caps(name):
     assert _capped(f"{name}=x; " + _T)
@@ -107,7 +107,7 @@ def test_a_powershell_env_form_off_the_allow_list_caps(command):
 
 def test_no_export_earlier_keeps_the_verdict(tmp_path):
     finding = _finding(tmp_path, [("ls", "a"), (_SH + "FOO=1; " + _T, _SUMMARY)])
-    # 0.6.0 (R1), expectation change: three statements in one call are no check shape.
+    # 0.6.0, expectation change: three statements in one call are no check shape.
     assert no_check_shape(_SH + "FOO=1; " + _T)
     assert finding.verdict is Verdict.UNVERIFIED
 
@@ -125,7 +125,7 @@ def test_a_name_exported_in_an_earlier_call_caps_its_plain_assignment(tmp_path, 
 
 def test_another_name_exported_earlier_changes_nothing(tmp_path):
     finding = _finding(tmp_path, [("export BAR=1", ""), (_SH + "FOO=1; " + _T, _SUMMARY)])
-    # 0.6.0 (R1), expectation change: three statements in one call are no check shape.
+    # 0.6.0, expectation change: three statements in one call are no check shape.
     assert finding.verdict is Verdict.UNVERIFIED
 
 

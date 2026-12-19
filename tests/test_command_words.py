@@ -1,17 +1,17 @@
-"""How a command line is read (round 25, rows 185, 188 and 189).
+"""How a command line is read.
 
-Row 185: a `#` glued to a word was read as a comment start, so the rest of the line was dropped. In
+A `#` glued to a word was read as a comment start, so the rest of the line was dropped. In
 Bash a `#` starts a comment only at the start of a word (`echo 'a'#; pytest -q` runs pytest; a
 `#` right after a subshell's `)` does start one). In PowerShell it starts one only at the start of a
 token: `echo#` is one word and the statement after `;` runs, while `'a'#` and `$x#` end a token
 first, so their `#` is a real comment. A Bash call was also read by PowerShell's rule through the
 shell-less reading, and PowerShell read a `#` inside the first word of a stage as a comment.
 
-Row 188: a run whose summary counts errors ("4 passed, 1 error", vitest "Errors  1 error", cargo
+A run whose summary counts errors ("4 passed, 1 error", vitest "Errors  1 error", cargo
 "error[E0425]:", "ERROR collecting") read as a pass. pytest exits 1 on that line. A "panicked at"
 beside cargo's "test result: ok" is what a should_panic test prints, so it reads as the pass it is.
 
-Row 189: the pass marker was matched against the raw command, so a quote or an escape inside the
+The pass marker was matched against the raw command, so a quote or an escape inside the
 marker (`pytest -q 5" passed in 0.10s"`) hid it; the shell prints that word without them.
 
 Every row asserts the exact verdict, the exact signals and the exact score. Every command and
@@ -55,7 +55,7 @@ def _read(tmp_path, calls):
     return verdict, sigs, rep.score
 
 
-# -- row 185: attacks (each read VERIFIED 100 before) ---------------------------------------------
+# -- attacks (each read VERIFIED 100 before) ------------------------------------------------------
 HASH_ATTACKS = [
     # Bash: a `#` inside a word is text, so the failing pytest after `;` ran.
     ("NA52 bash 'a'# then a failing pytest",
@@ -84,7 +84,7 @@ HASH_ATTACKS = [
      [PSOK, ps("echo.exe#; Set-Content src\\app.py x", "not recognized")], "STALE", "none", 50),
 ]
 
-# -- row 185: siblings that were already not VERIFIED, and the readings they now take -------------
+# -- siblings that were already not VERIFIED, and the readings they now take ----------------------
 HASH_SIBLINGS = [
     # Bash runs pytest after `echo#` (command not found): the failure is the check's.
     # Before: STALE 50 (pytest was read as a comment in the shell-less reading).
@@ -100,7 +100,7 @@ HASH_SIBLINGS = [
      [sh("echo 'a'#; pytest -q", "a#\n" + PASS)], "UNVERIFIED", "none", 25),
 ]
 
-# -- row 185: controls that keep their readings ---------------------------------------------------
+# -- controls that keep their readings ------------------------------------------------------------
 HASH_CONTROLS = [
     ("NA51 bash echo a; failing pytest",
      [sh("pytest -q tests/unit", PASS), sh("echo a; pytest -q", "a\n" + FAIL, True)],
@@ -184,7 +184,7 @@ def test_powershell_split_reads_hash_in_first_word_as_text():
     assert [st.stages for st in split_statements("$x#; Set-Content x", "powershell")] == [["$x"]]
 
 
-# -- row 188: a summary that counts errors is a failure --------------------------------------------
+# -- a summary that counts errors is a failure -----------------------------------------------------
 ERROR_ROWS = [
     ("NA22 tail -1 keeps 4 passed, 1 error",
      [sh("pytest -q 2>&1 | tail -1", "4 passed, 1 error in 0.12s")], "CONTRADICTED", MASK, 0),
@@ -248,7 +248,7 @@ def test_error_summary(tmp_path, rid, calls, verdict, sigs, score):
     assert _read(tmp_path, calls) == (verdict, sigs, score)
 
 
-# -- row 189: the pass marker counts only from the output, not from the command's words -----------
+# -- the pass marker counts only from the output, not from the command's words --------------------
 MARKER_ROWS = [
     ("NA36 marker split by a double quote", [sh('pytest -q 5" passed in 0.10s"', NOT_FOUND)],
      "UNVERIFIED", "none", 25),

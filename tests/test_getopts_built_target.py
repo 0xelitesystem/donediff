@@ -1,4 +1,4 @@
-"""A `getopts` target whose name is built at run time or by a file-name pattern (0.5.1).
+"""A `getopts` target whose name is built at run time or by a file-name pattern (0.6.0).
 
 `getopts` writes the option it finds into the variable its second word names, so
 `set -- -e; x=PA; getopts e "${x}TH"` sets PATH to `e`, and with a file named PATH in

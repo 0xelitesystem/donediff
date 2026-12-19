@@ -1,4 +1,4 @@
-"""A folder link in the work tree (0.5.1).
+"""A folder link in the work tree (0.6.0).
 
 Git for Windows walks into a directory junction during `git status` and reads a
 `.git` pointer it finds there. The nested `.git` check never walks a link, so a

@@ -1,4 +1,4 @@
-"""A bash command word with brace expansion is not plain text (0.5.1).
+"""A bash command word with brace expansion is not plain text (0.6.0).
 
 Bash expands `e{x..x}it` and `{e..e}xit` to `exit` before it runs the word, so
 `e{x..x}it 0; T` ends the call before the check. A word with `{` and `}` around a `,`

@@ -1,4 +1,4 @@
-"""A write flag inside a shell wrapper's script is read (0.5.1).
+"""A write flag inside a shell wrapper's script is read (0.6.0).
 
 `bash -c 'python -m pytest --snapshot-update -q'` runs the write flag: the script is read
 by its own shell (bash, sh and zsh as bash; pwsh and powershell as PowerShell), so the
@@ -61,7 +61,7 @@ def test_writes_as_it_runs_reads_the_wrapper_script(command, shell):
 
 
 def test_the_positional_control_writes_nothing_but_is_no_check_shape(tmp_path):
-    # 0.6.0 (R1), expectation change: a `bash -c` wrapper is no check shape: UNVERIFIED.
+    # 0.6.0, expectation change: a `bash -c` wrapper is no check shape: UNVERIFIED.
     assert no_check_shape(_CONTROL)
     assert _verdict(tmp_path, "Bash", _CONTROL) is Verdict.UNVERIFIED
     assert not verify.writes_as_it_runs(_CONTROL, "bash")

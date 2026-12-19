@@ -60,7 +60,7 @@ def clear_reader_caches() -> None:
 
 
 def no_check_shape(command: str, tool: str | None = "Bash") -> bool:
-    """0.6.0 (R1): True when the call is no recognised check shape under its tool's shell
+    """0.6.0: True when the call is no recognised check shape under its tool's shell
     (None: both readings), so a check claim it backs reads UNVERIFIED whatever the older
     rules say. Old controls that asserted VERIFIED for such a call assert this instead."""
     from donediff import checkshape

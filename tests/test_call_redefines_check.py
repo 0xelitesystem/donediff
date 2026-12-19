@@ -76,7 +76,7 @@ def test_the_redefined_name_is_named(command):
     assert why and why.split("`")[1].lower() in ("python", "pytest", "python3")
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
     ("echo 'python() { :; }'; python -m pytest -q", 'Bash'),
     ('python() { :; }; ./venv/bin/python -m pytest -q', 'Bash'),
@@ -91,7 +91,7 @@ _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT = frozenset({
 ])
 def test_a_check_program_left_alone_keeps_its_verdict(tmp_path, command, tool):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) is None
-    # 0.6.0 (R1), expectation change: a call that is no check shape reads UNVERIFIED too.
+    # 0.6.0, expectation change: a call that is no check shape reads UNVERIFIED too.
     expected = Verdict.UNVERIFIED if (command, tool) in _UNVERIFIED_A_CHECK_PROGRAM_LEFT_ALONE_KEEPS_ITS_VERDICT else Verdict.VERIFIED
     assert _finding(tmp_path, command, _SUMMARY, tool=tool).verdict is expected
 

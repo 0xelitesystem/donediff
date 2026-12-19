@@ -1,4 +1,4 @@
-"""A quoted write target after a long gap between the writer and its flag (0.5.1).
+"""A quoted write target after a long gap between the writer and its flag (0.6.0).
 
 `Out-File` + 30 spaces + `-FilePath 'pkg/app.py'` writes pkg/app.py in a real shell
 (also `Set-Content` and `Add-Content` with `-Path`, `tee` with `-a`). The short tail

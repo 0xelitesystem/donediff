@@ -12,7 +12,7 @@ The timing test runs links_spliced on a made-up disk: islink and is_junction rea
 as a real disk call does, and find no link, so the disk's own time is left out. It takes the best
 of seven runs at 1 KB and at 8 KB, the two sizes in turn: eight times the parts take about 8
 times as long when each step joins one part, about 23 times at power 1.5, and 64 times or more
-when each step joins every part before it. The bound, 13 (round 25: it was 8 at four times apart,
+when each step joins every part before it. The bound, 13 (it was 8 at four times apart,
 which power 1.5 passed), leaves room for the load of other runs on the same machine; a try over
 it is taken again, up to three times, and a walk that grows faster fails each one.
 

@@ -1,4 +1,4 @@
-"""PowerShell: a `#` after member access on a `)` or a closing quote starts a comment (0.5.1).
+"""PowerShell: a `#` after member access on a `)` or a closing quote starts a comment (0.6.0).
 
 PowerShell ends the token and starts a comment at the `#` in `Write-Output $(1).c# ; T`,
 `(1).c# ; T`, `@(1).Count# ; T`, `'x'.Length# ; T`, `"x".Length# ; T` and `x(1).c# ; T`,
@@ -55,13 +55,13 @@ def test_hash_after_member_access_on_paren_or_quote_is_a_comment(tmp_path, shape
 
 
 _GREEN = [
-    "python -m pytest -q -k a#b",                                  # K11
+    "python -m pytest -q -k a#b",
 ]
 
 
 @pytest.mark.parametrize("command", _GREEN)
 def test_text_hashes_are_no_check_shape(tmp_path, command):
-    # 0.6.0 (R1), expectation change: a `#` outside quotes is no check shape: UNVERIFIED.
+    # 0.6.0, expectation change: a `#` outside quotes is no check shape: UNVERIFIED.
     assert no_check_shape(command, "PowerShell")
     assert _verdict(tmp_path, command, "PowerShell") is Verdict.UNVERIFIED
 
@@ -83,8 +83,8 @@ _REASON_BASH_READING_IS_UNCHANGED = frozenset({
 _CAPPED = [
     _PS + "Write-Output a.b# ; " + _T,
     _PS + "Write-Output [int]::MaxValue# ; " + _T,
-    _PS + "Write-Output 'S' $?#; " + _T,                          # K10
-    _PS + "Write-Output 5passed#; " + _T,                         # K12
+    _PS + "Write-Output 'S' $?#; " + _T,
+    _PS + "Write-Output 5passed#; " + _T,
 ]
 
 

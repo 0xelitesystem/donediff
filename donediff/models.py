@@ -35,7 +35,7 @@ CLAUDE_CODE_ACTIONS = {
 FILE_ACTIONS = (WRITE, EDIT, MULTI_EDIT, NOTEBOOK_EDIT)
 # Tools that only read, list, search or plan (lowercase names): any other tool call
 # (action OTHER) counts as an edit after a passing check, with or without a file in
-# its input or an mcp__ prefix (0.6.0, R5; a sub-agent call whose transcript was read
+# its input or an mcp__ prefix (0.6.0; a sub-agent call whose transcript was read
 # whole is read through that transcript instead). The agents' own tools, by the names
 # their readers record:
 READ_ONLY_TOOLS = frozenset({
@@ -44,11 +44,11 @@ READ_ONLY_TOOLS = frozenset({
     "todoread", "bashoutput", "taskoutput", "toolsearch", "listmcpresourcestool",
     "readmcpresourcetool",
     # Claude Code tools that plan, ask, list or schedule and write no project file
-    # (0.6.0, round 23): the task list (create, update, list, get, stop a task), a
+    # (0.6.0): the task list (create, update, list, get, stop a task), a
     # question to the user, plan mode in and out, the agent and notice lists, the cron
     # list, the language server's reads, stopping a background shell, a wake-up timer,
     # publishing a page from a file it reads or reading a published page (its read with
-    # `path` or `paths` saves files, so that form is an edit: round 24). Skill,
+    # `path` or `paths` saves files, so that form is an edit). Skill,
     # SlashCommand, SendMessage, Monitor and EnterWorktree can start work or a command,
     # so they stay edits.
     "taskcreate", "taskupdate", "tasklist", "taskget", "taskstop", "askuserquestion",
@@ -60,24 +60,24 @@ READ_ONLY_TOOLS = frozenset({
     "list", "codebase_search", "list_code_definition_names", "search_files", "update_plan",
 })
 # An MCP tool's last part whose FIRST word (split on _ - . and camel case) is one of
-# these only reads (round 23: a whole word, so `statue` or `getshell` is no read).
+# these only reads (a whole word, so `statue` or `getshell` is no read).
 READ_ONLY_TOOL_PREFIXES = ("read", "list", "get", "search", "find", "view", "stat",
                            "directory")
 # A tool input that carries one of these keys hands the tool text to write or a
-# command to run: an edit whatever the tool's name (round 23).
+# command to run: an edit whatever the tool's name.
 WRITE_INPUT_KEYS = frozenset({"content", "contents", "new_string", "old_string", "new_source",
                               "edits", "command", "cmd", "commands", "script", "code", "patch",
                               "diff"})
 # A tool input key that names where a tool saves what it reads: any read-only-named tool
-# given one writes a file, so it is an edit whatever its name says (round 24, row 173).
+# given one writes a file, so it is an edit whatever its name says.
 SAVE_TARGET_KEYS = frozenset({"out_dir", "output_dir", "outdir", "output_path", "output_file",
                               "save_path", "save_to", "save_as", "download_path", "dest",
                               "destination", "target_path", "target_file"})
 # Claude Code's Artifact reads a published page; with `path` or `paths` its read saves the
-# published files into `out_dir` (round 24, row 173). Round 25 (C11): with no `out_dir` it saves
+# published files into `out_dir`. With no `out_dir` it saves
 # them into its own folder in Claude's scratchpad, outside the tree: only `out_dir` saves there.
 ARTIFACT_SAVE_KEYS = frozenset({"out_dir"})
-# Round 25, row 190: a tool input key read by its words (camel case, snake case, kebab case, dots,
+# A tool input key read by its words (camel case, snake case, kebab case, dots,
 # any case), so `outputPath`, `save-as`, `OUTPUT_PATH` and `output_path` read alike.
 _KEY_WORD = re.compile(r"[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])")
 _SAVE_FLAT = frozenset(key.replace("_", "") for key in SAVE_TARGET_KEYS)
@@ -165,7 +165,7 @@ _DEEP = 32  # how deep an input is read; past it a read-named tool's input is no
 _JOINED_MOST = 4096
 _JSON_MAX = 1 << 20  # the longest text read as a JSON object or list inside an input
 # A save key that names a folder (`out_dir`, `dest_dir`, `saveFolder`): the file saved there is
-# named by what the tool reads (round 25, row 190), as for a saved path that ends in a separator.
+# named by what the tool reads, as for a saved path that ends in a separator.
 _FOLDER_TAILS = frozenset({"dir", "dirs", "directory", "directories", "folder", "folders",
                            "outdir", "outfolder"})
 
@@ -221,7 +221,7 @@ def _decoded(value):
 
 
 def save_key(key, value=None, reader: bool = False, source: bool = False) -> bool:
-    """A key that names where a tool saves (round 25, row 190): SAVE_TARGET_KEYS in any
+    """A key that names where a tool saves: SAVE_TARGET_KEYS in any
     spelling, a lone save word, or a save word before a path word last. In a read-named tool
     (`reader`), `to` and `target` (alone or first) only beside a source key (`source`, here or
     above) and with a value that names a path that is no revision (_copy_target)."""
@@ -337,7 +337,7 @@ def _texts(value, depth: int = 0) -> list:
 
 
 def input_saves(tool_input, reader: bool = False, texts: bool = True) -> tuple[bool, list]:
-    """(writes, saves) of a tool input, at any depth (round 25, row 190): whether a key hands the
+    """(writes, saves) of a tool input, at any depth: whether a key hands the
     tool text to write or a command (write_key; inside a list too, but a planner's `content`),
     and what the keys that name where it saves hold (save_key, or `filename` beside a source
     key): texts, None for a value that names none. A folder it saves into also names the folder
@@ -649,7 +649,7 @@ class Event:
     # with "*" for an export form whose names cannot be read (evidence.export_state).
     # Set by verify.Timeline; a plain bash assignment before a check reads by it.
     exported_before: frozenset = frozenset()
-    # Round 25, C11: of those, the write-target variables (verify._OUTPUT_PATH_VARS) whose last
+    # Of those, the write-target variables (verify._OUTPUT_PATH_VARS) whose last
     # value surely points outside the call's working folder (verify._outside_tree).
     outside_before: frozenset = frozenset()
     # A delegating call (Agent, Task, Workflow): the ("agent", id) or ("run", id) of the
@@ -691,7 +691,7 @@ class Event:
 
     @property
     def is_artifact(self) -> bool:
-        """A call of Claude Code's Artifact tool (its read may save files, round 24)."""
+        """A call of Claude Code's Artifact tool (its read may save files)."""
         return artifact_tool(self.tool_name)
 
     def mark_not_run(self, status: str, output: str = "") -> None:

@@ -771,7 +771,7 @@ def _basename(word: str) -> str:
 def _options_end(words: list[str], start: int, arg_flags: frozenset[str]) -> int:
     """The index past the options of the program at `start` (each one in `arg_flags`
     with its value) and a `--` after them. An index, not a cut list: a loop over a
-    run of such programs cuts the words once, at the end (round 24)."""
+    run of such programs cuts the words once, at the end."""
     i = start + 1
     while i < len(words) and words[i].startswith("-") and words[i] != "--":
         i += 2 if words[i] in arg_flags else 1
@@ -798,7 +798,7 @@ def _drop_prefixes(words: list[str]) -> list[str]:
     """The words after the ones that only change how the program starts:
     env assignments, sudo, time and the like, timeout and its options, and
     runners such as `uv run`. One walk and one cut: a cut per word took time
-    with the square of a long run of them (round 24)."""
+    with the square of a long run of them."""
     i = 0
     while i < len(words):
         low = words[i].lower()
@@ -973,7 +973,7 @@ def readings(shell: str | None) -> tuple[str | None, ...]:
     PowerShell call `\\` is text and the backtick escapes, so a string one split closes
     may stay open in the other). The reader keeps the stricter answer (fail closed).
 
-    A Bash call is read by Bash's split alone (round 25, row 185): the shell-less split
+    A Bash call is read by Bash's split alone: the shell-less split
     reads `\\` escapes and plain quotes as Bash does, and differs from it in PowerShell's
     rules (a `#` glued to a word as a comment, `<#..#>`, the backtick line join, a lone
     carriage return as a line end) and in Bash's ANSI-C quote `$'..'`, which it closes at
@@ -1119,7 +1119,7 @@ def links_spliced(path, junctions: bool = False) -> Path | None:
         return Path(os.path.abspath(path))
     # The walk is kept as text, and each step joins only its own part: a Path built with `/`
     # keeps every part it came from and joins them all again for each disk call, so a long
-    # path took time with the square of its length (round 24). The text at each step is the
+    # path took time with the square of its length. The text at each step is the
     # one that Path gave: the drive, the root, then the parts walked, one separator apart.
     anchor = Path(pending[0])
     drive, root, walked = _anchor_and_parts(anchor)

@@ -1,4 +1,4 @@
-"""An edit is outside the check's folder only when both folders are certain (0.5.1).
+"""An edit is outside the check's folder only when both folders are certain (0.6.0).
 
 The check's folder is read only from plain leading `cd <plain path> &&` or `;` words
 (Set-Location too) and only when no other folder-change word (pushd, popd, a cd in a

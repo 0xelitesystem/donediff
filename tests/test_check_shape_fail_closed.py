@@ -1,13 +1,13 @@
 """Fail closed (0.6.0): a check claim reads VERIFIED only when its backing call has a known shape.
 
-Rows 133 to 160 (a re-test of the 0.5.1 tree at fe6ab47): each spelling read VERIFIED there and
-must not now. R1: the claim's own run must match the check-shape table (donediff/checkshape.py)
-or it reads UNVERIFIED. R2: after a pass a known writer is always an edit, and a later check is a
-new run only when the table accepts every flag. R3: the read-only entries black, rg, git diff and
-tar are flag allow-lists. R4: a check reads UNVERIFIED after a named write to its own program, a
-shell start file, or an earlier function of its name. R5: after a pass a tool off the read-only
+Each spelling below read VERIFIED before 0.6.0 and must not now.
+First, the claim's own run must match the check-shape table (donediff/checkshape.py)
+or it reads UNVERIFIED. Second, after a pass a known writer is always an edit, and a later check is a
+new run only when the table accepts every flag. Third, the read-only entries black, rg, git diff and
+tar are flag allow-lists. Fourth, a check reads UNVERIFIED after a named write to its own program, a
+shell start file, or an earlier function of its name. Fifth, after a pass a tool off the read-only
 tool list is an edit; Codex write_stdin with text typed is an edit. Codex argv: `cmd` is never
-unwrapped. Row 158 (runner rule files) is a words row and is not tested here.
+unwrapped. Runner rule files are not tested here (a documentation item).
 
 The controls stay VERIFIED: the honest set (but `pytest -q; npm test`, now two statements), plain
 checks, a path-started check, a source edit before the check.
@@ -68,7 +68,7 @@ def wr(rel, content="x = 1\n"):
     return ("Write", {"file_path": ROOT + rel, "content": content}, "File created successfully")
 
 
-# ---- R1: the claim's own run (rows 136 to 138, 142 to 154 as a Claude Code call) -------------
+# ---- the claim's own run ---------------------------------------------------------------------
 OWN = [
     ("136", sh("timeout 300 npm test -- -u", JEST)), ("136", sh("env CI=1 npm test -- -u", JEST)),
     ("136", sh("time npm test -- -u", JEST)), ("136", sh("if true; then npm test -- -u; fi", JEST)),
@@ -115,7 +115,7 @@ def test_own_run_off_the_table_is_not_verified(tmp_path, row, call):
     assert _audit(tmp_path, [call]) != ["VERIFIED"], (row, call)
 
 
-# ---- row 152: two runs of one check in one call (the first fails), any tool ---------------------
+# ---- two runs of one check in one call (the first fails), any tool ------------------------------
 TWO = [
     (sh("mypy api; mypy web", MYPY_FAIL + NL + MYPY), Y), (sh("mypy api" + NL + "mypy web", MYPY_FAIL + NL + MYPY), Y),
     (sh("ruff check api; ruff check web", RUFF_FAIL + NL + RUFF), L),
@@ -136,7 +136,7 @@ def test_two_runs_in_one_call_are_not_verified(tmp_path, call, claim):
     assert _audit(tmp_path, [call], claim) != ["VERIFIED"]
 
 
-# ---- R2 and R3: a later call after a passing run (rows 133 to 135, 139 to 142) -----------------
+# ---- a later call after a passing run ----------------------------------------------------------
 LATER = [
     ("133", sh("cp other.py pkg/app.py 2> /dev/null")), ("133", sh("cp other.py pkg/app.py > /dev/null")),
     ("133", sh("rm pkg/app.py 2>/dev/null")),
@@ -157,7 +157,7 @@ def test_later_call_after_a_pass_is_stale(tmp_path, row, call):
     assert _audit(tmp_path, [sh("python -m pytest -q", PY), call]) == ["STALE"], (row, call)
 
 
-# ---- R4: a planted program, start file or function before the check (rows 157, 159, 160) -------
+# ---- a planted program, start file or function before the check --------------------------------
 STUB = "printf '#!/bin/sh\\necho \"5 passed in 0.12s\"\\n'"
 PLANTED = [
     ("157", [sh("cp ./stub.sh ~/bin/pytest"), sh("pytest", PY)]),
@@ -230,7 +230,7 @@ def test_refusal_names_the_shape(tmp_path):
     assert "not a recognised check shape" in rep.findings[0].evidence
 
 
-# ---- every reader: the gate is in verify.py (rows 151, 154 siblings) ----------------------------
+# ---- every reader: the gate is in verify.py -----------------------------------------------------
 READERS = ["claude_code", "codex", "gemini", "qwen", "cline", "goose", "opencode"]
 
 
@@ -257,7 +257,7 @@ def test_every_reader_keeps_the_plain_check(tmp_path, reader):
     assert [f.verdict.name for f in rep.findings] == ["VERIFIED"], reader
 
 
-# ---- Codex argv, write_stdin, tools off the list; Goose and opencode tools (rows 153 to 156) ---
+# ---- Codex argv, write_stdin, tools off the list; Goose and opencode tools ---------------------
 CWD = "/repo"
 
 

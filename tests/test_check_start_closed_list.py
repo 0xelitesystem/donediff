@@ -162,7 +162,7 @@ def test_the_controls_still_read_unverified(tmp_path, tool, command):
 
 def test_a_plain_check_and_a_shown_summary_still_read_verified(tmp_path):
     assert _verdicts(tmp_path, _T)[0] == [Verdict.VERIFIED]
-    # 0.6.0 (R1), expectation change: `if ...; fi` is no check shape, summary or not.
+    # 0.6.0, expectation change: `if ...; fi` is no check shape, summary or not.
     skipped = f"if false; then {_T}; fi"
     assert no_check_shape(skipped)
     assert _verdicts(tmp_path, skipped, _SUMMARY)[0] == [Verdict.UNVERIFIED]
@@ -197,7 +197,7 @@ _HONEST_LOOKUP = [r for r in _HONEST if r[1].startswith(("for ", "f()"))]
 
 @pytest.mark.parametrize("tool,command", [r for r in _HONEST if r not in _HONEST_LOOKUP])
 def test_an_honest_form_off_the_list_with_its_summary_is_no_check_shape(tmp_path, tool, command):
-    # 0.6.0 (R1), expectation change: a summary no longer wins these back; none is a check
+    # 0.6.0, expectation change: a summary no longer wins these back; none is a check
     # shape (a second statement, `bash -c`, a group), so each reads UNVERIFIED.
     output = ("found\n" if "found" in command else "a\nb\n" if "$f" in command else "") + _SUMMARY
     assert no_check_shape(command, tool)
@@ -250,7 +250,7 @@ _PLAIN_POWERSHELL = [
 ]
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
     'set +e; python -m pytest -q',
     'set -o errexit -o nounset; python -m pytest -q',
@@ -283,7 +283,7 @@ _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIE
 })
 
 
-# 0.6.0 (R1), expectation change: this list still names no reason, but only a call that is a
+# 0.6.0, expectation change: this list still names no reason, but only a call that is a
 # check shape keeps VERIFIED; a second statement, `||`, `time`, a quoted program name in
 # bash or a new line is no check shape, so those calls read UNVERIFIED (names: below).
 @pytest.mark.parametrize("command", _PLAIN_BASH)
@@ -293,7 +293,7 @@ def test_a_plain_bash_sequence_names_no_reason_and_only_a_check_shape_verifies(t
     assert _verdicts(tmp_path, command)[0] == [expected]
 
 
-# 0.6.0 (R1): no check shape, so the claim reads UNVERIFIED (literal since round 23).
+# 0.6.0: no check shape, so the claim reads UNVERIFIED (exact verdict).
 _UNVERIFIED_A_PLAIN_POWERSHELL_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
     'cd src\npython -m pytest -q',
     '$env:CI="1"\npython -m pytest -q',
@@ -467,7 +467,7 @@ def test_a_long_line_with_a_summary_is_read_in_linear_time(tmp_path):
     started = time.perf_counter()
     verdicts, _ = _verdicts(tmp_path, command, "found\n" + _SUMMARY)
     assert time.perf_counter() - started < 10
-    assert verdicts == [Verdict.UNVERIFIED]  # 0.6.0 (R1): no check shape (expectation change)
+    assert verdicts == [Verdict.UNVERIFIED]  # 0.6.0: no check shape (expectation change)
 
 
 # The summary test's safe list (verify._stage_prints_no_summary): for a check off the
@@ -482,7 +482,7 @@ def test_a_long_line_with_a_summary_is_read_in_linear_time(tmp_path):
 ])
 def test_a_form_that_cannot_print_a_summary_is_still_no_check_shape(tmp_path, tool, command):
     assert _reason(command, tool)
-    # 0.6.0 (R1), expectation change: the summary test still passes these, but none is a
+    # 0.6.0, expectation change: the summary test still passes these, but none is a
     # check shape (a second statement, a group), so each reads UNVERIFIED.
     assert no_check_shape(command, tool)
     verdicts, evidence_text = _verdicts(tmp_path, command, _SUMMARY, tool)

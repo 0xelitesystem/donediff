@@ -260,7 +260,7 @@ _PLAIN_CONDITION = re.compile(
     r"\(\s*(?:\$\w+(?!\w)|\d+(?!\w)|-\w+(?!\w)|'[^']*'|\"[^\"$`]*\"|[!\s])*\)\s*\{?\s*")
 # Event.run_shell to skipped_check's `powershell`: a shell not known reads None (both ways).
 _SHELL_FLAG = {"powershell": True, "bash": False}
-# A word and the blanks after it, matched in place by _quiet_statement (round 24).
+# A word and the blanks after it, matched in place by _quiet_statement.
 _TEXT_RUN = re.compile(r"\S+")
 _BLANK_RUN = re.compile(r"\s*")
 
@@ -273,7 +273,7 @@ def _quiet_statement(text: str) -> bool:
     if re.search(r"\$\(|`|<\(", text):
         return False
     rest = text.strip()
-    at = 0  # each flow word or bracket moves an index; the text is cut once (round 24)
+    at = 0  # each flow word or bracket moves an index; the text is cut once
     while True:
         run = _TEXT_RUN.match(rest, at)
         word = run.group() if run else ""
@@ -372,7 +372,7 @@ def _pieces(text: str) -> list[str]:
 def _piece_prints_no_summary(piece: str, loops: dict[str, bool], funcs: dict[str, int],
                              at: int) -> bool:
     words = _PIECE_WORD.findall(piece)
-    lead = 0  # the flow words first: skipped by index, the list cut once (round 24)
+    lead = 0  # the flow words first: skipped by index, the list cut once
     while lead < len(words) and words[lead].lower() in _FLOW_WORDS:
         lead += 1
     words = words[lead:]
@@ -504,7 +504,7 @@ class Timeline:
         rewound: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         shells: list[tuple[tuple, Event]] = []
         tool_edits: list[tuple[tuple, Event]] = []
-        self._outside_saves: set[int] = set()  # round 25, C11: read tools' saves outside the tree
+        self._outside_saves: set[int] = set()  # Read tools' saves outside the tree
         # Sub-agent transcripts read whole: their own calls are in the timeline. Not a
         # workflow run (how many agents it started is not known) and not a transcript
         # with lines read past (a skipped line may hold an edit).
@@ -521,14 +521,14 @@ class Timeline:
                     and not read_only_tool(event.tool_name, event.tool_input) \
                     and not _empty_poll(event) and event.delegate_key not in read_keys:
                 # A tool off the read-only list, with or without a path or an mcp__
-                # prefix (0.6.0, R5): an edit for staleness, not for "done". Its file
+                # prefix (0.6.0): an edit for staleness, not for "done". Its file
                 # named by another key (path, filePath ...) is named; else the whole tree.
                 # A sub-agent call whose transcript was read whole is no unknown tool:
                 # what it changed is read from that transcript (its key is None when
                 # no result named one, and None is never in read_keys).
-                # Round 25, row 190: its file_path and what every other key names (for a read
+                # Its file_path and what every other key names (for a read
                 # tool, where it saves, not what it reads). A read tool's save surely outside the
-                # tree counts for the plant rule and the setup signal, not for staleness (C11).
+                # tree counts for the plant rule and the setup signal, not for staleness.
                 named = _tool_named(event)
                 outside = _saves_only(event)
                 for path in named:
@@ -541,10 +541,10 @@ class Timeline:
             if event.command:
                 shells.append((key, event))
         shells.sort(key=lambda pair: pair[0])
-        # SEC-671 B: what every earlier shell call may have exported (some agents
+        # What every earlier shell call may have exported (some agents
         # keep one shell for the whole session, so any earlier call counts).
         exported: frozenset[str] = frozenset()
-        outside: frozenset[str] = frozenset()  # round 25, C11: write targets set outside the tree
+        outside: frozenset[str] = frozenset()  # Write targets set outside the tree
         links = False  # a link made earlier: no path is surely outside the tree after it
         for _, event in shells:
             event.exported_before, event.outside_before = exported, outside
@@ -578,7 +578,7 @@ class Timeline:
                        if any(_is_build_script(p) for p in shell_edit_paths(e.command, shell=e.run_shell))]
         first_build = min(build_keys, default=None)
         for key, event in shells:
-            # Round 24: a run the after-pass reading takes as writing nothing writes where a
+            # A run the after-pass reading takes as writing nothing writes where a
             # variable it reads names (_OUTPUT_PATH_VARS: `export RUFF_OUTPUT_FILE=src/app.py`,
             # then `ruff check --diff .`), as its inline form does: after its own run too.
             if _writes_by_variable(event.command, event.run_shell, event.exported_before,
@@ -586,8 +586,8 @@ class Timeline:
                 changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
             if first_build is not None and first_build <= key and _runs_build_scripts(event.command):
                 changes.append((key + (1,), _shell_edit(event, WORK_TREE)))
-            # Round 25 (C11): a lone `ruff check --no-fix` that printed ruff's normal report wrote
-            # nothing; row 192 part 5: one that printed its fix-only summary fixed files in its own
+            # A lone `ruff check --no-fix` that printed ruff's normal report wrote
+            # nothing; one that printed its fix-only summary fixed files in its own
             # run, and `eslint --fix-dry-run` reports only what its unsaved fixes would leave (a
             # lint claim it backs reads stale; no other claim does).
             if _ruff_no_fix_reported(event):
@@ -623,14 +623,14 @@ class Timeline:
                             (key + (1,), _shell_edit(event, path))
                             for path in shell_edit_paths(between, shell=event.run_shell)
                             + fixer_edit_paths(between, event.run_shell))
-        # Round 23, row 168; round 24, rows 174 to 176: after a git setting change (a `git
+        # After a git setting change (a `git
         # config` write off the safe list, a write to a file git reads its settings,
         # attributes or hooks from, cmd's `set` of a git variable, an init or a clone with a
         # template or a config, code that names both `git` and `config`) any later git call
         # may start a program the settings name (`git status` starts core.fsmonitor, an
         # alias its value): every later git call is an edit of the whole tree. Both scans
-        # read the words the read-only reader reads, and (round 25, row 184) a raw catch over
-        # the text keeps what the raw scan of round 23 caught (_git_setting_change).
+        # read the words the read-only reader reads, and a raw catch over
+        # the text keeps what the old raw scan caught (_git_setting_change).
         config_keys = [k for k, e in changes if _git_settings_write(e)]
         config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell)]
         if config_keys:
@@ -779,7 +779,7 @@ class Timeline:
                 if self.eligible(self._edits[i], claim_key, restrict)]
 
     def planted_before(self, run: Event) -> str | None:
-        """Rule R4 (0.6.0): what was written or defined before `run` that may answer in
+        """The plant rule (0.6.0): what was written or defined before `run` that may answer in
         place of its check: a file named like a program it starts (or the path it starts,
         or the module `python -m` runs), a shell start file, or a function or alias of the
         program's name in an earlier call. Only writes a reader names count; else None."""
@@ -826,7 +826,7 @@ class Timeline:
                 if self.eligible(self._shells[i], claim_key, restrict)]
 
 
-# Files git reads its settings, attributes or hooks from (round 24): anything under a `.git`
+# Files git reads its settings, attributes or hooks from: anything under a `.git`
 # folder (config, config.worktree, info/attributes, hooks) or a `.git` file (it names another
 # one), `.gitattributes` and `.gitconfig` in any folder, `.config/git/config` and `attributes`,
 # and the system `etc/gitconfig` and `etc/gitattributes`.
@@ -835,7 +835,7 @@ _GIT_CONFIG_FILE = re.compile(r"(?:^|/)(?:\.git(?:/|$)|\.git(?:attributes|config
 # git's own options before the subcommand that take the next word as their value.
 _GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                                 "--super-prefix", "--config-env", "--attr-source"})
-# Row 175: the `git config` read flags (a read only as a whole word before the key), the
+# The `git config` read flags (a read only as a whole word before the key), the
 # words that may stand beside one, the writes of one key (the safe list holds for them) and
 # the writes of any key.
 _GIT_CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list",
@@ -844,7 +844,7 @@ _GIT_CONFIG_BESIDE = frozenset({"--show-origin", "--show-scope", "--name-only", 
                                 "--global", "--system", "--local", "--worktree", "--includes"})
 _GIT_CONFIG_KEY_WRITES = frozenset({"--unset", "--unset-all", "--add", "--replace-all"})
 _GIT_CONFIG_ANY_WRITES = frozenset({"-e", "--edit", "--remove-section", "--rename-section"})
-# Round 25, row 184: `git config` options that take the next word as their value.
+# `git config` options that take the next word as their value.
 _GIT_CONFIG_VALUED = frozenset({"--comment", "--type", "--default", "--value", "--file", "-f",
                                 "--blob"})
 # Options of `git config` known to write nothing by themselves. Any other dash word (an
@@ -919,11 +919,11 @@ _PINNED_HEAD = re.compile(r"(?:~|\$\{?(?:home|pwd|claude_project_dir|psscriptroo
                           r"|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`git rev-parse --show-toplevel`)"
                           r"(?=[/\\]|$)", re.IGNORECASE)
 _UNPINNED = re.compile(r"[$`*?\[{~]")
-# A word cut into pieces at blanks, quotes, brackets, `=`, `:`, `!` and the like (round 24: a
+# A word cut into pieces at blanks, quotes, brackets, `=`, `:`, `!` and the like (a
 # config written from code or from text a program runs).
 _GIT_PIECE_CUT = re.compile(r"[\s'\"()\[\],;=:{}$@<>|&`!]+")
 _CODE_FLAGS = frozenset({"-c", "-e", "-command", "--eval"})
-# Round 25, row 191: Windows spellings of a path part (a trailing dot or space, a stream
+# Windows spellings of a path part (a trailing dot or space, a stream
 # suffix) and the short names of git's own files (`GIT~1` is `.git`).
 _PART_STREAM = re.compile(r"::?\$[a-z_]+$")
 _GIT_SHORT_NAME = re.compile(r"(git|gitatt|gitcon)~\d+")
@@ -931,13 +931,13 @@ _GIT_SHORT_LONG = {"git": ".git", "gitatt": ".gitattributes", "gitcon": ".gitcon
 # A folder named by git itself as its control folder (`cd "$(git rev-parse --git-dir)"`).
 _GIT_DIR_TEXT = re.compile(r"--(?:absolute-)?git-(?:dir|common-dir|path)|\bgit_dir\b", re.IGNORECASE)
 _CD_WORDS = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
-# Round 25, C11: attributes that start no program and rewrite nothing a check reads.
+# Attributes that start no program and rewrite nothing a check reads.
 _SAFE_ATTRS = frozenset({"text", "eol", "binary", "crlf", "whitespace", "export-ignore",
                          "export-subst", "ident", "delta"})
-# Round 25, row 191: init and clone options (any unique abbreviation git takes) that copy
+# Init and clone options (any unique abbreviation git takes) that copy
 # hooks in or put the control folder where no rule follows it.
 _INIT_CHANGE_OPTIONS = ("template", "separate-git-dir", "bare", "mirror")
-# Round 25, row 184 (the raw catch, beside the parsed rule): a `git` word and a `config` word
+# The raw catch, beside the parsed rule: a `git` word and a `config` word
 # in the raw text, an empty expansion or an escape inside a word taken out, quotes removed.
 _RAW_GIT = re.compile(r"(?<![\w.\-])git(?:\.exe)?(?![\w.\-/\\])", re.IGNORECASE)
 _RAW_CONFIG = re.compile(r"(?<![\w./\\\-])config(?![\w./\\\-])", re.IGNORECASE)
@@ -992,9 +992,9 @@ def _git_subcommand(words: list[str]) -> int:
 
 
 def _calls_git(command: str, shell: str | None) -> bool:
-    """Row 176: True when a stage of the call starts git (its first word by
-    checkshape.program_name: any case, quoted or escaped, `git.exe`). Round 25, row 184:
-    or when a `git` word stands in the raw text (an empty expansion or an escape taken out)
+    """True when a stage of the call starts git (its first word by
+    checkshape.program_name: any case, quoted or escaped, `git.exe`), or
+    when a `git` word stands in the raw text (an empty expansion or an escape taken out)
     of a stage off the read-only list (`x=$(git status)`, backquotes)."""
     for stages in _git_pipelines(command, shell):
         for stage, _, words, _ in stages:
@@ -1007,7 +1007,7 @@ def _calls_git(command: str, shell: str | None) -> bool:
 
 
 def _git_part(path: str) -> str:
-    """One path part as Windows reads it (round 25, row 191): lower case, a stream suffix
+    """One path part as Windows reads it: lower case, a stream suffix
     and a trailing dot or space off (`.git.`, `.git `, `config::$DATA`), git's short names
     long (`GIT~1` is `.git`); `.` and `..` kept."""
     low = path.lower()
@@ -1022,7 +1022,7 @@ def _git_path(path: str) -> str:
 
 
 def _safe_attributes(text: str) -> bool:
-    """Round 25, C11: True when an attributes text sets only attributes that start no
+    """True when an attributes text sets only attributes that start no
     program (_SAFE_ATTRS, linguist-*, `diff` or `merge` with no driver, the built-in merge
     drivers). A driver name (`filter=`, `diff=x`, `merge=x`), a macro line or anything not
     read here counts (fail closed)."""
@@ -1049,7 +1049,7 @@ def _safe_attributes(text: str) -> bool:
 
 def _git_settings_write(event: Event) -> bool:
     """True when a change writes a file git reads its settings, attributes or hooks from
-    (_GIT_CONFIG_FILE, each part read by _git_part), or a `HEAD` file (round 25, row 191: a
+    (_GIT_CONFIG_FILE, each part read by _git_part), or a `HEAD` file (a
     folder with one is a control folder git finds by another name). An attributes file the
     Write or Edit tool wrote with only safe attributes (_safe_attributes) is none."""
     path = _git_path(event.file_path or "")
@@ -1065,7 +1065,7 @@ def _git_settings_write(event: Event) -> bool:
 
 
 def _raw_views(stage: str, words: list[str], shell: str | None) -> tuple[str, ...]:
-    """Round 25, row 184: the raw text of a stage as the raw catch reads it, twice: as
+    """The raw text of a stage as the raw catch reads it, twice: as
     written, and with an empty expansion (`$@`) or an escape inside a word (`g\\it`,
     PowerShell's backtick) taken out; quotes removed in both. In a message (`git commit -m`,
     `gh`) plain quoted text (no `$(`, no backquote) is blanked first. Empty for a read-only
@@ -1114,7 +1114,7 @@ def _quoted_cuts_blank(text: str) -> str:
 
 
 def _raw_config_write(views: tuple[str, ...], bound: bool) -> bool:
-    """Round 25, row 184 (the raw catch of round 23, kept beside the parsed rule): True when
+    """The raw catch, kept beside the parsed rule: True when
     a part of a view (between `;`, `&`, `|` and line ends) holds a `git` word, or starts
     after the call bound a name to git (`bound`), with a `config` word after it whose words
     up to the next `git` word are a write off the safe list (_config_write). Each window
@@ -1136,18 +1136,18 @@ def _raw_config_write(views: tuple[str, ...], bound: bool) -> bool:
 
 
 def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> bool:
-    """True when the call may change a git setting for later calls (round 24, rows 174 and
-    175): a `git config` write off the safe list (_config_write), an init or a clone that
+    """True when the call may change a git setting for later calls:
+    a `git config` write off the safe list (_config_write), an init or a clone that
     copies a template in or (a clone) writes `-c` values, cmd's `set` of a git variable, or
     text that names both `git` and `config` (_GIT_PIECE_CUT pieces) in a stage off the
     read-only list or that writes a file: its own words (code such as `python -c` with
     subprocess), the earlier stages of its pipeline (`echo ... | sh`) and, when it opens a
     here-document, the whole call. A git call's own words are read by the rules above; any
     other subcommand counts only its words with no blank (a message is no command), unless
-    it runs code (`-c`). Round 25: init and clone options read in any abbreviation git takes
+    it runs code (`-c`). Init and clone options read in any abbreviation git takes
     (_init_clone_change), a `cd` into a control folder, text piped into any program that
     runs it (_text_runner), and beside the parsed rule the raw catch (_raw_config_write)
-    over each stage's text (row 184: `$(..)`, backquotes, `rebase -x`, an alias value).
+    over each stage's text (`$(..)`, backquotes, `rebase -x`, an alias value).
     The rule is turned round where a list of bad spellings kept missing: a git call sets
     nothing only in a form read as safe. A program or subcommand word the shell builds
     (`gi${u}t`, `git $c`), a git variable or a `-c` value that may name a program in front
@@ -1244,7 +1244,7 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
 
 
 def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
-    """Round 25, row 191: True when an init or a clone may change settings for later calls:
+    """True when an init or a clone may change settings for later calls:
     a template named before the subcommand (`-c init.templateDir=x`), a template, a separate
     or bare control folder by any abbreviation git takes (`--templ=`, `--sep=`), or (a clone)
     a `-c`/`--config` value (`-ck=v`, `--conf k=v`, `--config=k=v`) off the safe list."""
@@ -1450,25 +1450,25 @@ def _safe_setting(pair: str) -> bool:
 
 
 def _git_control_dir(word: str) -> bool:
-    """Round 25, row 191: True when a folder word names a control folder: a `.git` part in
+    """True when a folder word names a control folder: a `.git` part in
     any Windows spelling (_git_part), or the folder git names (`rev-parse --git-dir`)."""
     return ".git" in _git_path(word).split("/") or bool(_GIT_DIR_TEXT.search(word))
 
 
 def _text_runner(word: str) -> bool:
-    """Round 25, row 184: a program that runs text piped into it, a version cut off
+    """A program that runs text piped into it, a version cut off
     (`python3.12`, `ruby3.2`, `dash`)."""
     name = re.sub(r"(?<=[a-z])[\d.]+$", "", checkshape.program_name(word))
     return name in _CODE_RUNNERS or name in _TEXT_RUNNERS
 
 
 def _config_write(args: list[str]) -> bool:
-    """Row 175: True when `git config` with these words (after `config`) may set a value off
+    """True when `git config` with these words (after `config`) may set a value off
     the safe list. A read flag counts only as a whole word before the key (the first word
     with no dash), beside only the words that may stand with one; `get` and `list` read,
     `set` and `unset` write their key, `edit` and the section forms write any key. Fail
-    closed: a form not read here (a `--` before a value) counts as a write. Round 25, row
-    184: the value of an option that takes one (`--comment x`, `--type x`) is no key."""
+    closed: a form not read here (a `--` before a value) counts as a write.
+    The value of an option that takes one (`--comment x`, `--type x`) is no key."""
     if "--" in args:
         return True
     args = [a for i, a in enumerate(args) if not (i and args[i - 1] in _GIT_CONFIG_VALUED)]
@@ -1500,7 +1500,7 @@ def _config_write(args: list[str]) -> bool:
 
 
 def _git_config_pieces(words: list[str], every: bool) -> set[str]:
-    """Round 24: which of `git` and `config` the pieces of the words name (_GIT_PIECE_CUT,
+    """Which of `git` and `config` the pieces of the words name (_GIT_PIECE_CUT,
     each read by checkshape.program_name: any case, a path's last part, `.exe` off). Without
     `every` a word with a blank is skipped. Stops once both are found."""
     seen: set[str] = set()
@@ -1516,7 +1516,7 @@ def _git_config_pieces(words: list[str], every: bool) -> set[str]:
 
 
 # Config keys that start no program in any git call (an allow-list: a key off it counts as
-# a setting change that may). Round 25, row 191: init.templateDir is off it (it copies hooks
+# a setting change that may). init.templateDir is off it (it copies hooks
 # into every later init or clone), and pull.twohead and pull.octopus (a merge strategy runs
 # as the program git-merge-<name>).
 _GIT_SAFE_KEY = re.compile(r"init\.(?:defaultbranch|defaultobjectformat|defaultrefformat)"
@@ -1528,25 +1528,25 @@ _GIT_SAFE_KEY = re.compile(r"init\.(?:defaultbranch|defaultobjectformat|defaultr
 
 def _empty_poll(event: Event) -> bool:
     """A Codex write_stdin that types nothing (the reader marks it): it reads a running
-    process's output. Any other write_stdin types text into a shell: an edit (R5)."""
+    process's output. Any other write_stdin types text into a shell: an edit."""
     return event.tool_name == "write_stdin" and event.tool_input.get("poll") == "1"
 
 
-# Shell start files (R4): a write to one changes what a later bare name runs.
+# Shell start files: a write to one changes what a later bare name runs.
 _START_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc",
                           ".zshenv", ".zprofile", ".kshrc", ".mkshrc", ".bash_aliases",
                           ".bash_logout", ".zlogin", ".zlogout", ".inputrc", ".envrc",
                           "config.fish", "sitecustomize.py", "usercustomize.py"})
 _RUN_SUFFIX = re.compile(r"\.(?:exe|cmd|bat|ps1|com)$")
 # A home folder at the start of a path (lower case, `/`), in the spellings a shell or a
-# tool writes it (round 24, row 181): /home/u, C:/Users/u, /root, ~, $HOME, ${HOME},
+# tool writes it: /home/u, C:/Users/u, /root, ~, $HOME, ${HOME},
 # ${HOME:-x}, "$HOME", $env:HOME, $env:USERPROFILE, ${env:USERPROFILE}, %USERPROFILE%.
 _HOME = (r"(?:(?:^|/)(?:users|home)/[^/]+|^[\"']?(?:~|/root|\$home|\$\{home(?::?[-=?+][^}]*)?\}"
          r"|\$\{?env:(?:home|userprofile)\}?|%userprofile%)[\"']?)")
-# A dotfile or dot folder straight under a home folder (round 23, row 163): any of them
+# A dotfile or dot folder straight under a home folder: any of them
 # may be read when a shell or a tool starts, so a write there may change what runs.
 # A dot folder of a tool's own (~/.claude, ~/.cache) is not one: agents write plans and
-# notes there. Round 24, row 181: also the config folders tools read under a home
+# notes there. Also the config folders tools read under a home
 # ($XDG_CONFIG_HOME, AppData/Roaming or %APPDATA%), the PowerShell module and profile
 # folders, and macOS Library/Application Support and Library/Preferences.
 _HOME_DOT = re.compile(
@@ -1560,7 +1560,7 @@ _HOME_DOT = re.compile(
 _LOCAL_CONFIG = re.compile(
     r"(?:" + _HOME + r"/appdata/local|^[\"']?(?:%localappdata%|\$\{?env:localappdata\}?)[\"']?)"
     r"/(?!temp/)(?:[^/]+/)*(?:[^/]+\.(?:ini|cfg|conf|toml)|[^/]*rc)$")
-# Round 25, row 192 part 3: a config file (named as _LOCAL_CONFIG names one) straight in a
+# A config file (named as _LOCAL_CONFIG names one) straight in a
 # dot folder under a home (`~/.pip/pip.conf`; deeper is a project's or a cache's own file),
 # and the system-wide start and config files (/etc, where pip, npm, git and the shells read
 # them, and C:/ProgramData).
@@ -1569,14 +1569,14 @@ _HOME_CONFIG = re.compile(_HOME + r"/\.[^/]+/" + _CONFIG_NAME)
 _SYSTEM_CONFIG = re.compile(r"^(?:/etc/(?:profile|environment|bash\.bashrc|zsh/[^/]+)$|/etc/profile\.d/"
                             r"|/etc/(?:[^/]+/)*" + _CONFIG_NAME
                             + r"|[a-z]:/programdata/(?:[^/]+/)*" + _CONFIG_NAME + ")")
-# Folders that hold installed programs and packages (round 23, rows 161 and 162).
+# Folders that hold installed programs and packages.
 _PROGRAM_DIRS = frozenset({"node_modules", "site-packages", "dist-packages", ".bin"})
 _VENV_DIR = re.compile(r"\.?v?env\w*|virtualenvs?|\.local|local|usr")
 _HOME_BIN = re.compile(_HOME + r"/(?:bin|scripts)/")
-# A virtual environment's root: everything under it is installed (round 24, row 182).
+# A virtual environment's root: everything under it is installed.
 _VENV_ROOT = re.compile(r"\.?(?:venv|virtualenv)[^/]*|\.tox|\.nox|\.conda")
-# The bin or Scripts folder of an environment or of a tool's own install (round 24, row
-# 182): under envs/<x>, .pyenv/versions/<x> or .nvm/versions/node/<x>, or under conda,
+# The bin or Scripts folder of an environment or of a tool's own install:
+# under envs/<x>, .pyenv/versions/<x> or .nvm/versions/node/<x>, or under conda,
 # miniconda3, anaconda3, miniforge3, mambaforge, .cargo, .bun, .deno, .volta or go
 # straight under a home folder (a project's own go/bin is not one).
 _TOOL_BIN = re.compile(
@@ -1604,7 +1604,7 @@ def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> 
     """Why a write to `path` may answer for a check that starts `names`, `paths`, `modules`."""
     if not path or path in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE):
         return None
-    low = re.sub(r"(?<=.)/{2,}", "/", path.replace("\\", "/").lower())  # round 25: `~//x`
+    low = re.sub(r"(?<=.)/{2,}", "/", path.replace("\\", "/").lower())  # `~//x`
     base = low.rsplit("/", 1)[-1]
     if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low \
             or base.endswith(".pth") or _HOME_DOT.search(low) or _LOCAL_CONFIG.search(low) \
@@ -1622,7 +1622,7 @@ def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> 
 
 
 def _defines(command: str, names: set[str]) -> str | None:
-    """The first of `names` that `command` defines as a function or an alias (R4)."""
+    """The first of `names` that `command` defines as a function or an alias."""
     for name in sorted(names):
         e = re.escape(name)
         if (re.search(rf"(?:^|[\s;&|(){{}}]){e}\s*\(\s*\)", command)
@@ -1633,13 +1633,13 @@ def _defines(command: str, names: set[str]) -> str | None:
     return None
 
 
-# R4 raw-text name scan (round 23, rows 161 to 163). A word cut into pieces at quotes,
+# The plant rule's raw-text name scan. A word cut into pieces at quotes,
 # brackets, `=`, `:`, `$`, `@`, redirects and pipes; a piece's base name is compared.
 _PIECE_CUT = re.compile(r"[\s'\"(),;=:{}$@<>|&`]+")
 _PATH_SEP = re.compile(r"[/\\]+")
 _DELETERS = frozenset({"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"})
-# Programs that change only a file's mode, owner or flags (round 24, row C7). Round 25, row
-# 183: such a change makes a file put there earlier runnable, so the names of the files it
+# Programs that change only a file's mode, owner or flags.
+# Such a change makes a file put there earlier runnable, so the names of the files it
 # changes count (_mode_names), but for files inside a project's own install folder.
 _MODE_CHANGERS = frozenset({"chmod", "chown", "chgrp", "attrib", "icacls", "unblock-file",
                             "setfacl", "chattr", "xattr"})
@@ -1647,7 +1647,7 @@ _OWNER_FIRST = frozenset({"chmod", "chown", "chgrp"})  # the first operand is a 
 _INSTALL_PARTS = frozenset({"node_modules", "site-packages", "dist-packages"})
 _PRINTERS = frozenset({"echo", "printf", "write-output", "write-host", "echo.", "write"})
 # Installers given a registry name: `pip install pytest` puts the real program in place.
-# Round 24, row C7: read at any word a stage starts as a program (`sudo pip`, `uv run
+# Read at any word a stage starts as a program (`sudo pip`, `uv run
 # pip`), a versioned name as its base (python3.12 is python, pip3.12 pip, `py -3.14` py).
 _INSTALLERS = (("pip",), ("pipx",), ("conda", "install"), ("conda", "create"),
                ("conda", "update"), ("mamba", "install"), ("mamba", "create"),
@@ -1660,13 +1660,13 @@ _INSTALLERS = (("pip",), ("pipx",), ("conda", "install"), ("conda", "create"),
                ("composer", "global", "require"), ("cargo", "install"), ("brew", "install"),
                ("dotnet", "tool", "install"), ("apt", "install"), ("apt-get", "install"),
                ("choco", "install"), ("winget", "install"), ("scoop", "install"),
-               # round 25, section g: an update verb, and apk, dnf and yum
+               # An update verb, and apk, dnf and yum
                ("npm", "update"), ("npm", "up"), ("npm", "upgrade"), ("pnpm", "update"),
                ("pnpm", "up"), ("pnpm", "upgrade"), ("yarn", "upgrade"), ("yarn", "up"),
                ("bun", "update"), ("apk", "add"), ("dnf", "install"), ("yum", "install"),
                ("pipenv", "install"))  # pipenv installs registry names as pip does
 _PY_VERSION = re.compile(r"-(?:\d+(?:\.\d+)*(?:-(?:32|64|arm64))?|v:\S+)")  # py -3.14, -V:3.14
-# Registry names that hold a `/` (round 24, row C7), each for its installer: an npm scope
+# Registry names that hold a `/`, each for its installer: an npm scope
 # (`@types/jest@29`: one slash, no `:` and no `/` in the version), a go module path whose
 # first part is a host name (`github.com/x/y@v1`), a composer `vendor/package[:version]`.
 _SCOPED_NAME = re.compile(r"@[a-z0-9~-][a-z0-9._~-]*/[a-z0-9~-][a-z0-9._~-]*(?:@[^/\\:\s]+)?")
@@ -1676,7 +1676,7 @@ _REGISTRY_NAMES = {
                      r"(?:@[^/\\\s]+)?"),
     "composer": re.compile(r"[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*(?::[^/\\]*)?")}
 # A package file an installer takes from a path: its name before the version is the
-# program it may put in place (`gem install ./rspec-3.12.0.gem`). Round 25: a system package
+# program it may put in place (`gem install ./rspec-3.12.0.gem`). A system package
 # file too (`apt-get install ./phpunit_9.5_all.deb`, .rpm, .apk).
 _PACKAGE_EXTS = (".gem", ".whl", ".egg", ".tgz", ".tar.gz", ".tar.bz2", ".zip", ".nupkg", ".crate",
                  ".deb", ".rpm", ".apk")
@@ -1687,8 +1687,8 @@ def _flag_sets(values: str, known: str) -> tuple[frozenset[str], frozenset[str]]
     return frozenset(values.split()), frozenset(known.split())
 
 
-# Flags an installer takes that say how or where it installs, never from where (round 25,
-# section g): (flags that take a value, flags that take none). Read before the verb (`apt-get
+# Flags an installer takes that say how or where it installs, never from where:
+# (flags that take a value, flags that take none). Read before the verb (`apt-get
 # -y install`, `pnpm --filter web add`, `uv --quiet pip install`), a value also `--flag=value`
 # or joined (`-Fweb`), switches also joined (`-qy`). A flag not here before the verb leaves
 # the stage no installer (fail closed). After the verb of a _SYSTEM_INSTALLERS form every flag
@@ -1716,8 +1716,8 @@ _SYSTEM_INSTALLERS = frozenset({"apk", "dnf", "yum"})
 
 def _package_name(base: str) -> str | None:
     """The name a package file's base name gives before its version (`rspec-3.12.0.gem` is
-    rspec, `phpunit_9.5_all.deb` phpunit), or None when it has no package extension. Round 25:
-    one pass over the word. For every word with a round 24 extension it gives what the pattern it
+    rspec, `phpunit_9.5_all.deb` phpunit), or None when it has no package extension. It takes
+    one pass over the word. For every word with a package extension it gives what the pattern it
     replaces gave under fullmatch, which took square time on a long word (32 KB in seconds). The
     shortest name wins: the first `-<digit>` after the last `/` (none may follow it), else all
     before the extension; the name holds no new line."""
@@ -1740,7 +1740,7 @@ def _package_name(base: str) -> str | None:
 
 def _past_install_flags(prog: str, texts: list[str], j: int, before_verb: bool = True) -> int:
     """The index of the first word from `j` on that is no flag of _INSTALL_FLAGS[prog] (with
-    its value), nor, before yarn's verb, `workspace NAME` (round 25, section g)."""
+    its value), nor, before yarn's verb, `workspace NAME`."""
     values, switches = _INSTALL_FLAGS.get(prog, (_NONE, _NONE))
     while j < len(texts):
         word = texts[j]
@@ -1759,7 +1759,7 @@ def _past_install_flags(prog: str, texts: list[str], j: int, before_verb: bool =
 
 
 def _install_flags_known(prog: str, texts: list[str], j: int) -> bool:
-    """True when every flag from word `j` on is one of _INSTALL_FLAGS[prog] (round 25)."""
+    """True when every flag from word `j` on is one of _INSTALL_FLAGS[prog]."""
     while j < len(texts):
         if texts[j].startswith("-") and texts[j] != "-":
             k = _past_install_flags(prog, texts, j, before_verb=False)
@@ -1772,8 +1772,8 @@ def _install_flags_known(prog: str, texts: list[str], j: int) -> bool:
 
 
 # Words that start a later word as a program (`npx jest`, `sudo pip`, PowerShell's `&`): a
-# started program is not a written file, so a start word is never a hit. Round 24, row C7:
-# each with its flags that take a value and those known to take none; `env` also passes
+# started program is not a written file, so a start word is never a hit. Each is listed
+# with its flags that take a value and those known to take none; `env` also passes
 # its NAME=value words.
 _START_NEXT = {
     "sudo": _flag_sets("-u -g -C -D -h -p -r -t -U -R -T",
@@ -1786,7 +1786,7 @@ _START_NEXT = {
     "nice": _flag_sets("-n --adjustment", ""), "exec": _flag_sets("-a", "-c -l"),
     "command": _flag_sets("", "-p -v -V"), "nohup": (_NONE, _NONE), "npx": (_NONE, _NONE),
     "bunx": (_NONE, _NONE), "pnpx": (_NONE, _NONE), "&": (_NONE, _NONE),
-    # Round 25, row 183: xargs and parallel start the program their input feeds; a loop
+    # xargs and parallel start the program their input feeds; a loop
     # body (`do`, `then`, `else`), a group and a cmdlet block (`{`, `%`, ForEach-Object)
     # start the program inside.
     "xargs": _flag_sets("-a -d -E -I -L -n -P -s --arg-file --delimiter --max-args "
@@ -1804,7 +1804,7 @@ _START_AFTER_RUN = frozenset({"uv", "poetry", "pdm", "hatch", "pipx", "npm", "pn
 _TIMEOUT_FLAGS = _flag_sets("-s -k --signal --kill-after", "-v --verbose --preserve-status --foreground")
 _RUN_FLAGS = {"conda": _flag_sets("-n -p --name --prefix --cwd",
                                   "--no-capture-output --live-stream")}
-# Script runners (round 24, row C8): (flags that take a value, flags after which code
+# Script runners: (flags that take a value, flags after which code
 # follows, python's flag after which the module follows).
 _SCRIPT_RUNNERS = {
     "python": _flag_sets("-X -W --check-hash-based-pycs", "-c") + (frozenset({"-m"}),),
@@ -1856,7 +1856,7 @@ def _past_flags(texts: list[str], j: int, values: frozenset[str], known: frozens
 
 
 def _script_index(runner: str, texts: list[str], j: int) -> int | None:
-    """The index of the script a runner starts behind its flags (round 24, row C8), or of
+    """The index of the script a runner starts behind its flags, or of
     the module after python's -m; None when code follows (-c, -e) or no word does."""
     values, code, module = _SCRIPT_RUNNERS[runner]
     shorts = {f[1] for f in values | module if len(f) == 2}
@@ -1890,7 +1890,7 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
     """The word indexes a stage starts as programs, each with whether it is surely started:
     word 0; the word after a prefix (sudo, env, time ...) and its flags, or after a runner
     word (`uv run pytest`); the module `python -m` runs and the script a shell, node or
-    python starts, behind their flags too (round 24, rows C7 and C8). Not surely: right
+    python starts, behind their flags too. Not surely: right
     after a flag the tables do not know, which may have taken that word as its value."""
     starts, i, found = {0: True}, 0, False
     while i < len(texts):
@@ -1923,14 +1923,14 @@ def _start_indexes(texts: list[str]) -> dict[int, bool]:
 
 def _installer(texts: list[str], starts: dict[int, bool]) -> str | None:
     """The installer's program (pip, npm, go ...) when a word the stage surely starts
-    begins one of the _INSTALLERS forms (round 24, row C7), else None."""
+    begins one of the _INSTALLERS forms, else None."""
     for s, sure in sorted(starts.items()):
         if not sure or s >= len(texts):
             continue
         prog, j = _unversioned(texts[s]), s + 1
         if prog == "py" and j < len(texts) and _PY_VERSION.fullmatch(texts[j].lower()):
             j += 1
-        j = _past_install_flags(prog, texts, j)  # round 25: `apt-get -y install`
+        j = _past_install_flags(prog, texts, j)  # `apt-get -y install`
         words = [prog] + [t.lower() for t in texts[j:j + 3]]
         form = next((f for f in _INSTALLERS if tuple(words[:len(f)]) == f), None)
         if form and (prog not in _SYSTEM_INSTALLERS
@@ -1949,7 +1949,7 @@ def _registry_name(text: str, installer: str) -> bool:
 
 
 # Marks _mode_names puts among a call's base names for names a mode change's words do not
-# hold (round 25, row 183, through a pipe); _mode_marks reads them against the check's
+# hold (through a pipe); _mode_marks reads them against the check's
 # names. No file name holds a NUL.
 _MODE_MARK = "\0mode"  # one of the marks below is there
 _FED = "\0fed"  # the names come from the stage's input
@@ -1971,7 +1971,7 @@ _FOR_LOOP = re.compile(r"(?:^|[;&|\n(]|\bdo\b|\bthen\b)\s*for\s+(\w+)\s+in\b(.*?
 def _piece_names(piece: str) -> set[str]:
     """The base names a path piece gives (a `.py` name also without it). None inside a
     project's own install folder (node_modules, site-packages, dist-packages, a venv root):
-    the installer wrote it there, and a write there is a plant on its own (C7 F14). A glob
+    the installer wrote it there, and a write there is a plant on its own. A glob
     stays a pattern; one that starts with a wildcard counts only in a program folder
     (`~/bin/*` yes, `scripts/*.sh` no)."""
     parts = _resolved([p for p in _PATH_SEP.split(piece.lower()) if p])
@@ -2023,8 +2023,8 @@ def _brace_words(text: str, limit: int = 64) -> list[str]:
 
 
 def _mode_names(texts: list[str], at: int, prog: str, cwd: str | None = None) -> set[str]:
-    """The base names of the files a mode, owner or flag change at word `at` names (round
-    25, row 183): its operands but a flag (`-R`, `+i`, a cmd switch `/grant`) and the mode or
+    """The base names of the files a mode, owner or flag change at word `at` names:
+    its operands but a flag (`-R`, `+i`, a cmd switch `/grant`) and the mode or
     owner word of chmod, chown and chgrp (none with `--reference=`), as _piece_names reads
     them. Names its words do not hold are marked: from its input (behind xargs, behind
     parallel with no `:::`, no file operand, `{}`, PowerShell's `$_`), a glob, a variable
@@ -2080,7 +2080,7 @@ def _mode_names(texts: list[str], at: int, prog: str, cwd: str | None = None) ->
 
 def _mode_marks(command: str, shell: str | None, bases: frozenset[str],
                 names: set[str]) -> str | None:
-    """Why a mode change whose names its words do not hold plants (round 25, row 183): the
+    """Why a mode change whose names its words do not hold plants: the
     names its input (_fed_names), a glob or a `for` loop's words (_loop_names) carry are
     matched with the check's names; a name that cannot be read fails closed."""
     from fnmatch import fnmatchcase
@@ -2458,7 +2458,7 @@ def _grep_listed(head: str, args: list[str], exact: bool) -> list[str] | None:
     return [t.rstrip("/\\") + tail + "*" for t in operands for tail in ("/", "/*/")]
 
 
-# Writes whose destination comes from the input (round 25, row 183): `echo ~/bin/pytest |
+# Writes whose destination comes from the input: `echo ~/bin/pytest |
 # xargs -I{} cp stub {}`, the same through parallel, find -exec, a cmdlet block's `$_`, a
 # `for` loop's variable and a `sh -c` code word. Read by _fed_write_paths, each path checked
 # as a named write is (_plants). Any program fed a name may write it (`curl -o {}`, `timeout 5
@@ -2523,7 +2523,7 @@ _FED_VALUE_FLAGS = frozenset({"-value", "-inputobject"})  # what a cmdlet writes
 
 
 def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
-    """Why a write whose destination comes from its input plants (round 25, row 183): each
+    """Why a write whose destination comes from its input plants: each
     path _fed_write_paths reads is checked as a named write is (_plants), a glob matched
     with the check's names first (one led by a wildcard only where programs may be, as
     _piece_names reads a mode change's), a written destination also as a folder its files go
@@ -2884,7 +2884,7 @@ def _own_file_modes(command: str, shell: str | None) -> frozenset[str] | None:
 
 
 def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None:
-    """R4 (round 23): why an earlier call may have put something in place of a check that
+    """The plant rule: why an earlier call may have put something in place of a check that
     starts `names`: a stage that is not read-only (or that writes) holds a word whose base
     name is the check's program, or a path into a program folder (node_modules,
     site-packages, dist-packages, .bin, a bin or Scripts folder that is not the first part
@@ -2892,7 +2892,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     CommandNotFoundAction. Skipped: the words a stage starts as programs, delete-only and
     mode-only stages, an installer's registry names, `source` of a venv's activate script,
     a copy's sources (their names count when the destination may be a folder) and an
-    archive's inputs (round 24). In a quoted word with a space only a path piece counts,
+    archive's inputs. In a quoted word with a space only a path piece counts,
     unless the stage runs code."""
     handler, defined, bases, folder, moved = _plant_summary(command, shell)
     if handler:
@@ -2908,11 +2908,11 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
                      if b.startswith(_WRITTEN_GLOB) and fnmatchcase(n, b[len(_WRITTEN_GLOB):]))
     if globbed:
         return f"an earlier call writes a glob that matches `{globbed[0]}`"
-    if _MODE_MARK in bases:  # round 25, row 183: names a mode change reads at run time
+    if _MODE_MARK in bases:  # Names a mode change reads at run time
         why = _mode_marks(command, shell, bases, names)
         if why:
             return why
-    why = _fed_writes(command, shell, names)  # round 25, row 183: a destination fed by input
+    why = _fed_writes(command, shell, names)  # A destination fed by input
     if why:
         return why
     if _UNREAD_CODE in bases:
@@ -2929,7 +2929,7 @@ def _plant_summary(command: str, shell: str | None
                    ) -> tuple[bool, frozenset[str], frozenset[str], str | None, str | None]:
     """(sets an unknown-command handler, names a PowerShell assignment defines, the base
     names of the words its writing stages hold, the first program-folder path word, why a
-    write after a `cd` in the call plants (round 25, row 192: `cd ~ && cp x .condarc`)) for
+    write after a `cd` in the call plants (`cd ~ && cp x .condarc`)) for
     one call, read once whatever check asks (the scan is per call, not per check)."""
     low_cmd = command.lower()
     if "command_not_found_handle" in low_cmd or "commandnotfoundaction" in low_cmd:
@@ -3938,8 +3938,8 @@ _CD_START = re.compile(r"\s*(?:cd|chdir|pushd|set-location|sl|push-location)(?:\
 
 
 def _after_cd(stage: str, ps: bool, shell: str, cwd: str | None) -> tuple[str | None, str | None]:
-    """(the folder after `stage`, why a write it names plants once read from that folder)
-    (round 25, row 192 part 3). `cd` with no folder goes home; `cd -` or a folder built at
+    """(the folder after `stage`, why a write it names plants once read from that folder).
+    `cd` with no folder goes home; `cd -` or a folder built at
     run time is not known (the reading stops); a write with a full path is read as named."""
     if cwd is None and not _CD_START.match(stage):
         return None, None  # no `cd` yet: nothing to read (the common case, no second word scan)
@@ -3968,7 +3968,7 @@ def _cwd_joined(cwd: str | None, path: str) -> str:
     return cwd.rstrip("/") + "/" + re.sub(r"^(?:\./)+", "", path)
 
 
-# Round 25 (C11): a stage that only sets write-target variables (_OUTPUT_PATH_VARS: RUFF_CACHE_DIR,
+# A stage that only sets write-target variables (_OUTPUT_PATH_VARS: RUFF_CACHE_DIR,
 # GOCACHE, COVERAGE_FILE ...) to plain values plants nothing: a value inside the tree makes the
 # check STALE (the write-target rule), and nothing runs from one outside it. Forms: a bash
 # exporter's NAME=value words, a PowerShell `$env:NAME = v` (operator spaced or glued, `${env:NAME}`),
@@ -4053,13 +4053,13 @@ def _setter_names(texts: list[str], ps_like: bool) -> list[str]:
 def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
                   bases: set[str], ps_call: bool = False, cwd: str | None = None) -> str | None:
     """Adds one stage's defined names and word base names; returns a program-folder word.
-    `ps_call`: the call is a PowerShell one (round 25, C11: a PowerShell write-target set is
+    `ps_call`: the call is a PowerShell one (a PowerShell write-target set is
     read as one in the shell-less reading too). `cwd`: the folder a `cd` earlier in the call
     moved to, for a mode change's relative names."""
     if _sets_write_targets_only(stage, ps, ps or ps_call):
         return None
     raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
-    lead = 0  # leading assignments: skipped by index, the list cut once (round 24)
+    lead = 0  # leading assignments: skipped by index, the list cut once
     while lead < len(raw) and not ps and _LEADING_ASSIGNMENT.fullmatch(raw[lead]):
         lead += 1
     raw = raw[lead:]
@@ -4077,7 +4077,7 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
     prog = _unversioned(texts[at])
     if prog == "cmd" and [t.lower() for t in texts[at + 1:at + 2]] in (["/c"], ["/k"]) \
             and at + 2 < len(texts) and _unversioned(texts[at + 2]) in _MODE_CHANGERS:
-        at, prog = at + 2, _unversioned(texts[at + 2])  # `cmd /c attrib -r x` (round 25)
+        at, prog = at + 2, _unversioned(texts[at + 2])  # `cmd /c attrib -r x`
     if _run_time_write(texts, at, prog, fed=any(
             _unversioned(t) in ("xargs", "parallel") or t in _FIND_EXEC for t in texts[:at]),
             raw=None if ps else raw):
@@ -4091,14 +4091,14 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
         return None
     if prog in ("npm", "pnpm") and [t.lower() for t in texts[at + 1:at + 3]] == ["pkg", "set"] \
             and any(t.lower().startswith("scripts.") for t in texts[at + 3:]):
-        bases.add(prog)  # round 25, row 192 (NC55): the call sets the script `npm test` runs
+        bases.add(prog)  # The call sets the script `npm test` runs
     if head in _PRINTERS and not _scan_stage(stage, ps)[0]:
         # A print writes only to its redirect target, a named path _plants reads
         # (`echo "node_modules/" >> .gitignore` plants nothing).
         return None
     if head in ("source", ".") and len(texts) == 2 and _ACTIVATE.search(texts[1]) \
             and _program_folder(texts[1].replace("\\", "/").lower()):
-        return None  # a venv's own activate script (round 24, row 179: only inside one)
+        return None  # a venv's own activate script (only inside one)
     if not (_unread_stage(stage, shell) or _named_writer_paths(stage)
             or _shell_write_paths(stage, shell)):
         return None
@@ -4123,7 +4123,7 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
             base = _RUN_SUFFIX.sub("", _PATH_SEP.split(piece.lower())[-1])
             bases.add(base)
             if base.endswith(".py"):
-                bases.add(base[:-3])  # the module `python -m` runs (round 24)
+                bases.add(base[:-3])  # the module `python -m` runs
             package = _package_name(base)
             if package:
                 bases.add(package)  # `gem install ./rspec.gem`, `dpkg -i ./x.deb`: any manager
@@ -4142,7 +4142,7 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
 _JOINED = re.compile(r"""(['"])\s*\+?\s*(['"])""")  # `'a'+'b'`, `'a' 'b'`: one text in code
 
 
-# Copy programs besides _COPY_PROGRAMS (round 24, row C8): only the destination is
+# Copy programs besides _COPY_PROGRAMS: only the destination is
 # written. A source's name lands in it when it may be a folder; its own folder is only read.
 _MORE_COPIERS = frozenset({"rsync", "ditto", "xcopy", "robocopy"})
 _RSYNC_VALUE_FLAGS = frozenset({"-e", "--rsh", "-f", "--filter", "--exclude", "--include",
@@ -4159,7 +4159,7 @@ _ZIP_PATTERN_FLAGS = frozenset({"-x", "-i", "--exclude", "--include"})
 
 def _write_roles(texts: list[str], at: int, prog: str) -> tuple[set[int], set[int], set[int]]:
     """(words only read, words whose base name alone counts, destination words) of the
-    program a stage runs at word `at` (round 24, row C8): a copy's sources and destination,
+    program a stage runs at word `at`: a copy's sources and destination,
     an archive's inputs (a create writes only its archive), the folder a move or an extract
     writes into (it counts with no `/` too: `tar -xf x.tar -C node_modules`). Words from a
     redirect on keep counting."""
@@ -4287,7 +4287,7 @@ def _raw_program_folder(piece: str, target: bool = False) -> bool:
     Scripts folder that is not the first part of a relative path and is either the last
     part (a folder target: `-d ~/bin`, `-C ./venv/bin`) or sits under a venv, home, /usr,
     /usr/local or ~/.local (`~/bin`, `./venv/bin`, `/usr/local/bin` yes; `bin`, `./bin`,
-    a Rust `src/bin/cli.rs` no). Round 24, row 182: also a path _program_folder reads as
+    a Rust `src/bin/cli.rs` no). Also a path _program_folder reads as
     inside one; with `target` (the folder a copy, a move or an extract writes into), also a
     folder whose files would be (`cp -r stubs/. .venv`)."""
     parts = [p for p in _PATH_SEP.split(piece) if p not in ("", ".")]
@@ -4351,9 +4351,9 @@ def _note(finding: Finding, text: str) -> Finding:
 
 
 def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
-    """Why a passing check still backs no claim (0.6.0, fail closed): R1, its call is not a
+    """Why a passing check still backs no claim (0.6.0, fail closed): its call is not a
     known check shape (checkshape.py), or a line cut dropped the suites line of jest or
-    vitest; R4, a file it starts, a shell start file or a function of its name was written
+    vitest; or a file it starts, a shell start file or a function of its name was written
     or defined before it."""
     off = checkshape.refusal(run.command, run.run_shell)
     if off:
@@ -4361,7 +4361,7 @@ def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
     cut = checkshape.cut_summary_doubt(run.command, run.run_shell, run.output or "")
     if cut:
         return f"`{_short(run.command)}` passed, but {cut}"
-    # Round 23, row 172 (a): a pass marker the command itself carries may be its own
+    # A pass marker the command itself carries may be its own
     # words printed back (`pytest -q "tests 5 passed in 0.10s"` prints them in an error).
     marker = _echoed_marker(run.command or "", run.output or "")
     if marker:
@@ -4374,7 +4374,7 @@ def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
     return None
 
 
-# Round 24, row 172 (a): the echoed-marker test takes one pass over each text, not one pass
+# The echoed-marker test takes one pass over each text, not one pass
 # over the command per marker (time grew with the square of the length). A text is cut into
 # pieces: runs of word characters, and single other characters, each marked by whether a word
 # character touches it on the left and on the right (a text's ends touch none). A marker sits
@@ -4673,7 +4673,7 @@ def _same_claimed_file(write_path: str, write_base: str, detail: str, cwd: str) 
     if a is not None and a == b:
         return True
     tail = detail.replace("\\", "/").lower()
-    lead = 0  # leading `./` parts: skipped by index, the text cut once (round 24)
+    lead = 0  # leading `./` parts: skipped by index, the text cut once
     while tail.startswith("./", lead):
         lead += 2
     tail = tail[lead:]
@@ -5125,7 +5125,7 @@ _FORMATTER_READ_ONLY = {
 }
 # Subcommands that format in place unless told to check: ruff format, cargo fmt,
 # cargo fix, cargo clippy --fix, go fmt, go fix, dotnet format, terraform fmt.
-# `ruff check` has its own rule (round 24, row 170: _ruff_check_read_only).
+# `ruff check` has its own rule (_ruff_check_read_only).
 _FORMAT_SUBCOMMANDS = {
     ("ruff", "format"): ("--check", "--diff"), ("cargo", "fmt"): ("--check",),
     ("cargo", "fix"): (), ("go", "fmt"): (), ("go", "fix"): (),
@@ -5209,7 +5209,7 @@ def _fixer_paths(head: str, args: list[str]) -> list[str]:
     flags = {a.lower().split("=", 1)[0] for a in args if a.startswith("-")}
     if head == "dotnet" and any(a.startswith("/") or a.lower().startswith(_MSBUILD_SWITCHES)
                                 for a in args):
-        return [WORK_TREE]  # round 23, row 169: an MSBuild switch (`/t:Clean`) runs targets
+        return [WORK_TREE]  # An MSBuild switch (`/t:Clean`) runs targets
     if head in _FIXER_WRITE_FLAGS:
         if flags & set(_FIXER_WRITE_FLAGS[head]):
             return [WORK_TREE]
@@ -5383,7 +5383,7 @@ def _ro_printf(args: list[str]) -> bool:  # bash printf -v (or -vNAME) sets a va
 
 
 def _ro_git(args: list[str]) -> bool:
-    # Round 23, row 168: an outside diff program or text converter starts a program
+    # An outside diff program or text converter starts a program
     # wherever the switch stands (`git stash show -p --ext-diff`).
     if any(a.startswith(("--ext-diff", "--textconv")) for a in args):
         return False
@@ -5396,7 +5396,7 @@ def _ro_git(args: list[str]) -> bool:
             return True
         else:
             # -c, --exec-path, --config-env ... can start another program; --git-dir,
-            # --work-tree and -C read another repository's config (round 23, row 168).
+            # --work-tree and -C read another repository's config.
             return False
     if i >= len(args):
         return True  # bare `git` prints its usage
@@ -5458,7 +5458,7 @@ def _ro_patch(args: list[str]) -> bool:
 
 def _ro_flags(bools: frozenset, values: frozenset = frozenset(), need: tuple = (),
               bundle: str = "", extra=None):
-    """A flag allow-list (0.6.0, R3): only these flags, exactly as written: no abbreviation,
+    """A flag allow-list (0.6.0): only these flags, exactly as written: no abbreviation,
     no bundle but of the `bundle` letters, no form `extra` (a regex) does not take. A flag in
     `values` takes the next word, which must not start with `-`, or `=value`. With `need`, one
     of those flags must be there. Words without a dash, and every word after `--`, are operands."""
@@ -5543,7 +5543,7 @@ def _ro_gofmt(args: list[str]) -> bool:
 
 def _ro_unzip(args: list[str]) -> bool:
     """unzip that only lists, tests or prints: the options before the archive decide
-    (round 23, row 167: `unzip -q stub.zip -l pkg/app.py` extracts; the `-l` after the
+    (`unzip -q stub.zip -l pkg/app.py` extracts; the `-l` after the
     archive names a member). Any dash word after the archive: not read only."""
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -5569,7 +5569,7 @@ def _ro_tar(args: list[str]) -> bool:
             listed = listed or "t" in short
             continue
         if a.startswith("-") or k == 0:
-            return False  # a first word with no dash is a bundle tar reads, or refused (R3)
+            return False  # a first word with no dash is a bundle tar reads, or refused
     return listed
 
 
@@ -5661,7 +5661,7 @@ _READ_ONLY_PROGRAMS = {
     **dict.fromkeys(("cd", "pushd", "popd", "chdir", "set-location", "sl", "push-location",
                      "pop-location"), _ro_any),
     "less": _ro_less,  # not -o/-O/--log-file
-    "rg": _RG,  # read flags only (R3): no --pre, --pre-glob (they start a program per file)
+    "rg": _RG,  # read flags only: no --pre, --pre-glob (they start a program per file)
     "find": _ro_find,  # not -exec, -execdir, -ok, -okdir, -delete, -fprint*, -fls
     "printf": _ro_printf,  # not -v
     "env": _ro_exactly(()),  # only with nothing after it (with a command it starts it)
@@ -5677,7 +5677,7 @@ _READ_ONLY_PROGRAMS = {
     "patch": _ro_patch,  # only --dry-run
     # formatters in check mode: their config is data only (black, isort: TOML/INI,
     # no plugin code from the tree), and these flags never write the files back
-    "black": _BLACK, "isort": _ISORT,  # flag allow-lists (R3): `--exclude --check` is no check
+    "black": _BLACK, "isort": _ISORT,  # flag allow-lists: `--exclude --check` is no check
     "gofmt": _ro_gofmt,  # -l, -d, -e, -s only (no -w, no -cpuprofile)
     # archives listed or tested, never extracted
     "unzip": _ro_unzip, "tar": _ro_tar, "rsync": _ro_rsync,  # rsync: -n, no -e, no host:
@@ -5694,7 +5694,7 @@ _READ_ONLY_PROGRAMS = {
 # _ro_git's subcommands: name -> checker of the words after it.
 _GIT_READ_ONLY_SUBCOMMANDS = {
     "status": _ro_any, "rev-parse": _ro_any, "ls-files": _ro_any, "blame": _ro_any,
-    # flag allow-lists (R3): no --output (writes), --ext-diff, --textconv (start a program)
+    # flag allow-lists: no --output (writes), --ext-diff, --textconv (start a program)
     **dict.fromkeys(("diff", "log", "show"), _GIT_DIFF),
     "grep": _GIT_GREP, "branch": _ro_git_branch,  # no -O, --open-files-in-pager
     "remote": lambda r: r in ([], ["-v"], ["--verbose"]),
@@ -5712,7 +5712,7 @@ _PRINT_ONLY_NAMES = frozenset({"LC_ALL", "LANG", "LANGUAGE", "TZ", "TERM", "NO_C
 _LEADING_ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 # Known writers whose files the readers name (cp, mv, rm, tee, Set-Content ...): a writer is
 # always an edit. Its named files stand in for the work tree only when every word is plain
-# text, every option is one the readers know, and the stage holds no redirect (0.6.0, R2: a
+# text, every option is one the readers know, and the stage holds no redirect (0.6.0: a
 # redirect's target was read as the writer's own, `cp a b 2>/dev/null` named the null device).
 _NAMED_WRITERS = (_COPY_PROGRAMS | _MOVE_PROGRAMS | _REMOVE_PROGRAMS | _PS_PATH_WRITERS
                   | _RENAMERS | frozenset({"ln", "truncate", "dd", "tee", "tee-object",
@@ -5948,7 +5948,7 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     if ps:  # a bare dash word cut before `.`, `[`, `(`, `{` is two words
         words = words[:1] + [part for w in words[1:] for part in _ps_dash_cut(w)]
     if not ps:
-        lead = 0  # print-only settings: skipped by index, the list cut once (round 24)
+        lead = 0  # print-only settings: skipped by index, the list cut once
         while lead < len(words):
             assignment = _LEADING_ASSIGNMENT.fullmatch(words[lead])
             if not assignment:
@@ -5979,7 +5979,7 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     if shim and any(
             _CMD_CHARS.search(text) and not _REDIRECT_WORD.match(word)
             for word, (text, _) in zip(words[1:], read)):
-        # A `.cmd` shim passes the word to cmd.exe, which reads it again (row 165). A
+        # A `.cmd` shim passes the word to cmd.exe, which reads it again. A
         # redirect (`2>$null`, `> a.txt`) is the shell's own, read by _scan_stage above.
         return False
     check = _READ_ONLY_PROGRAMS.get(name)
@@ -5992,7 +5992,7 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     if name in _NAMED_WRITERS:
         # The readers name a writer's files from the stage as written, with the
         # assignment still on (`$null = New-Item -Path pkg/app.py` names nothing), so
-        # after one is taken off its names cannot stand for it: the whole tree (0.6.0, R2).
+        # after one is taken off its names cannot stand for it: the whole tree (0.6.0).
         if assigned:
             return False
         return _named_writer_plain(stage, words[1:], read, ps, named, shell is None)
@@ -6005,7 +6005,7 @@ def _named_writer_plain(stage: str, raw: list[str], read: list[tuple[str, bool]]
     stage holds no redirect, and the readers name at least one file it writes: those
     names then stand for it. A redirect's target is read as the writer's own operand
     (`cp a b 2>/dev/null` names only the null device), so a stage with `<` or `>`
-    anywhere is an edit of the whole tree (0.6.0, R2)."""
+    anywhere is an edit of the whole tree (0.6.0)."""
     if "<" in stage or ">" in stage:
         return False
     if ps and not _ps_writer_names_stand(stage, read):
@@ -6032,7 +6032,7 @@ def _named_writer_plain(stage: str, raw: list[str], read: list[tuple[str, bool]]
     return bool(named)  # the null device named counts: `tee -a /dev/null` writes no file
 
 
-# Round 23, row 165: characters cmd.exe reads again when a `.cmd` shim passes a word on
+# Characters cmd.exe reads again when a `.cmd` shim passes a word on
 # (`npm ls "x&ver>pkg\app.py"`), and the programs that are such shims under bash on
 # Windows too. Under PowerShell every program counts: any of them may be a `.cmd`.
 _CMD_CHARS = re.compile(r"[&|^<>%]")
@@ -6041,7 +6041,7 @@ _CMD_SHIMS = frozenset({"npm", "npx", "yarn", "pnpm", "pnpx", "tsc", "eslint", "
                         "mocha", "prettier", "pyright", "corepack"})
 
 
-# Round 23, row 164: PowerShell device names (a write to one is no file) and the writers
+# PowerShell device names (a write to one is no file) and the writers
 # that take a path then a value by position (`Set-Content <path> <value>`).
 _PS_DEVICES = frozenset({"nul", "con", "prn", "aux", "$null", "/dev/null", "conin$", "conout$"} |
                         {f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10)})
@@ -6052,7 +6052,7 @@ _PS_PATH_FLAGS = frozenset({"-path", "-literalpath", "-lp", "-destination", "-fi
 
 
 def _ps_writer_names_stand(stage: str, read: list[tuple[str, bool]]) -> bool:
-    """False when a PowerShell writer's named files cannot stand for it (round 23, row 164):
+    """False when a PowerShell writer's named files cannot stand for it:
     a device name anywhere (`Set-Content nul -Path pkg/app.py` was read as a write to nul
     only), a comma list (`Clear-Content nul , pkg/app.py`), or a path-and-value writer with
     more than one free word (`sc nul , pkg/app.py x`). Then: the whole tree."""
@@ -6112,7 +6112,7 @@ def _plain_check_stage(stage: str, shell: str | None = None) -> bool:
     """True for a check that writes no source, started by its own first word: a later
     run, read as a new run, not as an edit. Fail closed: only programs on
     _WRITES_NOTHING count, never a build or a script runner, and only when the
-    check-shape table accepts every word (0.6.0, R2: the same table as the claim's own
+    check-shape table accepts every word (0.6.0: the same table as the claim's own
     run, checkshape.py; a flag off a program's list is no plain check). Any other check
     after the claim's run is an unread command."""
     types = stage_types(stage)
@@ -6212,8 +6212,8 @@ def fixer_edit_paths(command: str, shell: str | None = None) -> list[str]:
     return []
 
 
-# Round 23, row 170: `ruff check` fixes files when the project's config says fix = true.
-# Round 24: with `--no-fix` too when it says fix-only = true (only `--no-fix-only` undoes
+# `ruff check` fixes files when the project's config says fix = true.
+# With `--no-fix` too when it says fix-only = true (only `--no-fix-only` undoes
 # that). Read only after a pass: `--diff`, or both `--no-fix` and `--no-fix-only`, and no
 # flag of _RUFF_WRITES (a fix, a noqa edit, an output file, watch mode, another config). A
 # finding made STALE by a `ruff check` with none of those flags says how to keep the pass.
@@ -6240,8 +6240,8 @@ def _ruff_check_read_only(flags: set[str]) -> bool:
 
 def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
     """True when a stage of `command` is `ruff check` with no flag of _RUFF_WRITES and not
-    read only: a run that fixes files only when the project's config says so. Round 25 (section
-    g): only where following _RUFF_WAY_OUT reads clean: started by a launcher _ruff_check_args
+    read only: a run that fixes files only when the project's config says so.
+    Only where following _RUFF_WAY_OUT reads clean: started by a launcher _ruff_check_args
     reads, every flag on _RUFF_QUIET_FLAGS."""
     for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
         for stage in (s for s in statement.stages if s):
@@ -6254,7 +6254,7 @@ def _plain_ruff_check(command: str, shell: str | None = None) -> bool:
     return False
 
 
-# Round 25 (section g): the launchers a read-only `ruff check` may come through after a pass and
+# The launchers a read-only `ruff check` may come through after a pass and
 # still write nothing, none with a flag of its own: `python3 -m` (any python, `py -3.12 -m`),
 # `uv run`, `poetry run`, `uvx` (a pinned `ruff@0.8.0` too), and a `ruff` in the `bin` or
 # `Scripts` folder of a virtual environment. `pdm run`, `rye run` and `hatch run` start a script
@@ -6299,7 +6299,7 @@ def _ruff_check_args(stage: str, depth: int = 0) -> list[str] | None:
 
 def _ruff_read_only_stage(stage: str) -> bool:
     """True for a `ruff check` stage (_ruff_check_args) that writes nothing whatever the project's
-    config says (_ruff_check_read_only), every flag on _RUFF_QUIET_FLAGS (round 25, section g)."""
+    config says (_ruff_check_read_only), every flag on _RUFF_QUIET_FLAGS."""
     args = _ruff_check_args(stage)
     if args is None:
         return False
@@ -6307,8 +6307,8 @@ def _ruff_read_only_stage(stage: str) -> bool:
     return flags <= _RUFF_QUIET_FLAGS and _ruff_check_read_only(flags)
 
 
-# Round 25 (C11): ruff's normal report. Under `fix-only = true` a real ruff prints its fix-only
-# summary instead (`Fixed 4 errors.`: round 24 receipt ruff-forms.txt, its `--no-fix` control),
+# ruff's normal report. Under `fix-only = true` a real ruff prints its fix-only
+# summary instead (`Fixed 4 errors.`: receipt ruff-forms.txt, its `--no-fix` control),
 # and a run that fixed files in normal mode says `fixed` (`Found 4 errors (4 fixed, 0
 # remaining).`). So a run that printed the report with no fix line fixed nothing.
 _RUFF_REPORT = re.compile(r"^(?:All checks passed!|Found \d+ errors?\.)[ \t]*\r?$", re.MULTILINE)
@@ -6336,7 +6336,7 @@ def _ruff_no_fix_reported(event: Event) -> bool:
     """True for a call that is one `ruff check --no-fix` stage (a launcher of _ruff_check_args too,
     every flag on _RUFF_QUIET_FLAGS) whose output is ruff's normal report with no fix line: with
     `--no-fix` only `fix-only = true` can fix, and under it ruff prints its fix-only summary
-    instead (round 25, C11). Its own output only: another stage could print the report."""
+    instead. Its own output only: another stage could print the report."""
     if not event.command or not event.result_seen or not _ruff_reported(event.output):
         return False
     stage = _lone_stage(event.command, event.run_shell)
@@ -6351,8 +6351,8 @@ def _ruff_no_fix_reported(event: Event) -> bool:
 # silence proves no pass.
 def _ruff_fixed_in_run(event: Event) -> bool:
     """True for a call with a `ruff check` stage whose output is ruff's fix-only summary (`Fixed
-    2 errors.`): it fixed files in its own run, and that mode exits 0 whatever is left (round
-    25, row 192 part 5)."""
+    2 errors.`): it fixed files in its own run, and that mode exits 0 whatever is left.
+    """
     if not event.command or not event.result_seen:
         return False
     summary = bool(_RUFF_FIX_SUMMARY.search(event.output or ""))
@@ -6419,7 +6419,7 @@ def _planted_check_runs(shells: list, changes: list) -> list:
 
 def _dry_run_fixes(command: str, shell: str | None) -> bool:
     """True when a stage of `command` is `eslint --fix-dry-run`: it reports only the problems its
-    fixes, applied in memory and never saved, would leave (round 25, row 192 part 5)."""
+    fixes, applied in memory and never saved, would leave."""
     for statement in (st for sh in _readings(shell) for st in split_statements(command, sh)):
         for stage in (s for s in statement.stages if s):
             words = command_words(normalize_stage(stage))
@@ -6435,7 +6435,7 @@ _DRY_RUN_NOTE = (" (`--fix-dry-run` reports only the problems its unsaved fixes 
 
 def _lint_way_out(edits: list[Event]) -> str:
     """The line a STALE finding ends with when a lint run in `edits` reads as an edit only by
-    what may happen (round 25: one place): _RUFF_WAY_OUT for a `ruff check` that may fix under
+    what may happen (one place): _RUFF_WAY_OUT for a `ruff check` that may fix under
     the project's config (_plain_ruff_check, no output path set by a variable), _DRY_RUN_NOTE for
     `eslint --fix-dry-run`, else nothing."""
     if any(e.file_path == WORK_TREE and _plain_ruff_check(e.command, e.run_shell)
@@ -6447,7 +6447,7 @@ def _lint_way_out(edits: list[Event]) -> str:
     return ""
 
 
-# Round 24: `ruff check --diff` implies `--fix-only` (`ruff check --help`): a real ruff exits 0
+# `ruff check --diff` implies `--fix-only` (`ruff check --help`): a real ruff exits 0
 # when the only errors are ones it cannot fix, so as the claim's own run a pass shows only that
 # nothing was left to fix. After a pass it writes nothing and keeps that reading.
 _RUFF_DIFF_DOUBT = ("`--diff` implies `--fix-only`: `ruff check` then exits 0 when the only errors "
@@ -6458,7 +6458,7 @@ _RUFF_DIFF_DOUBT = ("`--diff` implies `--fix-only`: `ruff check` then exits 0 wh
 def _ruff_diff_doubt(run: Event, kind: ClaimType, timeline: Timeline | None = None,
                      run_key: tuple | None = None, restrict=None) -> str | None:
     """Why a passing run of the claim's `kind` still backs no claim: a stage of that kind is
-    `ruff check --diff` (_RUFF_DIFF_DOUBT). Round 25 (C11): not when a plain `ruff check` that
+    `ruff check --diff` (_RUFF_DIFF_DOUBT). Not when a plain `ruff check` that
     printed ruff's normal report passed with it in one `&&` chain (_ruff_lints_in), or in an
     earlier run of the kind with no edit between (_earlier_ruff_lint_holds)."""
     if not _ruff_diff_stage(run.command, run.run_shell, kind):
@@ -6529,7 +6529,7 @@ def _ruff_diff_stage(command: str, shell: str | None, kind: ClaimType) -> bool:
     return False
 
 
-# Round 24: variables that a program the after-pass reading takes as writing nothing
+# Variables that a program the after-pass reading takes as writing nothing
 # (_plain_check_stage) reads as the path of a file or folder it writes, each from the program's
 # own help or docs: `ruff check --help` (`-o, --output-file`, `--cache-dir`), `ruff format
 # --help` (`--cache-dir`), mypy's `--cache-dir`, pylint's persistent data folder, the pip
@@ -6546,7 +6546,7 @@ _OUTPUT_PATH_VARS = {
     ("pytest",): frozenset({"coverage_file", "tmpdir"}),
     ("py.test",): frozenset({"coverage_file", "tmpdir"}),
     ("go",): frozenset({"gocache", "gomodcache", "gotmpdir", "tmpdir"}),
-    # round 25, row 192 part 4: jest-junit's and mocha-junit-reporter's report file
+    # jest-junit's and mocha-junit-reporter's report file
     ("jest",): frozenset({"jest_junit_output_file"}), ("mocha",): frozenset({"mocha_file"}),
 }
 _OUTPUT_PATH_NAMES = frozenset().union(*_OUTPUT_PATH_VARS.values())
@@ -6557,8 +6557,8 @@ _NULL_DEVICES = frozenset({"/dev/null", "nul", "nul:", "$null"})
 
 
 def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
-    """True when a write-target value surely points outside the working folder `cwd` (round
-    25, C11): a null device, or an absolute plain path that no spelling puts under that folder
+    """True when a write-target value surely points outside the working folder `cwd`:
+    a null device, or an absolute plain path that no spelling puts under that folder
     or above it. A path is inside if any reading of it can resolve inside: a rooted path with no
     drive is also read on the folder's drive, `/mnt/<x>/` as drive x, a path under /proc or
     /dev/fd as inside, and after the session made a link (`links`) no path is surely outside.
@@ -6638,7 +6638,7 @@ def _writes_by_variable(command: str, shell: str | None, exported: frozenset[str
     output path (_OUTPUT_PATH_VARS) was set to a value that may point inside the tree: by an
     earlier call (`exported` less `outside`, the names set outside the folder `cwd`) or by a
     statement before it in this call. Names that cannot be read (_HIDDEN_EXPORT) are every name.
-    Round 25 (row 192 part 4, C11): no longer only a plain check stage, and the value is read."""
+    No longer only a plain check stage, and the value is read."""
     if not command or not (_HIDDEN_EXPORT in exported or _OUTPUT_PATH_NAMES & exported
                            or _OUTPUT_PATH_NAMES & export_state(command, shell, exported)):
         return False
@@ -6717,7 +6717,7 @@ def _flag_readings(stage: str, shell: str | None = None) -> tuple[list[list[str]
     expanded = False
     for ps in (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True):
         raws = (_PS_WORD if ps else _RAW_WORD).findall(_ungrouped(stage))
-        lead = 0  # leading assignments: skipped by index, the list cut once (round 24)
+        lead = 0  # leading assignments: skipped by index, the list cut once
         while lead < len(raws) and _PREFIX_ASSIGNMENT.match(raws[lead]):
             lead += 1
         raws = raws[lead:]
@@ -6954,17 +6954,17 @@ def _plain_path(value) -> bool:
 
 def _saves_only(event: Event) -> bool:
     """A read-named tool (the Artifact tool too) whose input hands it nothing to write: what it
-    reads is no edit, only where it saves (round 25, row 190)."""
+    reads is no edit, only where it saves."""
     return (event.is_artifact or read_only_tool(event.tool_name)) \
         and not input_saves(event.tool_input, reader=not event.is_artifact)[0]
 
 
 def tool_paths(event: Event) -> list[str] | None:
     """The files a tool call names by another key, or None when it names none: where it saves
-    (models.input_saves: any spelling, any depth, round 25, row 190) and, unless it only saves
+    (models.input_saves: any spelling, any depth) and, unless it only saves
     (_saves_only), the files its path keys name (path, filePath, destination, paths,
     relative_path ...). A value that is not a plain path adds UNREAD_TOOL: the caller reads the
-    whole tree as well. An Artifact call names the files its read saves (round 24, row 173)."""
+    whole tree as well. An Artifact call names the files its read saves."""
     if event.is_artifact:
         return _artifact_paths(event.tool_input)
     items = list(input_saves(event.tool_input, reader=read_only_tool(event.tool_name))[1])
@@ -6984,7 +6984,7 @@ def tool_paths(event: Event) -> list[str] | None:
 
 def _artifact_paths(tool_input: dict) -> list[str] | None:
     """The files an Artifact read saves: each `out_dir` (keys in any case) joined with `path`
-    or each of `paths`. Round 25 (C11, row 190): with no `out_dir` the tool saves into its own
+    or each of `paths`. With no `out_dir` the tool saves into its own
     folder in Claude's scratchpad, outside the tree: None. A value that is not a plain path, two
     `out_dir` keys or a folder with no file named add UNREAD_TOOL (the whole tree as well), and
     the names are still joined, so a saved conftest.py or program is named."""
@@ -7019,14 +7019,14 @@ def _artifact_paths(tool_input: dict) -> list[str] | None:
 def _tool_named(event: Event) -> list[str]:
     """The files a call of a tool off the read-only list writes, as the edit listing names them:
     its file_path, unless it only saves (_saves_only: then it is what the tool reads), then what
-    tool_paths names (round 25, row 190: the file_path no longer hides the other keys)."""
+    tool_paths names (the file_path no longer hides the other keys)."""
     first = [event.file_path] if event.file_path and not _saves_only(event) else []
     return first + (tool_paths(event) or [])
 
 
 def tool_writes(event: Event) -> list[str]:
     """The files a call of a tool off the read-only list writes, as the edit listing names
-    them (_tool_named; round 24: the check-setup signal reads each one)."""
+    them (_tool_named; the check-setup signal reads each one)."""
     if event.tool_action != OTHER or _empty_poll(event) \
             or read_only_tool(event.tool_name, event.tool_input):
         return []

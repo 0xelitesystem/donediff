@@ -1,4 +1,4 @@
-"""`tee` or `Tee-Object` with a target in parentheses or a splatted table (0.5.1).
+"""`tee` or `Tee-Object` with a target in parentheses or a splatted table (0.6.0).
 
 In PowerShell `tee` is an alias of Tee-Object, so `'x' | tee ('pkg/app.py')` writes
 pkg/app.py; donediff read `(` as the file name and, after a check run in `pkg`, the claim

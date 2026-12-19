@@ -1,4 +1,4 @@
-"""A folder link whose target is spelled with 8.3 short names (0.5.1).
+"""A folder link whose target is spelled with 8.3 short names (0.6.0).
 
 Windows keeps a short name such as GIT~1 for `.git`. A junction can name its target
 that way, so a plain string compare of the target never sees `.git` while git walks

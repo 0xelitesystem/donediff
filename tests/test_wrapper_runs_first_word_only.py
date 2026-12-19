@@ -47,7 +47,7 @@ def test_the_words_after_the_script_are_not_run(tmp_path, command):
     assert _verdict(tmp_path, "Bash", command) is not Verdict.VERIFIED
 
 
-# Were controls (the check is the script, so it kept its verdict). 0.6.0 (R1), expectation
+# Were controls (the check is the script, so it kept its verdict). 0.6.0, expectation
 # change: a wrapper shell (`bash -c`, `sh -c`, `pwsh -Command`) or `cmd /c` typed into the
 # shell tool is no check shape, so each reads UNVERIFIED.
 @pytest.mark.parametrize("tool, command", [

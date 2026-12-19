@@ -1,6 +1,6 @@
 """The git config and git diff scans stay linear on a long command.
 
-Row 168 added two scans of every shell call: does it set a git config key, and, after such a
+An earlier fix added two scans of every shell call: does it set a git config key, and, after such a
 call, does a later call run git diff, show, log, blame or stash. Each was one regex that, in a
 part of a command with many `git` words and no `config` (or diff word) after them, started
 again from every `git` word, so the time grew with the square of the length (32 KB took

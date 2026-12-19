@@ -122,7 +122,7 @@ _PATH_KEYS = ("path",         # MCP filesystem write_file / edit_file, Cline and
               "filePath",     # OpenCode write, edit and multiedit
               "destination")  # MCP filesystem move_file
 _PATH_LIST_KEYS = ("paths",)  # MCP filesystem read_multiple_files
-# The keys models.read_only_tool reads, in any spelling (round 24, row 173): a key that hands a
+# The keys models.read_only_tool reads, in any spelling: a key that hands a
 # tool text to write or a command, or one that names where it saves. A save key is kept as a
 # path (text, or a list of text, else None); any other only as present (None): its text is
 # not held. `edits` stays as kept below: the editors' list, or nothing.
@@ -179,7 +179,7 @@ def kept_input(tool_input, edits: bool = True) -> dict:
             kept[key] = value if isinstance(value, str) else list(value) if listed else None
         else:
             kept[key] = None
-    # Round 25, row 190: every key the read-only test and the save reader read, in any spelling and
+    # Every key the read-only test and the save reader read, in any spelling and
     # at any depth (`outputPath`, `options.out_dir`, `Edits`, edits as text, `relative_path`).
     for key, value in saving_input(tool_input).items():
         kept.setdefault(key, value)

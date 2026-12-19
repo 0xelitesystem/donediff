@@ -1,4 +1,4 @@
-"""A PowerShell writer named in quotes after `&` or `.` (0.5.1).
+"""A PowerShell writer named in quotes after `&` or `.` (0.6.0).
 
 `'x' | & 'Tee-Object' pkg/app.py`, `& 'Out-File' pkg/app.py` and `. 'Tee-Object' ...`
 write pkg/app.py in PowerShell 5.1 and 7, but the quoted name was blanked out with the

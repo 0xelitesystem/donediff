@@ -1,4 +1,4 @@
-"""A reader that unwraps `pwsh -Command` or `bash -lc` keeps the shell the call ran in (0.5.1).
+"""A reader that unwraps `pwsh -Command` or `bash -lc` keeps the shell the call ran in (0.6.0).
 
 Codex records a shell call as an argv such as `["powershell.exe", "-Command", <cmd>]`;
 the reader keeps only <cmd>, so the checks used to read a PowerShell call with bash
@@ -92,7 +92,7 @@ def test_codex_bare_break_stays_unverified(tmp_path):
 
 
 def test_codex_unwrapped_two_statements_are_no_check_shape(tmp_path):
-    # 0.6.0 (R1), expectation change: the unwrapped text holds two statements: UNVERIFIED.
+    # 0.6.0, expectation change: the unwrapped text holds two statements: UNVERIFIED.
     assert no_check_shape(_PS + _T, "PowerShell")
     assert _codex_verdict(tmp_path, ["pwsh", "-Command", _PS + _T]) is Verdict.UNVERIFIED
 

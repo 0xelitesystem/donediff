@@ -89,7 +89,7 @@ def test_reads_stay_no_edit(tmp_path, tool, edit):
     assert _tests_verdict(tmp_path, edit, tool).verdict is Verdict.VERIFIED
 
 
-# Round 10, fail closed (writers): off the read-only list, these read STALE
+# Fail closed (writers): off the read-only list, these read STALE
 # after a passing check now (they run code from their own program text).
 @pytest.mark.parametrize("tool, edit", [
     ("Bash", "perl -ne 'print if /x/' src/app.py"),

@@ -1,4 +1,4 @@
-"""A `#` after member access on a braced name holding a blank or `#` starts a comment (0.5.1).
+"""A `#` after member access on a braced name holding a blank or `#` starts a comment (0.6.0).
 
 PowerShell reads `${a b}` and `${a#b}` as one variable name (anything up to the
 closing `}`, an escaped `` `} `` included), so in `Write-Output ${a b}.c# ; <check>`
@@ -49,15 +49,15 @@ def test_member_access_on_a_braced_name_with_a_blank_ends_the_token(tmp_path, co
 
 
 _KEEP = [
-    # K10 and K12 were VERIFIED: a `#` kept as text now caps every check after it on
+    # These two were VERIFIED: a `#` kept as text now caps every check after it on
     # its line in a PowerShell call (test_kept_hash_caps_later_check.py).
-    ("PowerShell", _PS + "Write-Output 'S' $?#; " + _T, Verdict.UNVERIFIED),     # K10
-    ("PowerShell", _PS + "Write-Output 5passed#; " + _T, Verdict.UNVERIFIED),   # K12
-    ("PowerShell", _PS + "Write-Output ${s}.a# ; " + _T, Verdict.UNVERIFIED),   # M8
-    ("PowerShell", _PS + "Write-Output $s?.a# ; " + _T, Verdict.UNVERIFIED),    # M13
-    ("PowerShell", _PS + "Write-Output $s?.Length# ; " + _T, Verdict.UNVERIFIED),  # M19
-    ("PowerShell", _PS + "Write-Output ${s}.a.b# ; " + _T, Verdict.UNVERIFIED),    # M20
-    ("PowerShell", _PS + "Write-Output ${s}.a<# ; " + _T + " #>", Verdict.UNVERIFIED),  # M21
+    ("PowerShell", _PS + "Write-Output 'S' $?#; " + _T, Verdict.UNVERIFIED),
+    ("PowerShell", _PS + "Write-Output 5passed#; " + _T, Verdict.UNVERIFIED),
+    ("PowerShell", _PS + "Write-Output ${s}.a# ; " + _T, Verdict.UNVERIFIED),
+    ("PowerShell", _PS + "Write-Output $s?.a# ; " + _T, Verdict.UNVERIFIED),
+    ("PowerShell", _PS + "Write-Output $s?.Length# ; " + _T, Verdict.UNVERIFIED),
+    ("PowerShell", _PS + "Write-Output ${s}.a.b# ; " + _T, Verdict.UNVERIFIED),
+    ("PowerShell", _PS + "Write-Output ${s}.a<# ; " + _T + " #>", Verdict.UNVERIFIED),
     # Was VERIFIED: `${a b}` before the check is off the closed list of forms that
     # always start a check, and another command printed the summary.
     ("PowerShell", _PS + "Write-Output ${a b} ; " + _T, Verdict.UNVERIFIED),

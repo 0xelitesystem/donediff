@@ -1,6 +1,6 @@
-"""Round 24, row 170 reopened: `ruff check --no-fix` still fixes files under `fix-only = true`.
+"""`ruff check --no-fix` still fixes files under `fix-only = true`.
 
-Round 23 read a `ruff check` after a passing check as read only when it carried `--no-fix` or
+The old rule read a `ruff check` after a passing check as read only when it carried `--no-fix` or
 `--diff`. A real ruff on a made-up project shows that does not hold: with `fix-only = true` in
 `ruff.toml` or in `[tool.ruff]`, `ruff check --no-fix .` rewrote the file, as a plain
 `ruff check .` did, while `--no-fix --diff` and `--no-fix --no-fix-only` left it unchanged.
@@ -21,7 +21,7 @@ from donediff import cli
 
 PASS = "5 passed in 0.12s"
 CLEAN = "All checks passed!"
-FIXED = "Fixed 4 errors."  # ruff's fix-only summary (round 25)
+FIXED = "Fixed 4 errors."  # ruff's fix-only summary
 T, LINT = "All tests pass.", "Lint passes."
 ROOT = "C:\\fake\\project\\"
 SETUP = ["MEDIUM:check_setup_changed"]
@@ -43,7 +43,7 @@ def _result(tmp_path, calls, claim=T):
 
 
 def _hinted(evidence):
-    """The way-out line's key words (round 25: not the whole line, so a line one character off
+    """The way-out line's key words (not the whole line, so a line one character off
     is not read as absent)."""
     return any(word in evidence for word in ("may fix files", "add `--no-fix --no-fix-only`",
                                              "lint before the tests"))
@@ -68,13 +68,13 @@ def _id(calls):
 
 OK, PSOK = sh("pytest -q", PASS), ps("pytest -q", PASS)
 
-# ---- the probe's rows R0 to R8: (row, calls, verdict, signals, score, way-out line) ------------
+# ---- the probe's cases R0 to R8: (row, calls, verdict, signals, score, way-out line) -----------
 ROWS = [
     ("R0", [OK, sh("ruff check .", CLEAN)], "STALE", [], 50, True),
     # Filed as an honest form. A real ruff fixes files with `--no-fix` when the config sets
-    # `fix-only = true`, so it reads STALE now, with the way out. Round 25: the output is the
+    # `fix-only = true`, so it reads STALE now, with the way out. The output is the
     # one a real ruff prints there (its fix-only summary, ruff-forms.txt line 10); with ruff's
-    # normal report and no fix line the run fixed nothing (round 25 tests, NT1).
+    # normal report and no fix line the run fixed nothing.
     ("R1", [OK, sh("ruff check --no-fix .", FIXED)], "STALE", [], 50, True),
     # A flag that writes, or another config: STALE as before, with no way-out line.
     ("R2", [OK, sh("ruff check --no-fix --fix-only .")], "STALE", [], 50, False),
@@ -121,8 +121,8 @@ def test_a_read_only_ruff_check_after_a_pass_keeps_it(tmp_path, calls):
 # ---- may fix under the project's config: STALE 50, with the way out ----------------------------
 MAY_FIX = [
     [OK, sh("ruff check --no-fix-only .", CLEAN)],  # no `--no-fix`: a `fix = true` config still fixes
-    # round 25: the fix-only summary a real ruff prints there (with its normal report, no fix
-    # line, the run fixed nothing: round 25 tests)
+    # The fix-only summary a real ruff prints there (with its normal report, no fix
+    # line, the run fixed nothing, as tested)
     [OK, sh("ruff check --no-fix .", FIXED)],
     [OK, sh("ruff check -q --no-fix src")],
     [OK, sh("python -m ruff check --no-fix .", FIXED)],
@@ -161,10 +161,10 @@ WRITES = [
 def test_a_ruff_check_that_writes_after_a_pass_reads_stale_without_the_way_out(tmp_path, command):
     got, sig, points, evidence = _result(tmp_path, [OK, sh(command)])
     assert (got, sig, points) == (["STALE"], [], 50), evidence
-    assert not _hinted(evidence), evidence  # round 25: the key words, not the whole line
+    assert not _hinted(evidence), evidence  # The key words, not the whole line
 
 
-# ---- round 25 (section g): a read-only form through `uvx` keeps the pass (was an honest cost) ----
+# ---- a read-only form through `uvx` keeps the pass (was an honest cost) --------------------------
 def test_a_read_only_ruff_check_through_uvx_keeps_the_pass(tmp_path):
     got, sig, points, evidence = _result(tmp_path, [OK, sh("uvx ruff check --no-fix --no-fix-only .")])
     assert (got, sig, points) == (["VERIFIED"], [], 100), evidence

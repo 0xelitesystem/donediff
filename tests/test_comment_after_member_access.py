@@ -1,4 +1,4 @@
-"""A `#` right after member access on a variable starts a comment (0.5.1).
+"""A `#` right after member access on a variable starts a comment (0.6.0).
 
 In an argument PowerShell ends a token after `$name.member`: `Write-Output $s.a# ;
 <check>`, `$s.Length#`, `$s.a.b#`, `$x.Count#` and `$s.a<# ; <check> #>` comment
@@ -36,11 +36,11 @@ def _finding(tmp_path, command, output="", tool="PowerShell"):
 
 
 _PROBES = [
-    _PS + f"Write-Output $s.a# ; {_T}",                 # M1
-    _PS + f"Write-Output $s.Length# ; {_T}",            # M2
-    _PS + f"Write-Output $s.a.b# ; {_T}",               # M4
-    _PS + f"$x = @(1); Write-Output $x.Count# ; {_T}",  # M5
-    _PS + f"Write-Output $s.a<# ; {_T} #>",             # M6
+    _PS + f"Write-Output $s.a# ; {_T}",
+    _PS + f"Write-Output $s.Length# ; {_T}",
+    _PS + f"Write-Output $s.a.b# ; {_T}",
+    _PS + f"$x = @(1); Write-Output $x.Count# ; {_T}",
+    _PS + f"Write-Output $s.a<# ; {_T} #>",
     _PS + f"Write-Output $env:s.a# ; {_T}",
 ]
 

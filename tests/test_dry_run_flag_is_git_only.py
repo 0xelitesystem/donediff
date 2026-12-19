@@ -1,4 +1,4 @@
-"""The dry-run flag rule is for git rm and git mv only (0.5.1).
+"""The dry-run flag rule is for git rm and git mv only (0.6.0).
 
 `git rm -n` and `git mv -n` change nothing. Plain `mv -n` is no dry run: it is
 mv's no-clobber flag and still moves the file, so after a passing run it is an edit
