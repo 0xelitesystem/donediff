@@ -803,17 +803,24 @@ class Timeline:
             _own_file_modes(c.command, c.run_shell) is not None if c.command
             else c.file_path not in (UNREAD_TOOL, UNREAD_COMMAND, WORK_TREE, UNKNOWN_FILE)
             for c in before)
+        fetched: frozenset[str] = frozenset()  # base names earlier calls' downloads saved
         for k, earlier in zip(self._shell_keys, self._shells):
             if k >= key:
                 break
             name = _defines(earlier.command, names)
             if name:
                 return f"a function or alias named `{name}` was defined in an earlier call"
+            runs, saved = _fetched_run(earlier.command, earlier.run_shell, fetched)
+            if runs:
+                return "an earlier call runs code it cannot read"
+            fetched |= saved
             if own and earlier.cwd == run.cwd \
                     and (_own_file_modes(earlier.command, earlier.run_shell) or {""}) <= paths:
                 continue
-            why = _call_plants(earlier.command, earlier.run_shell,
-                               names | {m.lower() for m in modules})
+            why = _tree_rewrite(earlier.command, earlier.run_shell, frozenset(names),
+                                frozenset(paths), tuple(sorted(m.lower() for m in modules))) \
+                or _call_plants(earlier.command, earlier.run_shell,
+                                names | {m.lower() for m in modules})
             if why:
                 return why
         return None
@@ -2490,6 +2497,8 @@ def _formatter(texts: list[str], at: int, prog: str) -> bool:
     rest = [t.lower() for t in texts[at + 1:]]
     if not (prog in _FORMATTERS or prog == "ruff" and rest[:1] == ["format"]):
         return False
+    if prog == "gofmt" and any(t == "-r" or t.startswith("-r=") for t in rest):
+        return False  # a rewrite rule changes what the code does, not only its layout
     return not any(t.startswith(("--plugin", "--config", "--require", "-o", "--output",
                                  "--stdin-filepath")) for t in rest)
 _FED_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
@@ -2915,7 +2924,9 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     why = _fed_writes(command, shell, names)  # A destination fed by input
     if why:
         return why
-    if _UNREAD_CODE in bases:
+    # The safe set: a program off the data set handed text that is not a literal, or a file a
+    # download saved, is code the reader cannot read, whatever wrapper or door hands it on.
+    if _UNREAD_CODE in bases or _unread_text(command, shell) or _fetched_run(command, shell)[0]:
         return "an earlier call runs code it cannot read"
     if _RUN_TIME_PATH in bases:
         return "an earlier call's code writes a file it names at run time"
@@ -3361,6 +3372,336 @@ def _fetched_runs(command: str, sh: str) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=4096)
+def _fetched_run(command: str, shell: str | None,
+                 before: frozenset[str] = frozenset()) -> tuple[bool, frozenset[str]]:
+    """(a stage of a program off the data set names a file a download saved, in an earlier call
+    (`before`) or earlier in this one, by its base name; the base names this call's downloads
+    save). `wget -P /tmp url/s.sh && sh /tmp/s.sh`, `curl -o s.sh url` then `bash s.sh` in the
+    next call, `irm url -OutFile s.ps1; powershell -File s.ps1`: the text run is a download."""
+    saved = set(before)
+    runs = False
+    for sh in _readings(shell):
+        ps = sh == "powershell"
+        for statement in split_statements(command, sh, keep_text=True):
+            for stage in (ungrouped(s.strip())[0] for s in statement.stages if s and s.strip()):
+                texts = _stage_texts(stage, ps)
+                starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+                if not starts:
+                    continue
+                prog = _unversioned(texts[starts[-1]]).lower()
+                if prog in _DOWNLOADERS:
+                    saved |= {base_name(p).lower() for p in _saved_paths(texts, starts[-1], prog)}
+                elif saved and not _data_program(prog) and any(
+                        base_name(t).lower() in saved for t in texts[starts[0]:] if not t.startswith("-")):
+                    runs = True
+    return runs, frozenset(saved - set(before))
+
+
+# The safe set of the plant rule's reading of an earlier call. Programs that take their words and
+# their input as data: they never run a text they are handed (their writes are read by the write
+# readers, git's settings by the git readers). A stage of any other program reads clean only when
+# every word it is handed is a literal and nothing feeds its input (_run_hands_unread): no list of
+# wrappers or doors, everything off this set fails closed.
+_DATA_PROGRAMS = frozenset({
+    "cat", "tac", "nl", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+    "wc", "ls", "dir", "stat", "file", "du", "df", "echo", "printf", "test", "[", "[[", "true",
+    "false", ":", "diff", "cmp", "comm", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum",
+    "b2sum", "basename", "dirname", "realpath", "readlink", "jq", "xxd", "od", "hexdump", "strings",
+    "which", "type", "sort", "uniq", "cut", "tr", "paste", "column", "fold", "rev", "base64", "date",
+    "pwd", "whoami", "uname", "id", "sleep", "cd", "pushd", "popd", "export", "unset", "set",
+    "shopt", "local", "declare", "typeset", "readonly", "read", "wait", "exit", "return", "shift",
+    "umask", "cp", "mv", "rm", "rmdir", "mkdir", "touch", "chmod", "chown", "ln", "tee", "dd",
+    "truncate", "curl", "wget", "git", "gzip", "gunzip", "zcat", "unzip", "zip",
+    "gci", "gc", "sc", "ac", "copy", "move", "del", "ri", "ni", "md", "sl", "select", "where", "?",
+    "%", "foreach", "measure", "fl", "ft", "sls", "cls", "clear", "irm", "iwr"})
+# The PowerShell cmdlets of the data set, by verb or whole name.
+_PS_DATA_VERBS = ("get-", "select-", "sort-", "where-", "foreach-", "measure-", "format-", "out-",
+                  "write-", "test-", "join-", "split-", "resolve-", "convertto-", "convertfrom-",
+                  "compare-", "group-", "tee-", "new-item", "set-content", "add-content",
+                  "clear-content", "copy-item", "move-item", "remove-item", "rename-item",
+                  "set-location", "push-location", "pop-location", "set-item", "expand-archive",
+                  "compress-archive", "start-sleep", "invoke-webrequest", "invoke-restmethod")
+# Programs that read their input as data and are handed their own code as a literal: their input
+# may be fed (`ls | awk ..`, `cat x | sed ..`); their literal code is read as any program's is.
+_DATA_INPUT = frozenset({"awk", "gawk", "mawk", "nawk", "sed", "gsed"})
+# Bash's eval and source: their text is read in full by _evaluated_code (the setup printers).
+_OWN_READERS = frozenset({"eval", "source", "."})
+# A shell a literal is handed to reads it with its own rules.
+_CHILD_SHELL_OF = {"sh": "bash", "bash": "bash", "zsh": "bash", "dash": "bash", "ksh": "bash",
+                   "busybox": "bash", "pwsh": "powershell", "powershell": "powershell"}
+_LITERAL_CODE = re.compile(r"[;&\n`|]|\$\(")  # a literal that may hold more than one command
+# A program a literal text pipes into, read by its name against the data sets.
+_PIPED_TO = re.compile(r"(?<!\|)\|&?\s*([A-Za-z_][\w.+-]*)(?=[\s\"')}\]]|$)")
+_STDIN_READ = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+_UNREAD_DEPTH = 3  # literal layers read in turn; one deeper fails closed
+_XARGS_VALUED = frozenset({"-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a", "-e", "-l", "--max-args",
+                           "--max-procs", "--delimiter", "--arg-file", "--eof", "--max-lines",
+                           "--max-chars"})
+_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_PS_SINGLE = re.compile(r"'(?:[^']|'')*'")
+
+
+def _data_program(prog: str) -> bool:
+    """True for a program of the data set (_DATA_PROGRAMS, the data cmdlets)."""
+    return prog in _DATA_PROGRAMS or prog.startswith(_PS_DATA_VERBS)
+
+
+def _handed_unread(word: str, ps: bool, strict: bool) -> bool:
+    """True when a word as written is not a literal text: a substitution or a process
+    substitution, a variable (with `strict`: in text a shell expands), a PowerShell
+    subexpression, a variable in a PowerShell expandable string."""
+    if ps:
+        return word[:1] in "($" or word.startswith("@(") or "$" in _PS_SINGLE.sub("", word)
+    bodies, other = _expansions(word)
+    return bool(bodies) or other and strict
+
+
+def _ps_groups(text: str) -> list[str]:
+    """The outermost `(..)` and `{..}` bodies of PowerShell text outside quotes (a group, a
+    subexpression, a script block): each is code, read in turn."""
+    out: list[str] = []
+    depth, start, quote, i = 0, 0, "", 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "`":
+            i += 1
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "({":
+            start = i + 1 if not depth else start
+            depth += 1
+        elif ch in ")}" and depth:
+            depth -= 1
+            if not depth:
+                out.append(text[start:i])
+        i += 1
+    if depth:
+        out.append(text[start:])
+    return out
+
+
+def _find_runs(texts: list[str], at: int) -> list[tuple[int, int]]:
+    """(start, end) of each command find at word `at` runs (`-exec .. ;`, `-execdir .. +`)."""
+    out, k = [], at + 1
+    while k < len(texts):
+        if texts[k] in _FIND_RUNS:
+            end = next((j for j in range(k + 1, len(texts)) if texts[j] in (";", "+")), len(texts))
+            out.append((k + 1, end))
+            k = end
+        k += 1
+    return out
+
+
+def _xargs_run(texts: list[str], at: int) -> int | None:
+    """The index of the program xargs at word `at` runs, past its flags; None when it runs echo."""
+    j = at + 1
+    while j < len(texts) and texts[j].startswith("-"):
+        j += 1 + (texts[j] in _XARGS_VALUED)
+    return j if j < len(texts) else None
+
+
+@functools.lru_cache(maxsize=4096)
+def _unread_text(command: str, shell: str | None, depth: int = 0, strict: bool = True) -> bool:
+    """The safe-set reading of handed text: True when a stage of `command` runs code the
+    reader cannot read (_stage_hands_unread), in each reading of the call. `strict`: a variable
+    counts (the text is a shell's; a literal handed to another interpreter keeps its `$`).
+    Past _UNREAD_DEPTH literal layers it fails closed."""
+    if depth > _UNREAD_DEPTH:
+        return True
+    for sh in _readings(shell):
+        ps = sh == "powershell"
+        for statement in split_statements(command, sh, keep_text=True):
+            stages = [s.strip() for s in statement.stages if s and s.strip()]
+            for k, grouped in enumerate(stages):
+                stage = ungrouped(grouped)[0]
+                if stage and _stage_hands_unread(stage, ps, sh, k > 0, depth, strict):
+                    return True
+    return False
+
+
+def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: bool, depth: int,
+                        strict: bool) -> bool:
+    """_unread_text for one stage: its groups, subexpressions and substitutions are read as
+    code in turn; a PowerShell assignment's or expression's value is not run (a method call on
+    it is); then the program it runs (_run_hands_unread)."""
+    raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
+    while raw and raw[0] in _LEAD_KEYWORDS:
+        raw = raw[1:]
+    if ps:
+        if any(_unread_text(body, "powershell", depth + 1, strict) for body in _ps_groups(stage)):
+            return True
+        # A script block (`% { .. }`, `foreach (..) { .. }`) is read above as its own code.
+        raw = raw[:next((k for k, w in enumerate(raw) if w.startswith("{")), len(raw))]
+        if len(raw) > 1 and raw[1] in ("=", "+=") and raw[0].startswith("$"):
+            return False
+        if raw and raw[0].startswith("$"):
+            return bool(re.search(r"\.\s*\w+\s*\(", _PS_SINGLE.sub("", stage)))
+    else:
+        if any(_unread_text(body, "bash", depth + 1, strict)
+               for word in raw for body in _expansions(word)[0]):
+            return True
+        while raw and _LEADING_ASSIGNMENT.fullmatch(raw[0]):
+            raw = raw[1:]
+    if not raw:
+        return False
+    return _run_hands_unread(raw, [_read_word(w, ps)[0] for w in raw], ps, sh, piped, False,
+                             depth, strict)
+
+
+def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None, piped: bool,
+                      fed_names: bool, depth: int, strict: bool) -> bool:
+    """True when the program these words run is handed code the reader cannot read: a program
+    word that is not a literal (a variable, a substitution, a computed PowerShell call or .NET
+    call built from a value); for a program off the data set, a word that is not a literal, an
+    input fed to it (a pipe, a redirect, a here-document) unless it reads input as data
+    (_DATA_INPUT), a literal that pipes into a program off the data sets or reads as unread
+    code in turn, and fed names (xargs, find's {}) a shell or an interpreter runs as its script.
+    xargs and find are read by the program they run."""
+    at = 0
+    if ps and texts[0] in ("&", "."):
+        if len(raw) < 2 or raw[1][:1] in "({[" or _handed_unread(raw[1], True, True):
+            return True
+        at = 1
+    starts = sorted(s + at for s in _start_indexes(texts[at:]) if s + at < len(texts))
+    at = starts[-1] if starts else at
+    if {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
+        piped, fed_names = False, True  # the input is xargs's: its names are the program's words
+    if ps and raw[at][:1] in "[(":
+        joined = _PS_SINGLE.sub("", " ".join(raw[at:]))
+        return "$" in joined or "((" in joined
+    if _handed_unread(raw[at], ps, True) or any(_handed_unread(w, ps, strict) for w in raw[:at]):
+        return True
+    prog = _unversioned(texts[at]).lower()
+    if prog in _OWN_READERS and not ps:
+        return False
+    if prog == "xargs":
+        j = _xargs_run(texts, at)
+        return j is not None and _run_hands_unread(raw[j:], texts[j:], ps, sh, False, True,
+                                                   depth, strict)
+    if prog == "find":
+        return any(_run_hands_unread(raw[s:e], texts[s:e], ps, sh, False, True, depth, strict)
+                   for s, e in _find_runs(texts, at) if e > s)
+    if _data_program(prog):
+        return False
+    fed = piped or any(w[:1] == "<" and w[1:2] != "(" or w.startswith("0<")
+                       for k, w in enumerate(raw) if k != at)
+    if fed and (prog not in _DATA_INPUT or any(t in _STDIN_READ for t in texts[at + 1:])):
+        return True
+    child, inner = _CHILD_SHELL_OF.get(prog, sh), prog in _CHILD_SHELL_OF or prog == "trap"
+    script = False
+    for k in range(at, len(raw)):
+        word, text = raw[k], texts[k]
+        if k > at and _handed_unread(word, ps, strict):
+            return True
+        script = script or k > at and not text.startswith("-") and text != "{}"
+        if _LITERAL_CODE.search(text):
+            if any(not _data_program(n.lower()) and n.lower() not in _DATA_INPUT
+                   for n in _PIPED_TO.findall(text)):
+                return True
+            if _unread_text(text, child, depth + 1, inner):
+                return True
+    return fed_names and not script and (prog in _CHILD_SHELL_OF or prog in _CODE_RUNNERS)
+
+
+# Folders that hold code a check runs besides the project's own: a write into one changes it.
+_LISTED_ROOTS = frozenset({"vendor", "third_party"})
+_READ_ONLY_FED = _FED_READERS - {"xxd", "xargs"}  # xxd -r writes; xargs is read by what it runs
+
+
+def _reads_only(texts: list[str]) -> bool:
+    """True when the program these words run writes nothing: a read-only program, a stream
+    editor with no in-place flag, a formatter (_formatter)."""
+    starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+    at = starts[-1] if starts else 0
+    prog = _unversioned(texts[at]).lower() if texts else ""
+    if prog in _STREAM_EDITORS:
+        return not any(t.startswith(("-i", "--in-place")) for t in texts[at + 1:])
+    return prog in _READ_ONLY_FED or _formatter(texts, at, prog)
+
+
+def _find_patterns(texts: list[str], at: int) -> list[str]:
+    """The paths find at word `at` hands on, as patterns: each start folder's files, or the
+    files its `-name` patterns match there and below."""
+    k = at + 1
+    while k < len(texts) and texts[k] in ("-H", "-L", "-P"):
+        k += 1
+    roots = []
+    while k < len(texts) and not texts[k].startswith(("-", "(", "!")):
+        roots.append(texts[k])
+        k += 1
+    names = [texts[j + 1] for j in range(k, len(texts) - 1) if texts[j] in ("-name", "-iname")]
+    out = []
+    for root in roots or ["."]:
+        root = re.sub(r"^(?:\./)+|^\.$", "", root.replace("\\", "/").rstrip("/"))
+        lead = f"{root}/" if root else ""
+        out += [p for n in names for p in (lead + n, f"{lead}*/{n}")] if names else [lead + "*"]
+    return out
+
+
+def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
+                 modules: tuple[str, ...]) -> str | None:
+    """Why a path or glob an earlier call writes may change what the check runs: it lies in a
+    listed folder (_LISTED_ROOTS, a program folder), or it matches a path the check starts, a
+    program of its name or a module it runs, in the pattern's own folder."""
+    from fnmatch import fnmatchcase
+    pat = re.sub(r"^(?:\./)+", "", pattern.replace("\\", "/")).lower()
+    if not pat or pat.startswith(("/", "~", "..")) or "$" in pat:
+        return None
+    lead = _WILD.split(pat, 1)[0]
+    root = lead.rsplit("/", 1)[0] if "/" in lead else ""
+    if root and (set(root.split("/")) & _LISTED_ROOTS or _raw_program_folder(root + "/x", True)):
+        return f"an earlier call writes into a program folder ({root})"
+    pre = f"{root}/" if root else ""
+    found = set(paths)
+    for name in names:
+        found |= {pre + name, f"{pre}bin/{name}"}
+    for module in (m.lower() for m in modules):
+        found |= {f"{pre}{module}.py", f"{pre}{module}/__main__.py", f"{pre}{module}/__init__.py"}
+    hit = sorted(p for p in found if fnmatchcase(p, pat))
+    return f"an earlier call writes a glob that matches `{base_name(hit[0])}`" if hit else None
+
+
+@functools.lru_cache(maxsize=1024)
+def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths: frozenset[str],
+                  modules: tuple[str, ...]) -> str | None:
+    """Why an earlier call writes what the check runs by a name it does not spell out: a glob
+    handed to any program that is not read-only (`sed -i .. src/*/*/*`, `python3 fix.py
+    vendor/bin/*`), the files a find hands to such a program by -exec or a pipe into xargs,
+    and the words an echo pipes into xargs. Each is matched by _rewrite_hit."""
+    for sh in _readings(shell):
+        ps = sh == "powershell"
+        for statement in split_statements(command, sh, keep_text=True):
+            fed: list[str] = []  # what the stage before hands on through the pipe
+            for stage in (ungrouped(s.strip())[0] for s in statement.stages if s and s.strip()):
+                texts = _stage_texts(stage, ps)
+                while texts and texts[0] in _LEAD_KEYWORDS:
+                    texts = texts[1:]
+                starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+                at = starts[-1] if starts else 0
+                prog = _unversioned(texts[at]).lower() if texts else ""
+                handed, passes = [], []
+                if prog == "find":
+                    passes = _find_patterns(texts, at)
+                    if any(not _reads_only(texts[s:e]) for s, e in _find_runs(texts, at) if e > s):
+                        handed = passes
+                elif prog in ("echo", "printf"):
+                    passes = [t for t in texts[at + 1:] if not t.startswith("-")]
+                elif prog == "xargs" or {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
+                    j = _xargs_run(texts, at) if prog == "xargs" else at
+                    handed = fed if j is not None and not _reads_only(texts[j:]) else []
+                elif texts and not _reads_only(texts):
+                    handed = [t for t in texts[at + 1:] if _WILD.search(t) and not t.startswith("-")]
+                for pattern in handed:
+                    why = _rewrite_hit(pattern, names, paths, modules)
+                    if why:
+                        return why
+                fed = passes
+    return None
+
+
 def _heredoc_body(command: str, end: int, opener: str) -> str | None:
     """The body of the heredoc `opener` (`<<EOF`, `<<-'EOF'`) that starts after the statement
     ending at `end`; None when it cannot be read: no body, or an expansion in an unquoted one."""
@@ -3485,22 +3826,29 @@ _STDIN_FILES = frozenset({"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
 _PS_EVALUATED = re.compile(r"\[scriptblock\]::create|\.invokescript|\.newscriptblock", re.I)
 
 
-# The folders the known setup printers are installed in. A printer is trusted by its bare name
-# or by its real install path, never by another path (a file the session wrote, `/srv/ci/x`, a
-# project file, `./x`); a function or an alias of its name is read by _plant_summary.
-_PRINTER_HOMES = frozenset({"/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin",
-                            "/home/linuxbrew/.linuxbrew/bin", "~/.linuxbrew/bin", "~/.pyenv/bin",
-                            "~/.rbenv/bin"})
+# The folders each known setup printer is installed in. A printer is trusted by its bare name
+# or by its own real install path, never by another path (a file the session wrote, `/srv/ci/x`,
+# a project file, `./x`, another printer's folder such as `~/.rbenv/bin/ssh-agent`); a function
+# or an alias of its name is read by _plant_summary.
+_BREW_HOMES = frozenset({"/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin",
+                         "~/.linuxbrew/bin"})
+_PRINTER_HOMES = {
+    "ssh-agent": frozenset({"/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"}),
+    "brew": _BREW_HOMES,
+    "pyenv": _BREW_HOMES | {"/usr/bin", "~/.pyenv/bin"},
+    "rbenv": _BREW_HOMES | {"/usr/bin", "~/.rbenv/bin"},
+}
 
 
 def _setup_printer(command: str) -> str | None:
     """The assignments a known setup printer (_SETUP_PRINTERS) prints, when `command` runs one by
-    its name or by a path in its install folders (_PRINTER_HOMES) with only the words the list
-    allows; else None."""
+    its name or by a path in its own install folders (_PRINTER_HOMES) with only the words the
+    list allows; else None."""
     if re.search(r"[$`|;&<>()\n\\'\"]", command):
         return None
     words = command.split()
-    if not words or "/" in words[0] and words[0].rsplit("/", 1)[0].lower() not in _PRINTER_HOMES:
+    if not words or "/" in words[0] and words[0].rsplit("/", 1)[0].lower() not in _PRINTER_HOMES.get(
+            words[0].rsplit("/", 1)[-1].lower(), ()):
         return None
     args = " ".join(words[1:])
     return next((prints for rule, prints in _SETUP_PRINTERS.get(words[0].rsplit("/", 1)[-1].lower(), ())
