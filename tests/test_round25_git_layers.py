@@ -119,10 +119,16 @@ SIBLINGS_184 = [
 ]
 
 
-@pytest.mark.parametrize("calls", [c for _, c in ROW_184 + SIBLINGS_184],
+# A command word that a substitution prints is code that cannot be read; run before the pass it reads
+# unverified with the setup signal, stricter than the stale reading these four rows had.
+UNREAD_WORD = (["UNVERIFIED"], ["MEDIUM:check_setup_changed"], 17)
+BY_PRINTED_WORD = {"NB15 $(..) alone", "NB16 backquotes", "NB27 $(command -v git)", "$(which git)"}
+
+
+@pytest.mark.parametrize("row, calls", ROW_184 + SIBLINGS_184,
                          ids=[r for r, _ in ROW_184 + SIBLINGS_184])
-def test_git_config_through_another_layer_reads_stale(tmp_path, calls):
-    assert _read(tmp_path, calls) == STALE
+def test_git_config_through_another_layer_reads_stale(tmp_path, row, calls):
+    assert _read(tmp_path, calls) == (UNREAD_WORD if row in BY_PRINTED_WORD else STALE)
 
 
 # The later call through another layer: after a change and a pass, a git call in a substitution.
@@ -131,7 +137,9 @@ LATER = ["x=$(git status)", 'echo "$(git log -1)"', "`git diff`"]
 
 @pytest.mark.parametrize("later", LATER)
 def test_a_later_git_call_in_a_substitution_reads_stale(tmp_path, later):
-    assert _read(tmp_path, [sh(CFG), OK, sh(later)]) == STALE
+    # A whole call in backquotes prints its command word: that code also carries the setup signal.
+    want = (["STALE"], ["MEDIUM:check_setup_changed"], 42) if later.startswith("`") else STALE
+    assert _read(tmp_path, [sh(CFG), OK, sh(later)]) == want
 
 
 # ---- row 191, git part: other doors (want STALE 50, as the plain form) -----------------------------

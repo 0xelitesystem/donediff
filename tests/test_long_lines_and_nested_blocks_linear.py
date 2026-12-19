@@ -121,7 +121,7 @@ _SUMMARY_PARTS = [" ", "\t", "=", "==", "1", "4", "0", " failed", " failing", " 
 
 
 def test_the_summary_patterns_match_what_they_matched_before():
-    new = evidence.FAILURE_IN_OUTPUT
+    new = evidence._FAILURE_MARKERS  # the regex FAILURE_IN_OUTPUT reads the output and its runner view with
     assert _NEW_START in new.pattern and _OLD_START not in new.pattern
     old = re.compile(new.pattern.replace(_NEW_START, _OLD_START), new.flags)
     texts = ["== 1 failed ==", "  =  1 failed in 1s", "1 failed", " " * 50 + "1 error in 2s",
