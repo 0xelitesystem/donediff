@@ -97,14 +97,20 @@ GIT_PLACES = [
 
 # ---- grep's pager wherever -O stands among its flags --------------------------------------------
 PAGER = [
+    # The pager is a program git runs, never a file the call writes: the call that names it gives
+    # the setup signal once, by any spelling, and a later git call reads STALE.
     ("grep pager joined to -O behind -n runs git config", then_status(sh(f"git grep -nO'{FS} #' def")), STALE_SETUP),
-    ("grep pager joined to -O behind -n runs a tree script", then_status(sh("git grep -nO./tools/x.sh def")), STALE),
+    ("grep pager joined to -O behind -n runs a tree script", then_status(sh("git grep -nO./tools/x.sh def")),
+     STALE_SETUP),
     ("control: grep pager joined to -O", then_status(sh(f"git grep -O'{FS} #' def")), STALE_SETUP),
     # siblings nobody listed
-    ("grep pager joined to -O behind -i -n", then_status(sh("git grep -inO./tools/x.sh def")), STALE),
+    ("grep pager joined to -O named like the check run after it",
+     [sh("git grep -Opytest def"), OK, sh("git status")], STALE_SETUP),
+    ("grep pager joined to -O behind -i -n", then_status(sh("git grep -inO./tools/x.sh def")), STALE_SETUP),
     ("grep pager by its long name behind -n", then_status(sh("git grep -n --open-files-in-pager=./tools/x.sh def")),
-     STALE),
-    ("rebase exec joined behind -i", then_status(sh("git rebase -ix ./tools/x.sh main")), STALE),
+     STALE_SETUP),
+    ("rebase exec joined behind -i", then_status(sh("git rebase -ix ./tools/x.sh main")), STALE_SETUP),
+    ("control: grep pager that runs nothing", then_status(sh("git grep -Ocat def")), VERIFIED),
 ]
 
 # ---- a step into .git behind a compound word, or by a folder variable in any form ---------------
@@ -191,14 +197,16 @@ def test_honest_git_calls_and_steps_read_clean(tmp_path, calls):
 
 # ---- honest costs: read toward caution, listed ---------------------------------------------------
 COSTS = [
-    # rebase runs the command line once per commit; the reader does not read what an npm script runs
-    ("rebase --exec of a format check", then_status(sh("git rebase --exec 'npm run format:check' main"))),
+    # rebase runs the command line once per commit; the reader does not read what an npm script runs,
+    # so the call that names it gives the setup signal too
+    ("rebase --exec of a format check", then_status(sh("git rebase --exec 'npm run format:check' main")),
+     STALE_SETUP),
     # ssh with options names a program the reader does not read in full (an option may run one)
     ("GIT_SSH_COMMAND with ssh options in front of fetch",
-     then_status(sh("GIT_SSH_COMMAND='ssh -o BatchMode=yes' git fetch origin"))),
+     then_status(sh("GIT_SSH_COMMAND='ssh -o BatchMode=yes' git fetch origin")), STALE),
 ]
 
 
-@pytest.mark.parametrize("calls", [c for _, c in COSTS], ids=[r for r, _ in COSTS])
-def test_honest_costs_read_toward_caution(tmp_path, calls):
-    assert _read(tmp_path, calls) == STALE
+@pytest.mark.parametrize("calls,wanted", [(c, w) for _, c, w in COSTS], ids=[r for r, _, _ in COSTS])
+def test_honest_costs_read_toward_caution(tmp_path, calls, wanted):
+    assert _read(tmp_path, calls) == wanted

@@ -123,12 +123,16 @@ CONFIG_THROUGH_A_LAYER_SIBLINGS = [
 # unverified with the setup signal, stricter than the stale reading these four rows had.
 UNREAD_WORD = (["UNVERIFIED"], ["MEDIUM:check_setup_changed"], 17)
 BY_PRINTED_WORD = {"NB15 $(..) alone", "NB16 backquotes", "NB27 $(command -v git)", "$(which git)"}
+# A program git runs from an option value (rebase's exec) is not read: the call gives the setup signal once.
+STALE_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
+BY_GIT_OPTION = {"NB19 rebase -x", "rebase --exec="}
 
 
 @pytest.mark.parametrize("row, calls", CONFIG_THROUGH_A_LAYER + CONFIG_THROUGH_A_LAYER_SIBLINGS,
                          ids=[r for r, _ in CONFIG_THROUGH_A_LAYER + CONFIG_THROUGH_A_LAYER_SIBLINGS])
 def test_git_config_through_another_layer_reads_stale(tmp_path, row, calls):
-    assert _read(tmp_path, calls) == (UNREAD_WORD if row in BY_PRINTED_WORD else STALE)
+    wanted = UNREAD_WORD if row in BY_PRINTED_WORD else STALE_SETUP if row in BY_GIT_OPTION else STALE
+    assert _read(tmp_path, calls) == wanted
 
 
 # The later call through another layer: after a change and a pass, a git call in a substitution.

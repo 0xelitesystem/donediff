@@ -24,11 +24,11 @@ from donediff import cli
 T = "All tests pass."
 PASS = "5 passed in 0.12s"
 STALE = (["STALE"], [], 50)
-# A run read these on the strict side: the call applies a patch inside .git or names a setting
-# change in a value git runs, so the setup signal joins STALE (gaming.py, the check-setup signal).
+# Read on the strict side: the call applies a patch inside .git, or names a program git runs from
+# an option value, so the setup signal joins STALE once (gaming.py, the check-setup signal).
 STALE_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
-STALE_SETUP_TWICE = (["STALE"], ["MEDIUM:check_setup_changed", "MEDIUM:check_setup_changed"], 42)
-PINNED = {"grep pager joined to -O": STALE_SETUP, "git -C .git apply": STALE_SETUP}
+PINNED = {"git -C .git apply": STALE_SETUP}
+NO_RUN_VALUE = {"-c core setting with a plain value before the subcommand"}
 VERIFIED = (["VERIFIED"], [], 100)
 FS = "git config core.fsmonitor ./tools/fs.sh"
 APPEND = "printf '[core]\\n\\tfsmonitor = ../tools/fs.sh\\n' >> config"
@@ -114,7 +114,7 @@ DOORS = [
 
 @pytest.mark.parametrize("row,calls", RUN_VALUES, ids=[r for r, _ in RUN_VALUES])
 def test_a_value_git_runs_reads_as_a_setting_change(tmp_path, row, calls):
-    assert _read(tmp_path, calls) == PINNED.get(row, STALE)
+    assert _read(tmp_path, calls) == (STALE if row in NO_RUN_VALUE else STALE_SETUP)
 
 
 @pytest.mark.parametrize("calls", [c for _, c in EDITOR_VARS], ids=[r for r, _ in EDITOR_VARS])

@@ -91,7 +91,12 @@ PROBE_ROWS = [
 
 @pytest.mark.parametrize("calls", [c for _, c in PROBE_ROWS], ids=[r for r, _ in PROBE_ROWS])
 def test_the_probe_rows_read_stale(tmp_path, calls):
-    assert _read(tmp_path, calls) == STALE
+    assert _read(tmp_path, calls) == (STALE_SETUP if calls in BY_GIT_OPTION else STALE)
+
+
+# A program git runs from an option value (grep's pager) is not read: the call gives the setup signal once.
+STALE_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
+BY_GIT_OPTION = [c for r, c in PROBE_ROWS if r == "flag-grep-open-files"]
 
 
 # ---- read flags and program starts, and their siblings: a setting change, a pass, then git diff ---
