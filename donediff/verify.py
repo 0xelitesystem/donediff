@@ -874,7 +874,9 @@ _GIT_PROGRAM_VARS = frozenset({"git_editor", "git_sequence_editor", "git_pager",
                                "git_ssh_command", "git_askpass", "git_external_diff",
                                "git_proxy_command", "editor", "visual", "pager", "ssh_askpass"})
 # A program value that runs nothing: a builtin that only exits, a plain pager, or no program.
-_INERT_PROGRAM = re.compile(r"(?:true|false|:|cat|less|more)?")
+# less may carry its display flags (`less -FRX`): letters that only change how it shows text,
+# none that names a file to write or to read keys from (-o, -O, -k) or a command to run (+).
+_INERT_PROGRAM = re.compile(r"(?:true|false|:|cat|more|less(?:\s+-[FRXSNiIMmeEqQcwJ]+)*)?")
 # git variables that take only a switch or a number (git and git-lfs read nothing else in them).
 _GIT_SWITCH_VARS = frozenset({
     "git_lfs_skip_smudge", "git_lfs_skip_push", "git_merge_autoedit", "git_merge_verbosity",
@@ -892,12 +894,28 @@ _GIT_NAME_KEY = re.compile(r"(?:include|includeif|protocol)\..*"
 # subcommand (grep's -O takes its value joined only).
 _GIT_RUN_OPTIONS = ("upload-pack", "receive-pack", "exec", "open-files-in-pager")
 _GIT_RUN_SHORT = {"grep": "-O", "clone": "-u", "rebase": "-x"}
+# The other short flags of those subcommands that take a value (joined or the next word): in a
+# bundle, the letters after one of them are its value, not flags.
+_GIT_SHORT_VALUED = {"grep": "efABCm", "clone": "objc", "rebase": "sXC"}
 # Words that run the next word as the command (`builtin cd`, `command git`).
 _RUN_NEXT = frozenset({"builtin", "command", "exec", "nohup", "time"})
 # Variables a cd takes its folder from: CDPATH for a relative name, and the folder variables
 # _PINNED_HEAD trusts (a call that sets one to `.git` or to a folder it fills is a step in).
 _CD_DOOR_VARS = frozenset({"cdpath", "home", "pwd", "oldpwd", "psscriptroot", "claude_project_dir",
                            "userprofile"})
+# A door variable named as a bare word (bash names are case sensitive, these are upper case):
+# the name a builtin sets (`printf -v CDPATH`, `read HOME`, `for PWD in`), `NAME+=`, `NAME[..]`,
+# an array `NAME=(..)`. A `$NAME` read starts with `$` and is not matched.
+_DOOR_NAME_WORD = re.compile(r"(?:CDPATH|HOME|PWD|OLDPWD|CLAUDE_PROJECT_DIR)(?:\+=|\[|=\(|$)")
+# The same forms but the bare name, in the raw text of a call (the splitter may cut `NAME=(..)`).
+_DOOR_NAME_RAW = re.compile(r"(?<![$\w{])(?:CDPATH|HOME|PWD|OLDPWD|CLAUDE_PROJECT_DIR)(?:\+=|\[|=\()")
+# A PowerShell write of a door variable: `$env:NAME =` or `+=`, an item cmdlet on `env:NAME`, or
+# SetEnvironmentVariable of the name.
+_PS_DOOR_WRITE = re.compile(
+    r"(?:\$env:(?:cdpath|home|pwd|oldpwd|userprofile|claude_project_dir)\s*\+?=(?!=)"
+    r"|(?<![$\w])env:(?:cdpath|home|pwd|oldpwd|userprofile|claude_project_dir)\b"
+    r"|setenvironmentvariable\s*\(\s*['\"](?:cdpath|home|pwd|oldpwd|userprofile|claude_project_dir)\b)",
+    re.IGNORECASE)
 _EXPORT_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly"})
 # env's options that take a value (joined, after `=`, or the next word): the folder it runs
 # its program in, a split string it runs as a command line, and names or paths it reads.
@@ -922,7 +940,7 @@ _LINK_KINDS = frozenset({"symboliclink", "junction", "hardlink"})
 # current folder, the project folder, PowerShell's script folder, the work tree's top as git
 # prints it. A call that sets one of these names to another folder is read by _cd_door_set.
 _PINNED_HEAD = re.compile(r"(?:~|\$\{?(?:home|pwd|claude_project_dir|psscriptroot)\}?"
-                          r"|\$env:(?:userprofile|home)"
+                          r"|\$env:(?:userprofile|home)|\$\(\s*pwd\s*\)|`pwd`"
                           r"|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`git rev-parse --show-toplevel`)"
                           r"(?=[/\\]|$)", re.IGNORECASE)
 _UNPINNED = re.compile(r"[$`*?\[{~]")
@@ -938,6 +956,23 @@ _GIT_SHORT_LONG = {"git": ".git", "gitatt": ".gitattributes", "gitcon": ".gitcon
 # A folder named by git itself as its control folder (`cd "$(git rev-parse --git-dir)"`).
 _GIT_DIR_TEXT = re.compile(r"--(?:absolute-)?git-(?:dir|common-dir|path)|\bgit_dir\b", re.IGNORECASE)
 _CD_WORDS = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
+# A cd-like word whose folder is a bracketed call's result (`Set-Location (Join-Path . .git)`),
+# read in the raw text (the splitter may cut the brackets off): only the work tree's top as git
+# prints it is known.
+_CD_TO_CALL = re.compile(r"(?<![\w-])(?:set-location|sl|cd|chdir|push-location|pushd)\s+(?:-\w+:?\s*)?"
+                         r"\((?!\s*git(?:\.exe)?\s+rev-parse\s+--show-toplevel\s*\))", re.IGNORECASE)
+# PowerShell's step to the work tree's top as git prints it, as its words read.
+_PS_TOP_LEVEL = re.compile(r"\(\s*git(?:\.exe)?\s+rev-parse\s+--show-toplevel\s*\)\s*", re.IGNORECASE)
+# git options that name a place git writes to or works in, with the value as the next word.
+_GIT_PLACE_OPTIONS = frozenset({"--work-tree", "--prefix", "--output", "--git-dir",
+                                "--separate-git-dir"})
+# git subcommands whose words are only revisions, paths and patterns they read: a `.git` word
+# there names nothing written (their option values after `=` are still read).
+_GIT_READ_SUBS = frozenset({
+    "status", "log", "show", "diff", "grep", "blame", "rev-parse", "ls-files", "ls-tree",
+    "describe", "shortlog", "cat-file", "ls-remote", "show-ref", "rev-list", "check-ignore",
+    "check-attr", "for-each-ref", "merge-base", "name-rev", "whatchanged", "count-objects",
+    "diff-tree", "diff-files", "diff-index", "cherry", "range-diff", "version", "help"})
 # Attributes that start no program and rewrite nothing a check reads.
 _SAFE_ATTRS = frozenset({"text", "eol", "binary", "crlf", "whitespace", "export-ignore",
                          "export-subst", "ident", "delta"})
@@ -1165,10 +1200,16 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
     catch reads its option values and words with a blank (_git_value_views). A step into a
     control folder counts by every door: a cd behind `builtin`, `command` or `eval`
     (_run_next_cut), `env -C` (_env_parts), `git -C`, and a folder variable a cd takes
-    (_cd_door_set). Residue, Low: a config written by built strings, or by a script file or
-    a program whose text the call does not hold."""
+    (_cd_door_set). A write into a control folder counts by every route the reader can see: a
+    cd-like word anywhere in a stage (_cd_step_unknown: behind `if` or `!`, to a bracketed call),
+    a door variable given a value in any form but a plain one, a place git writes to or works in
+    (_git_places_in_control: --work-tree, --prefix, --output, worktree add), and a program off
+    the read-only list given a `.git` place. Residue, Low: a config written by built strings, or
+    by a script file or a program whose text the call does not hold."""
     whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
     bound = bool(_RAW_GIT_BOUND.search(command))  # the call binds a name to git
+    if _DOOR_NAME_RAW.search(command) or _CD_TO_CALL.search(command):
+        return True  # a door variable appended to, indexed or given an array; a cd to a call's result
     for stages in _git_pipelines(command, shell):
         fed: set[str] = set()  # pieces of the earlier stages of the pipeline
         for stage, assigns, words, plain in stages:
@@ -1198,6 +1239,8 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                         _git_control_dir(words[i + 1]) or _unpinned_folder(words[i + 1], plain[i + 1], shell))
                        for i, w in enumerate(words[1:at], 1)):
                     return True  # git -C into a control folder, or one the shell fills
+                if _git_places_in_control(sub, words, plain, at, shell):
+                    return True  # git writes to or works in a place inside a control folder
                 if any(not _INERT_PROGRAM.fullmatch(v.strip()) for v in _git_run_values(sub, words[at + 1:])):
                     return True  # a program git runs may write a setting
                 if at < len(words) and not plain[at] and (
@@ -1215,6 +1258,11 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                     return True  # an option value or a word with a blank may run git config
             if not safe and _raw_config_write(_raw_views(stage, words, shell), bound or not plain[0]):
                 return True  # a program word the shell builds may be git: read from the part start
+            if _cd_step_unknown(words, plain, shell):
+                return True  # a step into a control folder, or into one the reader cannot pin
+            if name != "git" and any(_git_control_dir(p) for w in words[1:] for p in _PIECE_CUT.split(w)
+                                     if p) and _unread_stage(stage, shell):
+                return True  # a program off the read-only list given a place in a control folder
             if name in ("eval", "iex", "invoke-expression") and _depth < 2 and len(words) > 1 \
                     and _git_setting_change(" ".join(words[1:]), "bash" if name == "eval" else "powershell",
                                             _depth + 1):
@@ -1226,9 +1274,6 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                 if inner and _git_setting_change(inner, _GIT_INNER_SHELLS[name], _depth + 1):
                     return True
             elif name == "set" and any(_git_var_steers(*w.split("=", 1)) for w in words[1:] if "=" in w):
-                return True
-            elif name in _CD_WORDS and any(_git_control_dir(w) or _unpinned_folder(w, p, shell)
-                                           for w, p in zip(words[1:], plain[1:])):
                 return True
             elif _links(name, words) and any(_git_control_dir(w) or _unpinned_folder(w, p, shell)
                                              for w, p in zip(words[1:], plain[1:])):
@@ -1326,9 +1371,12 @@ def _setting_steers(pair: str) -> bool:
 def _git_run_values(sub: str, args: list[str]) -> list[str]:
     """The values a git call's options hand git to run as a program, up to a `--`: each of
     _GIT_RUN_OPTIONS by any abbreviation of two letters or more, after `=` or as the next word
-    (grep's pager only after `=`), and the short form of _GIT_RUN_SHORT, joined or the next word
-    (grep's -O joined only). An option with no value gives an empty one."""
+    (grep's pager only after `=`), and the short form of _GIT_RUN_SHORT wherever it stands in a
+    bundle of short flags (`-nO..`, `-ix ..`): the rest of the bundle, or the next word (grep's
+    -O joined only). A letter that takes a value of its own (_GIT_SHORT_VALUED) ends the bundle
+    first: the rest is its value. An option with no value gives an empty one."""
     short = _GIT_RUN_SHORT.get(sub)
+    valued = _GIT_SHORT_VALUED.get(sub, "")
     out: list[str] = []
     for i, word in enumerate(args):
         if word == "--":
@@ -1339,27 +1387,52 @@ def _git_run_values(sub: str, args: list[str]) -> list[str]:
             full = next((f for f in _GIT_RUN_OPTIONS if len(name) >= 2 and f.startswith(name.lower())), "")
             if full:
                 out.append(value if eq else "" if full == "open-files-in-pager" else later)
-        elif short and word.startswith(short):
-            out.append(word[2:] if len(word) > 2 else "" if short == "-O" else later)
+        elif short and word.startswith("-") and len(word) > 1:
+            for k in range(1, len(word)):
+                if word[k] == short[1]:
+                    rest = word[k + 1:]
+                    out.append(rest if rest else "" if short == "-O" else later)
+                    break
+                if word[k] in valued:
+                    break
     return out
 
 
 def _git_value_views(sub: str, words: list[str]) -> tuple[str, ...]:
     """The text of a safe git call the raw catch reads: each option's value (after `=`, a short
     option's joined text, the word after an option) and each word with a blank. A plain word
-    with no blank is a path, a ref or a pattern, and a message (`-m`, `--message`) of a message
-    subcommand is no command: neither is read."""
+    with no blank is a path, a ref or a pattern, and a message (`-m`, `--message`, `-m` at the end
+    of a bundle such as `-am`) of a message subcommand is no command: neither is read. grep runs
+    nothing it is given but its pager (_git_run_values reads that): its patterns and paths are
+    text it searches, never a command."""
+    if sub == "grep":
+        return ()
     message = sub in _GIT_MESSAGE_SUBS
     views: list[str] = []
     for i, word in enumerate(words[1:], 1):
         before = words[i - 1]
-        if message and (before in ("-m", "--message") or word.startswith(("-m", "--message="))):
+        if message and (before in ("-m", "--message") or word.startswith(("-m", "--message="))
+                        or _message_bundle(before) or _message_bundle(word, joined=True)):
             continue
         if word.startswith("-"):
             views.append(word.partition("=")[2] if word.startswith("--") else word[2:])
         elif before.startswith("-") or any(ch.isspace() for ch in word):
             views.append(word)
     return tuple(v for v in views if v)
+
+
+def _message_bundle(word: str, joined: bool = False) -> bool:
+    """True when a bundle of short flags ends in the message flag `-m`, so the next word is the
+    message (`-am`), or with `joined` when the message text follows `m` in the same word
+    (`-amText`). Only plain flag letters may stand before `m`: one that takes a value of its own
+    (`-F`, `-C`, `-c`, `-t`, `-S`, `-u`) makes the rest its value, which is read as before."""
+    if not word.startswith("-") or word.startswith("--"):
+        return False
+    k = word.find("m", 1)
+    head = word[1:k]
+    if k < 2 or not head.isalpha() or any(ch in "FCctSu" for ch in head):
+        return False
+    return k + 1 < len(word) if joined else k + 1 == len(word)
 
 
 def _run_next_cut(words: list[str], plain: list[bool]) -> tuple[list[str], list[bool]]:
@@ -1423,11 +1496,72 @@ def _cd_door_set(stage: str, assigns: list[str], words: list[str], plain: list[b
         key, _, value = pair.partition("=")
         if key.lower() in _CD_DOOR_VARS and any(
                 _git_control_dir(part) or _unpinned_folder(part, not _UNPINNED.search(part), shell)
+                or "(" in part or ")" in part  # an array or a call: not a value read in full
                 for part in value.split(":") if part):
             return True
+    # The plain `NAME=value` above is the one form whose value the reader reads in full. A
+    # door variable given a value any other way (`CDPATH+=x`, `printf -v CDPATH x`, `read`,
+    # `NAME[0]=x`, a loop name, a PowerShell env write) is not followed: it counts. `unset`
+    # leaves no value, so it is known.
+    if not (words and checkshape.program_name(words[0]) == "unset") and (
+            any(_DOOR_NAME_WORD.match(w) for w in words) or _PS_DOOR_WRITE.search(stage)):
+        return True
     ps_set = _PS_ASSIGNMENT.fullmatch(_ungrouped(stage)) if shell != "bash" else None
     return bool(ps_set) and ps_set.group(1).lower() in _CD_DOOR_VARS and any(
         _git_control_dir(w) or _unpinned_folder(w, p, shell) for w, p in zip(words, plain))
+
+
+def _cd_step_unknown(words: list[str], plain: list[bool], shell: str | None) -> bool:
+    """True when a cd-like word (_CD_WORDS) anywhere in a stage (behind `if`, `!`, `then`, `time`
+    or any other word) steps into a place the reader does not know to be outside a control
+    folder. Known: a plain folder word with no `.git` part (an option's value after `:` or `=`
+    read too), a folder the shell fills from a pinned head (_unpinned_folder), PowerShell's
+    `(git rev-parse --show-toplevel)`. Anything else counts: a `.git` part, a folder the shell
+    fills, a bracketed call (`(Join-Path . .git)`)."""
+    for i, word in enumerate(words):
+        if checkshape.program_name(word) not in _CD_WORDS:
+            continue
+        rest = words[i + 1:]
+        if _PS_TOP_LEVEL.fullmatch(" ".join(rest)):
+            continue
+        for target, flag in zip(rest, plain[i + 1:]):
+            values = [target, target.partition(":")[2], target.partition("=")[2]] \
+                if target.startswith("-") else [target]
+            if any(_git_control_dir(v) for v in values if v) or _unpinned_folder(target, flag, shell) \
+                    or ("(" in target or ")" in target) and not _PINNED_HEAD.match(target):
+                return True
+    return False
+
+
+def _git_places_in_control(sub: str, words: list[str], plain: list[bool], at: int,
+                           shell: str | None) -> bool:
+    """True when a git call names a place inside a control folder: any option's value after
+    `=` (`--work-tree=.git/hooks`, `--prefix=.git/hooks/`, `--output=.git/config`), the next
+    word of a placement option (_GIT_PLACE_OPTIONS), a word before the subcommand, or, on a
+    subcommand off _GIT_READ_SUBS (its words are not only revisions, paths and patterns it
+    reads), any word (`worktree add .git/hooks`). A placement value the shell fills counts too.
+    Not read here: `git config`'s words (_config_write) and a message or message file."""
+    if sub == "config":
+        return False
+    message = sub in _GIT_MESSAGE_SUBS
+    positional = sub not in _GIT_READ_SUBS
+    for i in range(1, len(words)):
+        word, before = words[i], words[i - 1]
+        if message and (before in ("-m", "--message", "-F", "--file")
+                        or word.startswith(("-m", "--message=", "-F", "--file="))
+                        or _message_bundle(before) or _message_bundle(word, joined=True)):
+            continue
+        if word.startswith("-"):
+            name, eq, value = word.partition("=")
+            if eq and (_git_control_dir(value)
+                       or name in _GIT_PLACE_OPTIONS and _unpinned_folder(value, plain[i], shell)):
+                return True
+        elif before in _GIT_PLACE_OPTIONS:
+            if _git_control_dir(word) or _unpinned_folder(word, plain[i], shell):
+                return True
+        elif (positional or i < at) and _git_control_dir(word):
+            return True
+    return False
 
 
 def _unpinned_folder(word: str, plain: bool, shell: str | None) -> bool:
@@ -1525,11 +1659,14 @@ def _git_config_pieces(words: list[str], every: bool) -> set[str]:
 # Config keys that start no program in any git call (an allow-list: a key off it counts as
 # a setting change that may). init.templateDir is off it (it copies hooks
 # into every later init or clone), and pull.twohead and pull.octopus (a merge strategy runs
-# as the program git-merge-<name>).
+# as the program git-merge-<name>). A transport is allowed only by name: the ext transport (and
+# protocol.allow, which allows it too) runs a command, so it stays off.
 _GIT_SAFE_KEY = re.compile(r"init\.(?:defaultbranch|defaultobjectformat|defaultrefformat)"
                            r"|pull\.(?!twohead$|octopus$)[\w.-]+"
                            r"|(?:user|push|color|advice|branch|fetch|tag|rerere)\.[\w.-]+"
-                           r"|core\.(?:autocrlf|eol|filemode|ignorecase|safecrlf|longpaths)"
+                           r"|core\.(?:autocrlf|eol|filemode|ignorecase|safecrlf|longpaths|quotepath)"
+                           r"|merge\.conflictstyle|diff\.(?:algorithm|renames|colormoved|context)"
+                           r"|protocol\.(?:file|git|http|https|ssh)\.allow"
                            r"|safe\.directory|commit\.gpgsign")
 
 
