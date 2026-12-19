@@ -2835,6 +2835,47 @@ _NO_SHELL_HEADS = frozenset({
 _GIT_NO_SHELL = frozenset({"add", "commit", "status", "log", "diff", "show", "branch", "tag", "init",
                            "rev-parse", "ls-files", "restore", "switch", "checkout", "mv", "rm",
                            "blame"})
+# In a call bash runs, the only stages whose `env:` words are text (a search pattern, a commit
+# message) even when the call may start PowerShell elsewhere: these programs take the words as
+# patterns, paths or a message and run none of them as code; git only with one of these
+# subcommands right after it. Every other stage is read as PowerShell may read it.
+_ENV_TEXT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "git"})
+_ENV_TEXT_GIT = _GIT_NO_SHELL | {"grep"}
+# Later stages that read their input as data and run none of it: a stage before one of these feeds
+# no shell. sort's one option that starts a program (every spelling of it begins `--c`) is left out.
+_DATA_HEADS = frozenset({"sort", "uniq", "nl"})
+_GLOB_OR_BANG = re.compile(r"[*?\[!]")
+
+
+def _plain_bash_texts(stage: str) -> list[str] | None:
+    """The words of a bash stage as bash reads them, or None when a word is not plain: one bash
+    expands (`$`, a substitution) or one that names PowerShell."""
+    words = _BASH_RAW_WORD.findall(ungrouped(stage)[0])
+    texts = [_read_text(w, _BASH_PART) for w in words]
+    if not words or any(t is None or "$" in w or _RUNS_CODE.search(w) or _PS_NAME.search(t)
+                        for w, t in zip(words, texts)):
+        return None
+    return texts
+
+
+def _env_text_stage(stage: str) -> bool:
+    """In a call bash runs: True when the stage's `env:` words are text (_ENV_TEXT_HEADS), every
+    word plain (_plain_bash_texts), and for git no pattern or `!` in any word."""
+    texts = _plain_bash_texts(stage)
+    if not texts or texts[0].lower().removesuffix(".exe") not in _ENV_TEXT_HEADS:
+        return False
+    if texts[0].lower().removesuffix(".exe") == "git":
+        return len(texts) > 1 and texts[1] in _ENV_TEXT_GIT \
+            and not any(_GLOB_OR_BANG.search(t) for t in texts)
+    return True
+
+
+def _data_stage(stage: str) -> bool:
+    """In a call bash runs: True when the stage reads its input as data only (_DATA_HEADS), every
+    word plain and none the option that starts a program."""
+    texts = _plain_bash_texts(stage)
+    return bool(texts) and texts[0].lower() in _DATA_HEADS \
+        and not any(t.startswith("--c") for t in texts[1:])
 
 
 def _stage_may_start_shell(stage: str) -> bool:
@@ -2881,8 +2922,10 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
     In a call bash runs, the env drive is read only when the call may start PowerShell
     (_may_start_powershell): bash itself has no env drive, so `grep "env:" ci.yml` or a commit
     message holding `env:` sets nothing. That holds for every PowerShell form, `$env:NAME = v` in
-    a bash comment too. A printer piped into a stage that may start a shell feeds it code, so in
-    a bash call its words are read whatever the printer."""
+    a bash comment too. Where the call may start PowerShell, a stage on _ENV_TEXT_HEADS still holds
+    text only (`rg "env:" .github`, `git commit -m ".. env: .."` beside `git push`). A printer piped
+    into a stage that may start a shell feeds it code, so in a bash call its words are read
+    whatever the printer; a stage on _DATA_HEADS runs none of its input."""
     drive = shell != "bash" or _may_start_powershell(command)
     found: list[tuple[str, str | None]] = [
         (m.group(1).lower(), _read_text(m.group(2), _PS_PART)
@@ -2892,8 +2935,11 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
         fed = [False] * len(st.stages)  # a later stage of the pipeline may start a shell
         if shell == "bash":
             for j in range(len(st.stages) - 2, -1, -1):
-                fed[j] = fed[j + 1] or _stage_may_start_shell(st.stages[j + 1] or "")
+                later = st.stages[j + 1] or ""
+                fed[j] = fed[j + 1] or _stage_may_start_shell(later) and not _data_stage(later)
         for j, stage in enumerate(st.stages):
+            if shell == "bash" and not fed[j] and _env_text_stage(stage or ""):
+                continue  # `grep "env:" ci.yml`, `git commit -m "ci: add env: block"`: text
             words = _PS_RAW_WORD.findall(stage or "")
             texts = [_read_text(w, _PS_PART) or w for w in words]
             while len(texts) > 2 and texts[0].startswith("$") and texts[1] == "=":

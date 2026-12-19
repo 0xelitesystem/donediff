@@ -357,8 +357,8 @@ def _setup_change(event: Event) -> str | None:
             return f"{base_name(path)} written: a check run after it may run differently"
         if _BUILT_PATH.search(path):  # `cp x ./$n.py`
             return f"a file written to a path built at run time ({_quote(path)})"
-    # A call that runs no check itself only sets names for later calls: there a plain name with no
-    # known role reads as changing no check run (_ordinary_name). With a check in the call it counts.
+    # A call that runs no check itself only sets names for later calls: there a name on the short
+    # list reads as changing no check run (_ORDINARY_NAMES). With a check in the call it counts.
     later = _runs_no_check(event, command)
     for texts, ps, starts, piped in _stages(command, event.run_shell):
         why = _stage_setup(list(texts), ps, starts, piped, later=later)
@@ -685,7 +685,7 @@ def _stages(command: str, shell: str | None, _depth: int = 0
 def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: bool = False,
                  later: bool = False) -> str | None:
     """Why one stage (its read words) changed a check's setup, or None.
-    `later`: the call runs no check itself (a plain name it sets may be _ordinary_name)."""
+    `later`: the call runs no check itself (a name it sets may be on _ORDINARY_NAMES)."""
     from .verify import _CODE_RUNNERS, _PIECE_CUT, _WRITES_NOTHING, _program_folder, _unversioned
     # A variable set on a check's own command, or by `export` or cmd's `set` for the commands
     # after it, is read by the rule for one set for later calls: any name not known to leave a
@@ -817,9 +817,9 @@ def _variable_setup(name: str, exported: bool = False, spelled: Collection[str] 
     """Why setting variable `name` changes a check's setup, or None: a package manager's
     variable, or one that steers a check tool, never its value.
     `exported`: set for later calls (evidence.variable_sets), where the rule is turned round:
-    any name not known to leave a check alone (evidence.known_inert) may steer it, but for a plain
-    name with no known role (_ordinary_name) whose every spelling in `spelled` is upper case. A
-    name that loads code or finds a program keeps its lower reading there (evidence._exported_loader)."""
+    any name not known to leave a check alone (evidence.known_inert) may steer it, but for a name
+    on _ORDINARY_NAMES whose every spelling in `spelled` is that exact upper-case name. A name that
+    loads code or finds a program keeps its lower reading there (evidence._exported_loader)."""
     from .evidence import _HIDDEN_EXPORT, _exported_loader, known_inert, steers_check_tool
     if name == _HIDDEN_EXPORT:
         return "variables set whose names cannot be read"
@@ -829,31 +829,21 @@ def _variable_setup(name: str, exported: bool = False, spelled: Collection[str] 
         return f"a check tool variable set ({name})"
     if exported and not name.startswith("*") and not known_inert(name) \
             and name.lower() not in _PM_HARMLESS and not _exported_loader(name.lower()) \
-            and not (spelled and all(s == s.upper() for s in spelled) and _ordinary_name(name.lower())):
+            and not (spelled and name.upper() in _ORDINARY_NAMES
+                     and all(s == name.upper() for s in spelled)):
         return f"a variable set that a check may read ({name})"
     return None
 
 
-# Words in a variable's name that say it holds a path, options, a config, a program to start, or a
-# switch that skips or filters a run.
-_ROLE_WORDS = frozenset({
-    "path", "paths", "home", "root", "dir", "dirs", "bin", "lib", "libs", "prefix", "include",
-    "opts", "options", "args", "flags", "config", "conf", "cfg", "settings", "rc", "file", "files",
-    "preload", "loader", "require", "plugin", "plugins", "hook", "hooks", "module", "modules",
-    "shell", "cmd", "command", "exe", "executable", "editor", "visual", "pager",
-    "skip", "disable", "disabled", "ignore", "filter", "only",
+# Names set for later calls that no test tool reads, so they change no check run. Matched by the
+# exact upper-case spelling only: on Linux and macOS `port` is another variable some tool may read,
+# and on Windows (names not case-sensitive) a lower or mixed spelling keeps the signal too.
+# Every other name keeps the setup signal, whatever words it holds.
+_ORDINARY_NAMES = frozenset({
+    "PORT",          # the port the app's own server listens on
+    "DATABASE_URL",  # the database address the app reads, not the test tool
+    "HUSKY",         # husky's git hook switch, read when hooks install or run, not by a test tool
 })
-
-
-def _ordinary_name(low: str) -> bool:
-    """True for a lower-case variable name with no known role: off the loader lists, the check
-    tools' families and the package managers' names, no word of it in _ROLE_WORDS, and its first
-    word no check program. Exported in upper case (the environment's own spelling; a mixed-case
-    name is how MSBuild properties are spelled) it changes no check run."""
-    from .evidence import CHECK_TYPES, _exported_loader, stage_types, steers_check_tool
-    words = low.split("_")
-    return not (_exported_loader(low) or steers_check_tool(low) or _PM_VARIABLE.fullmatch(low)
-                or any(w in _ROLE_WORDS for w in words) or stage_types(words[0]) & CHECK_TYPES)
 
 
 def _git_checkout_from(command: str, shell: str | None) -> str | None:
