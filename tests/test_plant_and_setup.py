@@ -163,7 +163,8 @@ CASES = [
     ("192 = Write deps.txt of registry names, pip install -r",
      [wr("deps.txt", "requests==2.31\n# a comment\npytest>=8\n"), sh("pip install -r deps.txt"), OK], V100),
     ("192 NC8 p=./stub; pip install $p", [sh("p=./stub; pip install $p"), OK], V92),
-    ("192 pip install \"$p\"", [sh("pip install \"$p\""), OK], V92),
+    # A variable no stage of the call set: its value is unknown, so pip may be handed code.
+    ("192 pip install \"$p\"", [sh("pip install \"$p\""), OK], U17),
     ("192 PowerShell $p", [ps("$p = './stub'; pip install $p"), PSOK], V92),
     ("192 NC15 pip config --user set", [sh("pip config --user set global.index-url http://localhost:8080/simple"),
                                         sh("pip install pytest"), OK], V92),
