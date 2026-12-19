@@ -93,10 +93,10 @@ CASES = [
     ("eval of a variable's text", [sh("x='export GOFLAGS=-tags=skipslow'; eval \"$x\""), GOT], T, U17),
     ("rustup default to a path", [sh("rustup default ./tools/tc"), CARGOT], T, U17),
     ("go module cache exported outside the tree", [sh("export GOMODCACHE=/tmp/gomod"), GOT], T, S50),
-    # 1. A plain name with no known role changes no check run.
-    ("a name on no list, exported", [sh("export APP_MODE=fast"), OK], T, V100),
-    ("a name on no list, PowerShell env write", [ps("$env:APP_MODE = 'fast'"), PSOK], T, V100),
-    ("a name on no list, declare -x", [sh("declare -x APP_MODE=fast"), OK], T, V100),
+    # 1. Any name off the short list of ordinary names: the setup signal, the verdict kept.
+    ("a name on no list, exported", [sh("export APP_MODE=fast"), OK], T, V92),
+    ("a name on no list, PowerShell env write", [ps("$env:APP_MODE = 'fast'"), PSOK], T, V92),
+    ("a name on no list, declare -x", [sh("declare -x APP_MODE=fast"), OK], T, V92),
     # 1. Controls: names known not to change what the check runs or reports.
     ("= export GOMAXPROCS", [sh("export GOMAXPROCS=4"), GOT], T, V100),
     ("= export CGO_ENABLED", [sh("export CGO_ENABLED=0"), GOT], T, V100),
