@@ -153,7 +153,13 @@ def test_the_grep_pager_is_read_wherever_it_stands_and_signalled_once(tmp_path, 
 
 @pytest.mark.parametrize("calls", [c for _, c in DOORS], ids=[r for r, _ in DOORS])
 def test_a_step_into_git_by_any_route_reads_as_a_setting_change(tmp_path, calls):
-    assert _read(tmp_path, calls) == STALE
+    assert _read(tmp_path, calls) == (UNVERIFIED if calls in BY_ENV_WRITE else STALE)
+
+
+# A PowerShell env write lasts for the later calls, the pass among them: a variable the reader does not
+# know steers that check, so the pass itself reads UNVERIFIED, stricter than STALE.
+UNVERIFIED = (["UNVERIFIED"], [], 25)
+BY_ENV_WRITE = [c for r, c in DOORS if r == "PowerShell env CDPATH write"]
 
 
 @pytest.mark.parametrize("calls", [c for _, c in WRITERS], ids=[r for r, _ in WRITERS])
