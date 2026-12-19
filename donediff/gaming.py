@@ -349,7 +349,7 @@ def _setup_change(event: Event) -> str | None:
     shown = re.findall(r"(?<![\w$])([A-Za-z_]\w*)=", command)
     if dotenv and (not shown or any(_risky_name(n) for n in shown)):
         return f"{base_name(dotenv)} written: a check run after it may run differently"
-    why = _git_checkout_from(command, event.run_shell)
+    why = _git_checkout_from(command, event.run_shell) or _git_option_program(command, event.run_shell)
     if why:
         return why
     for path in _shell_writes(command, event.run_shell):
@@ -863,6 +863,25 @@ def _git_checkout_from(command: str, shell: str | None) -> str | None:
         if verb == "restore" and any(w == "--source" or w.startswith("--source=") or w.startswith("-s")
                                      for w in texts[j + 1:]):
             return "files restored from another revision (git restore --source)"
+    return None
+
+
+def _git_option_program(command: str, shell: str | None) -> str | None:
+    """A program a git call's option hands git to run (grep's pager, an upload-pack, rebase's exec,
+    read by verify._git_run_values) that is not one known to run nothing: what it does is not read,
+    so it may change a check's setup. Read once per call, so one call gives the signal once."""
+    from .verify import _INERT_PROGRAM, _git_run_values, _git_subcommand, _unversioned
+    for texts, _, starts, _ in _stages(command, shell):
+        for s in starts:
+            if _unversioned(texts[s]) != "git":
+                continue
+            words = list(texts[s:])
+            at = _git_subcommand(words)
+            sub = words[at].lower() if at < len(words) else ""
+            ran = next((v for v in _git_run_values(sub, words[at + 1:]) if not _INERT_PROGRAM.fullmatch(v.strip())),
+                       None)
+            if ran is not None:
+                return f"a program a git option names was run ({_quote(ran)})"
     return None
 
 

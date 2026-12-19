@@ -5469,7 +5469,7 @@ _SHELL_WRITE = re.compile(
     re.IGNORECASE,
 )
 # quoted text is an argument, not a redirection (`echo "a > b"`),
-# and -o means "output file" only for these programs (grep -o does not).
+# and -o or -O means "output file" only for these programs (grep -o, git grep -O do not).
 _QUOTED_SPAN = QuotedParts(re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'"))  # read in one pass
 _OUTPUT_FLAG_PROGRAMS = frozenset({
     "curl", "wget", "gcc", "g++", "cc", "clang", "clang++", "go", "pandoc", "tsc",
@@ -5546,7 +5546,9 @@ def _shell_write_paths(command: str, shell: str | None = None) -> list[str]:
             prog = program(stage)
             first = len(paths)  # this stage's targets start here
             for match in _SHELL_WRITE.finditer(text):
-                if match.group().lstrip().startswith("-o") and prog not in _OUTPUT_FLAG_PROGRAMS:
+                # The pattern reads `-o` in any case, so `-O` takes the same test: git grep's
+                # `-O<pager>` names a program git runs, not a file the call writes.
+                if match.group().lstrip().lower().startswith("-o") and prog not in _OUTPUT_FLAG_PROGRAMS:
                     continue
                 target = match.group(1)
                 if match.group()[match.start(1) - match.start() - 1:][:1] not in ("'", '"'):
