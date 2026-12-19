@@ -11,7 +11,6 @@ can count as evidence (checks, git commands, file writes).
 from __future__ import annotations
 
 import enum
-import json
 import re
 from dataclasses import dataclass, field
 
@@ -213,9 +212,10 @@ def _decoded(value):
     """A text that is a JSON object or list, decoded; else None."""
     if not isinstance(value, str) or len(value) > _JSON_MAX or value.lstrip()[:1] not in ("{", "["):
         return None
+    from .parser import loads  # here, not at the top: the parser imports this module
     try:
-        found = json.loads(value)
-    except (ValueError, RecursionError):
+        found = loads(value)
+    except ValueError:
         return None
     return found if isinstance(found, (dict, list)) and found else None
 
