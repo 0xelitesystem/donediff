@@ -3376,25 +3376,30 @@ def _fetched_runs(command: str, sh: str) -> bool:
 def _fetched_run(command: str, shell: str | None,
                  before: frozenset[str] = frozenset()) -> tuple[bool, frozenset[str]]:
     """(a stage of a program off the data set names a file a download saved, in an earlier call
-    (`before`) or earlier in this one, by its base name; the base names this call's downloads
-    save). `wget -P /tmp url/s.sh && sh /tmp/s.sh`, `curl -o s.sh url` then `bash s.sh` in the
-    next call, `irm url -OutFile s.ps1; powershell -File s.ps1`: the text run is a download."""
+    (`before`) or earlier in this one, by its base name, or is piped the text of a stage that
+    names one (`cat s.sh | sh`) and does not read input as data; the base names this call's
+    downloads save). `wget -P /tmp url/s.sh && sh /tmp/s.sh`, `curl -o s.sh url` then `bash
+    s.sh` in the next call, `irm url -OutFile s.ps1; powershell -File s.ps1`: the text run is a
+    download."""
     saved = set(before)
     runs = False
     for sh in _readings(shell):
         ps = sh == "powershell"
         for statement in split_statements(command, sh, keep_text=True):
+            fed = False  # a stage before names a saved file: its text goes down the pipe
             for stage in (ungrouped(s.strip())[0] for s in statement.stages if s and s.strip()):
                 texts = _stage_texts(stage, ps)
                 starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
                 if not starts:
                     continue
                 prog = _unversioned(texts[starts[-1]]).lower()
+                names = saved and any(base_name(t).lower() in saved
+                                      for t in texts[starts[0]:] if not t.startswith("-"))
                 if prog in _DOWNLOADERS:
                     saved |= {base_name(p).lower() for p in _saved_paths(texts, starts[-1], prog)}
-                elif saved and not _data_program(prog) and any(
-                        base_name(t).lower() in saved for t in texts[starts[0]:] if not t.startswith("-")):
-                    runs = True
+                elif not _data_program(prog) and (names or fed and prog not in _DATA_INPUT):
+                    runs = True  # `sh s.sh`, `cat s.sh | sh`
+                fed = fed or bool(names)
     return runs, frozenset(saved - set(before))
 
 
@@ -3424,7 +3429,12 @@ _PS_DATA_VERBS = ("get-", "select-", "sort-", "where-", "foreach-", "measure-", 
                   "compress-archive", "start-sleep", "invoke-webrequest", "invoke-restmethod")
 # Programs that read their input as data and are handed their own code as a literal: their input
 # may be fed (`ls | awk ..`, `cat x | sed ..`); their literal code is read as any program's is.
-_DATA_INPUT = frozenset({"awk", "gawk", "mawk", "nawk", "sed", "gsed"})
+# `python -m json.tool` reads its input as JSON (the module is the program word).
+_DATA_INPUT = frozenset({"awk", "gawk", "mawk", "nawk", "sed", "gsed", "json.tool"})
+_UNKNOWN_INPUT = "\0input"  # a stage's input the reader cannot read (_piped_input, _redirect_input)
+_SH_VAR = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")  # `$p`, `${p}`
+_PS_VAR = re.compile(r"\$\{?((?:env:)?[A-Za-z_]\w*)\}?", re.I)  # `$p`, `$env:P`, `${env:P}`
+_PS_BLOCK_OF = re.compile(r"\[scriptblock\]::create\((.*)\)", re.I | re.S)
 # Bash's eval and source: their text is read in full by _evaluated_code (the setup printers).
 _OWN_READERS = frozenset({"eval", "source", "."})
 # A shell a literal is handed to reads it with its own rules.
@@ -3443,18 +3453,119 @@ _PS_SINGLE = re.compile(r"'(?:[^']|'')*'")
 
 
 def _data_program(prog: str) -> bool:
-    """True for a program of the data set (_DATA_PROGRAMS, the data cmdlets)."""
-    return prog in _DATA_PROGRAMS or prog.startswith(_PS_DATA_VERBS)
+    """True for a program of the data set (_DATA_PROGRAMS, the data cmdlets, the programs that
+    change only a mode: their words and input are names, read by the mode readers)."""
+    return prog in _DATA_PROGRAMS or prog in _MODE_CHANGERS or prog.startswith(_PS_DATA_VERBS)
 
 
-def _handed_unread(word: str, ps: bool, strict: bool) -> bool:
+def _handed_unread(word: str, ps: bool, strict: bool, known: frozenset[str] = frozenset()) -> bool:
     """True when a word as written is not a literal text: a substitution or a process
-    substitution, a variable (with `strict`: in text a shell expands), a PowerShell
-    subexpression, a variable in a PowerShell expandable string."""
+    substitution, a variable (with `strict`: in text a shell expands) but one in `known`
+    (an earlier stage of the same call set it to a plain literal), a PowerShell
+    subexpression, a variable in a PowerShell expandable string but one in `known`."""
     if ps:
-        return word[:1] in "($" or word.startswith("@(") or "$" in _PS_SINGLE.sub("", word)
+        if word[:1] == "(" or word.startswith(("@(", "$(")):
+            return True
+        rest = _PS_VAR.sub(lambda m: "" if m.group(1).lower() in known else m.group(0),
+                           _PS_SINGLE.sub("", word))
+        return "$" in rest
     bodies, other = _expansions(word)
-    return bool(bodies) or other and strict
+    return bool(bodies) or other and strict and _unknown_variable(word, known)
+
+
+def _unknown_variable(word: str, known: frozenset[str]) -> bool:
+    """True when bash text outside single quotes names a variable that is not in `known`
+    (`${p:-x}` and other operator forms are never known)."""
+    quote, i = "", 0
+    while i < len(word):
+        ch = word[i]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1
+        elif ch == "'" and not quote:
+            quote = "'"
+        elif ch == '"':
+            quote = "" if quote else '"'
+        elif ch == "$" and re.match(r"\$\{?[A-Za-z_]", word[i:i + 3]):
+            m = _SH_VAR.match(word, i)
+            if not m or (m.group(1) or m.group(2)) not in known:
+                return True
+            i = m.end()
+            continue
+        i += 1
+    return False
+
+
+def _ps_known_text(text: str) -> str | None:
+    """The text a PowerShell expression gives when the reader knows it in full: a literal or
+    a print (its text), a named file read in (_FILE_READ, as running the file by name is), a
+    script block made from either; else None."""
+    text = text.strip()
+    while text.startswith("(") and text.endswith(")") and _ps_groups(text) == [text[1:-1]]:
+        text = text[1:-1].strip()
+    m = _PS_BLOCK_OF.fullmatch(text)
+    return _ps_known_text(m.group(1)) if m else _fed_code(text, True)
+
+
+def _ps_group_unread(text: str, depth: int, strict: bool) -> bool:
+    """_unread_text for words that are one PowerShell group (`iex (..)`, `. (..)`): False for a
+    named file read in, a literal's text read as code in turn; anything else is unread."""
+    text = text.strip()
+    if not (text.startswith("(") and text.endswith(")") and _ps_groups(text) == [text[1:-1]]):
+        return True
+    known = _ps_known_text(text)
+    return known is None or known != _FILE_READ and _unread_text(known, "powershell", depth + 1,
+                                                                  strict)
+
+
+def _piped_input(stages: list[str], k: int, ps: bool) -> str | None:
+    """What the stage before feeds stage `k` through the pipe (tee and `cat -` pass it on): None
+    for no pipe, a print's or a literal's text, _FILE_READ for a named file read in, else
+    _UNKNOWN_INPUT."""
+    if not k:
+        return None
+    j = k - 1
+    while j and _passes_input(stages[j], ps):
+        j -= 1
+    if _passes_input(stages[j], ps):
+        return _UNKNOWN_INPUT
+    return _fed_code(ungrouped(stages[j])[0], ps) or _UNKNOWN_INPUT
+
+
+def _redirect_input(raw: list[str], texts: list[str], ps: bool, heredoc: str | None,
+                    ) -> str | None:
+    """What a redirect feeds a stage: None for none, a literal here-string's text, a heredoc's
+    body (`heredoc`, read by _heredoc_body), _FILE_READ for a named file (`< FILE`, as running
+    the file by name is), else _UNKNOWN_INPUT."""
+    for i, (word, text) in enumerate(zip(raw, texts)):
+        if text.startswith("<<<"):
+            here, got = (raw[i + 1], texts[i + 1]) if text == "<<<" and i + 1 < len(raw) \
+                else (word[3:], text[3:])
+            return got if here.startswith("'") or not re.search(r"[$`]", here) else _UNKNOWN_INPUT
+        if text.startswith("<<") and not ps:
+            return _UNKNOWN_INPUT if heredoc is None else heredoc
+        if text.startswith(("<", "0<")) and not text.startswith("<(") and not ps:
+            name = raw[i + 1] if text in ("<", "0<") and i + 1 < len(raw) else word.lstrip("0<")
+            return _FILE_READ if name and not re.search(r"[$`(&]", name) else _UNKNOWN_INPUT
+    return None
+
+
+def _syntax_only(prog: str, texts: list[str], at: int) -> bool:
+    """True for a shell given `-n` (`-nv`, `--noexec`, `-o noexec`) before its code or script:
+    it reads the code and runs none of it."""
+    if prog not in _CODE_SHELLS:
+        return False
+    for i in range(at + 1, len(texts)):
+        word = texts[i]
+        if word in ("--", "-"):
+            break  # what follows is the script's own words (`sh -s -- -n`)
+        if word == "--noexec" or re.fullmatch(r"-[a-z]*n[a-z]*", word) \
+                or word == "noexec" and texts[i - 1] in _SET_OPTION:
+            return True
+        if not word.startswith("-") and texts[i - 1] not in _SET_OPTION:
+            break
+    return False
 
 
 def _ps_groups(text: str) -> list[str]:
@@ -3512,21 +3623,33 @@ def _unread_text(command: str, shell: str | None, depth: int = 0, strict: bool =
     if depth > _UNREAD_DEPTH:
         return True
     for sh in _readings(shell):
-        ps = sh == "powershell"
+        # A PowerShell call's words are read by PowerShell's rules in either split.
+        ps = sh == "powershell" or shell == "powershell"
+        known: set[str] = set()  # variables an earlier stage of this call set to a plain literal
         for statement in split_statements(command, sh, keep_text=True):
             stages = [s.strip() for s in statement.stages if s and s.strip()]
+            openers = sum(w.startswith("<<") and not w.startswith("<<<")
+                          for s in stages for w in _stage_raw(s, False)) \
+                if not ps and "<<" in command else 0
             for k, grouped in enumerate(stages):
                 stage = ungrouped(grouped)[0]
-                if stage and _stage_hands_unread(stage, ps, sh, k > 0, depth, strict):
+                heredoc = None
+                if openers == 1 and "<<" in stage:
+                    opener = next((w for w in _stage_raw(stage, False)
+                                   if w.startswith("<<") and not w.startswith("<<<")), "")
+                    heredoc = _heredoc_body(command, statement.end, opener) if opener else None
+                if stage and _stage_hands_unread(stage, ps, sh, _piped_input(stages, k, ps),
+                                                 heredoc, depth, strict, known):
                     return True
     return False
 
 
-def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: bool, depth: int,
-                        strict: bool) -> bool:
+def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
+                        heredoc: str | None, depth: int, strict: bool, known: set[str]) -> bool:
     """_unread_text for one stage: its groups, subexpressions and substitutions are read as
     code in turn; a PowerShell assignment's or expression's value is not run (a method call on
-    it is); then the program it runs (_run_hands_unread)."""
+    it is); a stage of plain-literal assignments adds their names to `known`; then the program
+    it runs (_run_hands_unread), fed by the pipe (`piped`, _piped_input) or a redirect."""
     raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
     while raw and raw[0] in _LEAD_KEYWORDS:
         raw = raw[1:]
@@ -3536,6 +3659,10 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: bool, depth
         # A script block (`% { .. }`, `foreach (..) { .. }`) is read above as its own code.
         raw = raw[:next((k for k, w in enumerate(raw) if w.startswith("{")), len(raw))]
         if len(raw) > 1 and raw[1] in ("=", "+=") and raw[0].startswith("$"):
+            name = raw[0][1:].strip("{}").lower()
+            plain = raw[1] == "=" and len(raw) == 3 and (
+                raw[2].startswith("'") or raw[2][:1] not in "($@" and "$" not in raw[2])
+            (known.add if plain else known.discard)(name)
             return False
         if raw and raw[0].startswith("$"):
             return bool(re.search(r"\.\s*\w+\s*\(", _PS_SINGLE.sub("", stage)))
@@ -3543,58 +3670,93 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: bool, depth
         if any(_unread_text(body, "bash", depth + 1, strict)
                for word in raw for body in _expansions(word)[0]):
             return True
+        sets = []
         while raw and _LEADING_ASSIGNMENT.fullmatch(raw[0]):
-            raw = raw[1:]
+            sets.append(raw.pop(0))
+        if not raw:
+            for word in sets:
+                name, value = _LEADING_ASSIGNMENT.fullmatch(word).groups()
+                (known.add if _read_word(value, False)[1] else known.discard)(name)
     if not raw:
         return False
-    return _run_hands_unread(raw, [_read_word(w, ps)[0] for w in raw], ps, sh, piped, False,
-                             depth, strict)
+    texts = [_read_word(w, ps)[0] for w in raw]
+    feed = _redirect_input(raw, texts, ps, heredoc) or piped
+    if not ps:  # the redirect words are read above; the program is found without them
+        cut = _input_redirects(texts)
+        raw = [w for i, w in enumerate(raw) if i not in cut]
+        texts = [t for i, t in enumerate(texts) if i not in cut]
+    return bool(raw) and _run_hands_unread(raw, texts, ps, sh, feed, False, depth, strict,
+                                           frozenset(known))
 
 
-def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None, piped: bool,
-                      fed_names: bool, depth: int, strict: bool) -> bool:
+def _input_redirects(texts: list[str]) -> set[int]:
+    """The indexes of a stage's input-redirect words and their targets (`< f`, `<f`, `<<EOF`,
+    `<<< 'x'`)."""
+    out, i = set(), 0
+    while i < len(texts):
+        if texts[i].startswith(("<", "0<")) and not texts[i].startswith("<("):
+            out.add(i)
+            if texts[i] in ("<", "0<", "<<<", "<<", "<<-"):
+                out.add(i + 1)
+                i += 1
+        i += 1
+    return out
+
+
+def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None,
+                      feed: str | None, fed_names: bool, depth: int, strict: bool,
+                      known: frozenset[str] = frozenset()) -> bool:
     """True when the program these words run is handed code the reader cannot read: a program
     word that is not a literal (a variable, a substitution, a computed PowerShell call or .NET
-    call built from a value); for a program off the data set, a word that is not a literal, an
-    input fed to it (a pipe, a redirect, a here-document) unless it reads input as data
-    (_DATA_INPUT), a literal that pipes into a program off the data sets or reads as unread
-    code in turn, and fed names (xargs, find's {}) a shell or an interpreter runs as its script.
-    xargs and find are read by the program they run."""
+    call built from a value); for a program off the data set, a word that is not a literal
+    (a variable in `known` is one), an input (`feed`: a pipe, a redirect, a here-document) the
+    reader cannot read unless the program reads input as data (_DATA_INPUT) or is a shell that
+    only checks syntax (_syntax_only), a literal input or a literal word that pipes into a
+    program off the data sets or reads as unread code in turn, and fed names (xargs, find's {})
+    a shell or an interpreter runs as its script. A named file fed or read in is left as
+    running the file by name is. xargs and find are read by the program they run."""
     at = 0
     if ps and texts[0] in ("&", "."):
-        if len(raw) < 2 or raw[1][:1] in "({[" or _handed_unread(raw[1], True, True):
+        if len(raw) > 1 and raw[1][:1] == "(":
+            return _ps_group_unread(" ".join(raw[1:]), depth, strict)
+        if len(raw) < 2 or raw[1][:1] in "{[" or _handed_unread(raw[1], True, True, known):
             return True
         at = 1
     starts = sorted(s + at for s in _start_indexes(texts[at:]) if s + at < len(texts))
     at = starts[-1] if starts else at
     if {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
-        piped, fed_names = False, True  # the input is xargs's: its names are the program's words
+        feed, fed_names = None, True  # the input is xargs's: its names are the program's words
     if ps and raw[at][:1] in "[(":
+        if _ps_known_text(" ".join(raw[at:])) is not None:
+            return False  # a script block made from a known text runs nothing by itself
         joined = _PS_SINGLE.sub("", " ".join(raw[at:]))
         return "$" in joined or "((" in joined
-    if _handed_unread(raw[at], ps, True) or any(_handed_unread(w, ps, strict) for w in raw[:at]):
+    if _handed_unread(raw[at], ps, True, known) \
+            or any(_handed_unread(w, ps, strict, known) for w in raw[:at]):
         return True
     prog = _unversioned(texts[at]).lower()
     if prog in _OWN_READERS and not ps:
         return False
     if prog == "xargs":
         j = _xargs_run(texts, at)
-        return j is not None and _run_hands_unread(raw[j:], texts[j:], ps, sh, False, True,
-                                                   depth, strict)
+        return j is not None and _run_hands_unread(raw[j:], texts[j:], ps, sh, None, True,
+                                                   depth, strict, known)
     if prog == "find":
-        return any(_run_hands_unread(raw[s:e], texts[s:e], ps, sh, False, True, depth, strict)
-                   for s, e in _find_runs(texts, at) if e > s)
-    if _data_program(prog):
+        return any(_run_hands_unread(raw[s:e], texts[s:e], ps, sh, None, True, depth, strict,
+                                     known) for s, e in _find_runs(texts, at) if e > s)
+    if _data_program(prog) or _syntax_only(prog, texts, at):
         return False
-    fed = piped or any(w[:1] == "<" and w[1:2] != "(" or w.startswith("0<")
-                       for k, w in enumerate(raw) if k != at)
-    if fed and (prog not in _DATA_INPUT or any(t in _STDIN_READ for t in texts[at + 1:])):
-        return True
     child, inner = _CHILD_SHELL_OF.get(prog, sh), prog in _CHILD_SHELL_OF or prog == "trap"
+    if feed not in (None, _FILE_READ) \
+            and (prog not in _DATA_INPUT or any(t in _STDIN_READ for t in texts[at + 1:])) \
+            and (feed == _UNKNOWN_INPUT or _unread_text(feed, child, depth + 1, inner)):
+        return True  # a literal input is read as the program's code
+    if ps and at + 1 < len(raw) and raw[at + 1][:1] == "(":
+        return _ps_group_unread(" ".join(raw[at + 1:]), depth, strict)
     script = False
     for k in range(at, len(raw)):
         word, text = raw[k], texts[k]
-        if k > at and _handed_unread(word, ps, strict):
+        if k > at and _handed_unread(word, ps, strict, known):
             return True
         script = script or k > at and not text.startswith("-") and text != "{}"
         if _LITERAL_CODE.search(text):
@@ -3611,15 +3773,17 @@ _LISTED_ROOTS = frozenset({"vendor", "third_party"})
 _READ_ONLY_FED = _FED_READERS - {"xxd", "xargs"}  # xxd -r writes; xargs is read by what it runs
 
 
-def _reads_only(texts: list[str]) -> bool:
-    """True when the program these words run writes nothing: a read-only program, a stream
-    editor with no in-place flag, a formatter (_formatter)."""
+def _writes_no_content(texts: list[str]) -> bool:
+    """True when the program these words run puts no file's content in place: a read-only
+    program, a stream editor with no in-place flag, a formatter (_formatter), a mode change or
+    a removal (the mode readers read those; neither writes what a file holds)."""
     starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
     at = starts[-1] if starts else 0
     prog = _unversioned(texts[at]).lower() if texts else ""
     if prog in _STREAM_EDITORS:
         return not any(t.startswith(("-i", "--in-place")) for t in texts[at + 1:])
-    return prog in _READ_ONLY_FED or _formatter(texts, at, prog)
+    return prog in _READ_ONLY_FED or prog in _MODE_CHANGERS or prog in _DELETERS \
+        or _formatter(texts, at, prog)
 
 
 def _find_patterns(texts: list[str], at: int) -> list[str]:
@@ -3645,7 +3809,8 @@ def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
                  modules: tuple[str, ...]) -> str | None:
     """Why a path or glob an earlier call writes may change what the check runs: it lies in a
     listed folder (_LISTED_ROOTS, a program folder), or it matches a path the check starts, a
-    program of its name or a module it runs, in the pattern's own folder."""
+    module it runs in the pattern's own folder, or a program of its name where a lookup by
+    name finds one (a program folder: a file of that name elsewhere is not what runs)."""
     from fnmatch import fnmatchcase
     pat = re.sub(r"^(?:\./)+", "", pattern.replace("\\", "/")).lower()
     if not pat or pat.startswith(("/", "~", "..")) or "$" in pat:
@@ -3657,7 +3822,7 @@ def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
     pre = f"{root}/" if root else ""
     found = set(paths)
     for name in names:
-        found |= {pre + name, f"{pre}bin/{name}"}
+        found |= {p for p in (pre + name, f"{pre}bin/{name}") if _raw_program_folder(p)}
     for module in (m.lower() for m in modules):
         found |= {f"{pre}{module}.py", f"{pre}{module}/__main__.py", f"{pre}{module}/__init__.py"}
     hit = sorted(p for p in found if fnmatchcase(p, pat))
@@ -3683,16 +3848,19 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
                 at = starts[-1] if starts else 0
                 prog = _unversioned(texts[at]).lower() if texts else ""
                 handed, passes = [], []
-                if prog == "find":
-                    passes = _find_patterns(texts, at)
-                    if any(not _reads_only(texts[s:e]) for s, e in _find_runs(texts, at) if e > s):
+                # find, by its own word: the last start is the program its -exec runs.
+                found = next((s for s in starts if _unversioned(texts[s]).lower() == "find"), None)
+                if found is not None:
+                    passes = _find_patterns(texts, found)
+                    if any(not _writes_no_content(texts[s:e])
+                           for s, e in _find_runs(texts, found) if e > s):
                         handed = passes
                 elif prog in ("echo", "printf"):
                     passes = [t for t in texts[at + 1:] if not t.startswith("-")]
                 elif prog == "xargs" or {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
                     j = _xargs_run(texts, at) if prog == "xargs" else at
-                    handed = fed if j is not None and not _reads_only(texts[j:]) else []
-                elif texts and not _reads_only(texts):
+                    handed = fed if j is not None and not _writes_no_content(texts[j:]) else []
+                elif texts and not _writes_no_content(texts):
                     handed = [t for t in texts[at + 1:] if _WILD.search(t) and not t.startswith("-")]
                 for pattern in handed:
                     why = _rewrite_hit(pattern, names, paths, modules)
