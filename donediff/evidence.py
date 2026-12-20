@@ -2797,7 +2797,8 @@ _SETTINGS = (
 # env -w, whose names cannot be read when its form is not parsed): the program names (by the last
 # part of a path, with any .exe/.cmd/.bat suffix and version digits taken off), the subcommand
 # words that write or show settings, and the words that name a read form (`config get`,
-# `config list`). None: any word after the subcommand reads (`go env GOPATH`).
+# `config list`). None: any word after the subcommand reads (`go env GOPATH`); go's `env -u` puts
+# each name back to go's default, a final value the reader knows.
 _WRITER_PROGRAMS = {"npm": "npm_config_", "pnpm": "npm_config_", "yarn": "yarn_", "pip": "pip_",
                     "poetry": "poetry_", "pdm": "pdm_", "conda": "conda_", "bundle": "bundle_",
                     "bundler": "bundle_", "rustup": "rustup_toolchain", "gem": "gem_sources",
@@ -2881,10 +2882,12 @@ def _unparsed_writers(text: str) -> list[tuple[str, str | None]]:
         # Backward pass: for each place, whether every flag after it is a read flag, and the first
         # plain word after it.
         all_read, first_plain = [True] * (len(words) + 1), [None] * (len(words) + 1)
+        all_unset = [True] * (len(words) + 1)  # go env -u: each name back to go's default
         for j in range(len(words) - 1, -1, -1):
             w = words[j]
             dash = w.startswith("-")
             all_read[j] = all_read[j + 1] and (not dash or w.lower() in _READ_FLAGS)
+            all_unset[j] = all_unset[j + 1] and (not dash or w.lower() in _READ_FLAGS | {"-u"})
             first_plain[j] = first_plain[j + 1] if dash else w.lower()
         hits: dict[str, int] = {}
         active: set[str] = set()
@@ -2896,7 +2899,8 @@ def _unparsed_writers(text: str) -> list[tuple[str, str | None]]:
                 for family in subs:
                     verbs = _WRITERS[family][1]
                     plain = first_plain[j + 1]
-                    if not (all_read[j + 1] and (verbs is None or plain is None or plain in verbs)):
+                    known = all_unset[j + 1] if family == "go" else all_read[j + 1]
+                    if not (known and (verbs is None or plain is None or plain in verbs)):
                         hits[family] = hits.get(family, 0) + 1
                 active, value_next = set(), False
                 continue
