@@ -82,8 +82,10 @@ CASES = [
      [PSSUBSET, ps("7z l build.zip `#; pytest -q", FAIL, True)], CONTRADICTED),
     ("ps quoted hash, then a failing check",
      [PSSUBSET, ps('7z l build.zip "#"; pytest -q', FAIL, True)], CONTRADICTED),
-    ("ps array group glued to a hash ends in a comment",
-     [PSOK, ps("7z l build.zip @(1)#; " + SET)], VERIFIED),
+    # PowerShell itself reads this hash as a comment, so the write never runs; the reader keeps a
+    # hash glued to any word it does not know in full as text, so the write reads as maybe run.
+    ("ps array group glued to a hash, read on the strict side",
+     [PSOK, ps("7z l build.zip @(1)#; " + SET)], STALE),
     ("ps number glued to a hash at the line end, write on the next line",
      [PSOK, ps("7z l build.zip 1#\n" + SET)], STALE),
     ("bash hash inside a word, then a write", [OK, sh("echo a#; " + SED, "a#")], STALE),
