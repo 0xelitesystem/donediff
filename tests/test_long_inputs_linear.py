@@ -57,7 +57,7 @@ SHAPES = [
     ("a fed write, distinct names into distinct slots",
      lambda k: [_sh("echo " + " ".join(f"n{i}" for i in range(150 * k)) + " | xargs -I{} tee "
                     + " ".join(f"{{}}.s{i}" for i in range(150 * k))), OK],
-     "UNVERIFIED", [], 25),
+     "UNVERIFIED", [("MEDIUM", "check_setup_changed")], 17),
     ("env drive paths with no name",
      lambda k: [_ps("Set-Item " + "Env: " * (1500 * k)), PSOK],
      "UNVERIFIED", [("MEDIUM", "check_setup_changed")], 17),
