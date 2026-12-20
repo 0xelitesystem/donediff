@@ -530,13 +530,16 @@ class Timeline:
                 # Its file_path and what every other key names (for a read
                 # tool, where it saves, not what it reads). A read tool's save surely outside the
                 # tree counts for the plant rule and the setup signal, not for staleness.
-                link_tools.append(key)  # it may make a link, a junction or a mapped drive
                 named = _tool_named(event)
+                if _tool_may_link(event, named):
+                    link_tools.append(key)  # it may make a link, a junction or a mapped drive
                 outside = _saves_only(event)
                 for path in named:
                     edit = _shell_edit(event, path)
                     tool_edits.append((key, edit))
-                    if outside and _outside_tree(path, event.cwd):
+                    # A read tool's save is read from a value it is handed (a library id such as
+                    # `/x/y`), not a path a shell resolves: its spelling is read as written.
+                    if outside and _outside_tree(path, event.cwd, spelled=False):
                         self._outside_saves.add(id(edit))
                 if not named:
                     tool_edits.append((key, _shell_edit(event, UNREAD_TOOL)))
@@ -7253,14 +7256,15 @@ _READS_CODE_FROM = frozenset({"gomodcache"})
 _NULL_DEVICES = frozenset({"/dev/null", "nul", "nul:", "$null"})
 
 
-def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
+def _outside_tree(value: str | None, cwd: str, links: bool = False, *, spelled: bool = True) -> bool:
     """True when a write-target value surely points outside the working folder `cwd`:
     a null device, or an absolute plain path that no spelling puts under that folder
     or above it. A path is inside if any reading of it can resolve inside: a rooted path with no
     drive is also read on the folder's drive, `/mnt/<x>/` as drive x, a path under /proc or
     /dev/fd as inside, and after the session made a link (`links`) no path is surely outside.
     A relative path, one with a variable or `~`, a value that cannot be read, or a call with no
-    working folder recorded: inside (fail closed)."""
+    working folder recorded: inside (fail closed). `spelled`: a rooted path counts only in a form
+    the reader resolves in full (_read_in_full); off for a read tool's save, read as written."""
     if value is None:
         return False
     raw = value.strip()
@@ -7273,7 +7277,7 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
     if re.match(r"/(?:proc|dev/fd)(?:/|$)", low):
         return False
     mapped = re.sub(r"^/mnt/([a-z])(?=/|$)", r"\1:", low)
-    if not _read_in_full(mapped, base):
+    if spelled and not _read_in_full(mapped, base):
         return False
     path = norm_path(mapped)
     if path is None:
@@ -7335,8 +7339,52 @@ def _stage_may_link(stage: str) -> bool:
 
 
 def _makes_link(command: str | None, shell: str | None = None) -> bool:
-    return bool(command) and any(_stage_may_link(stage) for st in split_statements(command, shell)
-                                 for stage in st.stages if stage)
+    return bool(command) and _command_may_link(command, shell)
+
+
+@functools.lru_cache(maxsize=1024)
+def _command_may_link(command: str, shell: str | None) -> bool:
+    """_makes_link for one (command, shell): read once, as every call and audit pass asks again."""
+    return any(_stage_may_link(stage) for st in split_statements(command, shell)
+               for stage in st.stages if stage)
+
+
+# A text in a tool's input that names a rooted or a relative-up place, or one a variable fills.
+_ROOTED_TEXT = re.compile(r"""\s*['"]?(?:[/\\~%$]|[A-Za-z]:|\.\.)""")
+
+
+def _plain_in_tree(text: str, base: str) -> bool:
+    """True when `text` names a plain path inside the folder `base` (norm_path form): every part
+    after the folder a plain name (no `~` short name, no variable)."""
+    full = norm_path(text, base)
+    top = base.rstrip("/")
+    if full is None or not (full == top or full.startswith(top + "/")):
+        return False
+    return all(_PLAIN_PART.fullmatch(p) for p in full[len(top):].split("/"))
+
+
+def _tool_may_link(event: Event, named: list[str]) -> bool:
+    """True when a tool call off the read-only list may make a link, a junction or a mapped drive.
+    None is made by a read-named tool whose input hands it nothing to write (_saves_only: a docs
+    lookup given a library id that looks like a path), or by a tool that names files (`named`, as
+    _tool_named reads them) and whose every named file and every rooted text in its input (at any
+    depth) is a plain path inside the working folder. Any other tool may (fail closed)."""
+    if _saves_only(event):
+        return False
+    base = norm_path(event.cwd) if event.cwd else None
+    if base is None or not named or UNREAD_TOOL in named:
+        return True
+    texts, stack, seen = list(named), [event.tool_input], 0
+    while stack and seen < 200:
+        item = stack.pop()
+        seen += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+        elif isinstance(item, str) and _ROOTED_TEXT.match(item):
+            texts.append(item)
+    return bool(stack) or not all(isinstance(t, str) and _plain_in_tree(t, base) for t in texts)
 
 
 def _outside_value(name: str, value: str | None, cwd: str, links: bool) -> bool:

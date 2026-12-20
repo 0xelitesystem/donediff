@@ -109,6 +109,7 @@ _SETUP_FILES = frozenset({
     ".tool-versions",
     # Runner, loader and tool files
     "pytest.toml", ".pytest.toml", "phpunit.xml", "phpunit.xml.dist", ".swcrc", ".pnp.cjs",
+    "rust-toolchain", "rust-toolchain.toml",
     ".pnp.loader.mjs", ".eslintignore", ".prettierignore", ".coveragerc", ".rspec",
     # pytest's hidden ini name, uv's own config file
     ".pytest.ini", "uv.toml",
@@ -328,10 +329,12 @@ def _setup_named(path: str) -> bool:
 
 
 # Turned round for a path known to be written: a file is no runner config only when the reader
-# knows it in full, by a source, document or data extension or an inert name, and no folder on its
-# path is a dot folder other than those no runner reads. Every other file (a config format such as
-# .toml, .properties, .config or .work, no extension, an unknown extension, a file in a dot folder
-# such as .mvn or .bundle) may be read by a runner as its config. A dotenv file keeps its own rule.
+# knows it in full, by a source, document or data extension or an inert name. A file in a runner's
+# own config folder (_RUNNER_DIRS), a name of a config shape, or any other extension (a config
+# format such as .toml, .properties, .config or .work, an unknown one) may be read by a runner as
+# its config. A name with no extension is read by the lists: a shell write's target may be a
+# folder, and a program or script with no extension is the plant rule's to read. A place another
+# reader owns keeps only that reader's reading (_owned_elsewhere). A dotenv file keeps its own rule.
 _CONTENT_EXT = frozenset({
     "py", "pyi", "pyx", "pxd", "ipynb", "js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts", "vue",
     "svelte", "rs", "go", "java", "kt", "kts", "scala", "groovy", "rb", "php", "c", "h", "cc", "cpp",
@@ -348,12 +351,28 @@ _INERT_NAMES = frozenset({
 _INERT_DOT_DIRS = frozenset({".github", ".vscode", ".idea"})
 # A name a runner reads as config whatever its extension: `x.config.js`, `wdio.conf.ts`, `.nycrc.json`.
 _CONFIG_SHAPE = re.compile(r".+\.(?:config|conf)\.\w+|\.[\w-]*rc(?:\.\w+)?")
+# A runner's own config folder: every file in it is read as config (maven's .mvn, bundler's
+# .bundle, the XDG .config folder a tool reads its settings from).
+_RUNNER_DIRS = re.compile(r"(?:^|/)\.(?:mvn|bundle|config)/")
+_BARE_GIT = re.compile(r"\.git(?:/|$)")  # a bare repository folder git reads: `x.git`
+_HOME_OWN = r"/(?:\.|appdata/|library/|(?:onedrive[^/]*/)?documents/)"  # a home folder's own places
 
 
-def _setup_file(path: str, whole: bool = False) -> bool:
+def _owned_elsewhere(low: str) -> bool:
+    """True for a written path (lower case, `/`) another reader owns: anything git reads (each part
+    read by verify._git_path: its control folder in any spelling, its config and attributes files, a
+    `HEAD` file, a bare repository folder), a program folder the plant rule reads
+    (verify._program_folder), and a home folder's own dot folders, AppData, Library and Documents.
+    Those keep only their own readers' reading: the turned rule adds no setup signal there."""
+    from .verify import _GIT_CONFIG_FILE, _HOME, _git_path, _program_folder
+    git = _git_path(low)
+    return bool(_GIT_CONFIG_FILE.search(git) or _BARE_GIT.search(git)) \
+        or git.rsplit("/", 1)[-1] == "head" or _program_folder(low) or bool(re.search(_HOME + _HOME_OWN, low))
+
+
+def _setup_file(path: str) -> bool:
     """True for a written path a check's runner may read as its config (the lists, then the rule
-    above). `whole`: the path names a file a file tool wrote whole, so a name with no extension is a
-    file; elsewhere (a shell write, a tool's save) it may be a folder and is read by the lists."""
+    above)."""
     if _setup_named(path):
         return True
     low = path.replace("\\", "/").lower() if path else ""
@@ -362,25 +381,20 @@ def _setup_file(path: str, whole: bool = False) -> bool:
     if not re.search(r"[a-z0-9]", name) or name in _INERT_NAMES or _DOTENV_NAME.fullmatch(name) \
             or low.startswith("/dev/") or name in ("nul", "nul:", "con", "$null"):
         return False
-    parts = folders.split("/")
-    if any(p in _INERT_DOT_DIRS for p in parts):
+    if _owned_elsewhere(low) or any(p in _INERT_DOT_DIRS for p in folders.split("/")):
         return False
-    if parts[-1].startswith(".") and parts[-1] not in (".", ".."):
-        return True  # a file in a dot folder: `.mvn/maven.config`, `.bundle/config`
-    if _CONFIG_SHAPE.fullmatch(name):
+    if _RUNNER_DIRS.search(low) or _CONFIG_SHAPE.fullmatch(name):
         return True
     stem, dot, ext = name.rpartition(".")
-    if not (dot and stem):
-        return whole
-    return ext not in _CONTENT_EXT
+    return bool(dot and stem) and ext not in _CONTENT_EXT
 
 
 def _setup_change(event: Event) -> str | None:
     """Why one call changed a check's setup, or None (the check-setup signal's only test)."""
     from .verify import tool_writes  # here, not at the top: verify is the larger module
-    # A file tool's path is a file written whole: read by the turned rule. Another tool's values name
+    # A file tool's path is a file it wrote: read by the turned rule. Another tool's values name
     # places it may touch (a link, a folder), read by the lists.
-    named = next((p for p in [event.file_path] if _setup_file(p, whole=True)), None) if event.is_file_edit() \
+    named = next((p for p in [event.file_path] if _setup_file(p)), None) if event.is_file_edit() \
         else next((p for p in tool_writes(event) if _setup_named(p)), None)
     if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
