@@ -94,18 +94,22 @@ _SAVE_HEADS = frozenset({"out", "output", "save", "saved", "dest", "destination"
 # diff, a log, a search or a list reads (`from v1.2.0 to v1.3.0`, `target: origin/main`): a save
 # only beside a source key in the same dict, with a value that names a file (_names_file).
 _COPY_WORDS = frozenset({"to", "target"})
-# The last word of a key that selects what a read tool reads (a query, a pattern, an id, a ref):
-# its text is never where the tool saves. Any other key of a read-named tool whose text names a
-# file (_names_file, with a folder part) names where it writes.
-_READ_WORDS = frozenset({"id", "ids", "query", "q", "pattern", "patterns", "glob", "globs",
-                         "regex", "prompt", "text", "question", "name", "names", "ref", "refs",
-                         "rev", "revision", "branch", "tag", "sha", "commit", "base", "head",
-                         "library", "topic", "repo", "repository", "owner", "ignore", "include",
-                         "exclude", "domains", "input", "inputs", "type", "mode", "format",
-                         "encoding", "language", "document", "documents", "doc", "docs", "scope",
-                         "bucket", "key", "keys", "prefix", "line", "lines", "column", "columns",
-                         "character", "offset", "limit", "status", "symbol", "since", "until",
-                         "filter", "filters", "site", "sites", "host", "domain"})
+# A key that names what a read-named tool reads (`path`, `relative_path`, `target_directory`, `cwd`,
+# `document`, `uri`, `input`): every word of it is on one of these two short sets, and one is a noun.
+# The value under it is what the tool reads. Every other key is judged by its value (_path_word):
+# whatever it is called, a value that names a path in the tree is a save there.
+_TARGET_NOUNS = frozenset({"path", "paths", "file", "files", "filename", "filenames", "filepath",
+                           "dir", "dirs", "directory", "folder", "cwd", "root", "uri", "uris", "url",
+                           "urls", "src", "source", "sources", "input", "inputs", "document", "doc",
+                           "documents", "directories", "folders", "from"})
+_TARGET_QUALIFIERS = frozenset({"relative", "absolute", "abs", "rel", "full", "target", "search",
+                                "working", "work", "base", "text"})
+# A `true` switch whose first word is one of these only changes how a tool reads (`recursive`,
+# `include_declaration`, `case_sensitive`); any other `true` switch (`fix`, `apply`, `autofix`) may
+# turn a read-named tool into a writer, so beside a tree path it makes the call a write.
+_READ_SWITCH_HEADS = frozenset({"recursive", "include", "ignore", "case", "follow", "show", "hidden",
+                                "multiline", "whole", "fixed", "literal", "verbose", "raw",
+                                "detailed", "with", "exact", "invert", "count"})
 # A key word that says a key is not one a tool only reads: where it saves, copies or mirrors to,
 # or what it writes (`output_name`, `save_name`, `insert_text`, `delete_after`). A key whose FIRST
 # word is one of _WRITE_KEY_HEADS makes a read-named tool's call a write.
@@ -113,8 +117,6 @@ _WRITE_KEY_HEADS = frozenset({"insert", "append", "prepend", "replace", "write",
                               "delete", "remove", "erase", "wipe", "truncate", "patch", "edit",
                               "modify", "update", "set", "put", "store", "create", "move", "rename",
                               "copy", "upsert", "inject", "unlink", "drop", "purge", "clear"})
-_NOT_READ_WORDS = frozenset({"out", "output", "save", "saved", "dest", "destination", "target",
-                             "export", "download", "into", "to", "mirror"}) | _WRITE_KEY_HEADS
 # The planner tools, by whole name (a task list, a plan, a question, a timer, a shell's output):
 # they keep no file, so their free text (a task's description, a plan) is no text written into the
 # tree, and a text there is a save only when it names a file with a folder part.
@@ -147,6 +149,39 @@ _REMOTE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 # optional folder part, or a folder part ending in a separator. A version (`v1.3.0`), a time
 # stamp, a branch (`origin/main`), a mail address or a url names none.
 _FILE_NAME = re.compile(r"(?:\S*[\\/])?[^\s\\/:@]*\.[A-Za-z][\w-]{0,15}|\S*[\\/]")
+# Value shapes the reader knows in full that name no path in the tree, whatever key holds them: a
+# revision (`v1.3.0`, a commit id, `HEAD~2`, `stash@{0}`, `origin/main`, with no `..` part), a mime
+# type (`application/json`) and a time zone (`Europe/Berlin`). A mime type whose last part is a file
+# name (`text/app.py`) is no mime type.
+_NO_TREE_PATH = re.compile(
+    r"v?\d+(?:\.\d+)+(?:[-+][\w.]+)?|[0-9a-f]{7,40}|HEAD(?:[~^]\d*)*|\w*@\{[^}/\\]*\}"
+    r"|(?:origin|upstream|refs|remotes|heads|tags)(?:/(?!\.\.?(?:/|$))[\w-][\w.-]*)+"
+    r"|(?:application|audio|font|image|message|model|multipart|text|video)/[A-Za-z0-9][\w+-]*"
+    r"(?:\.[\w+-]+)*"
+    r"|(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)"
+    r"(?:/[A-Z][A-Za-z_+-]*){1,2}")
+# Names with no extension and no folder part that name a path in the tree: build files a tool reads
+# or runs by name, and the tree's source, test and environment folders.
+_TREE_NAMES = frozenset({"makefile", "gnumakefile", "gradlew", "mvnw", "gemfile", "pipfile",
+                         "rakefile", "justfile", "dockerfile", "procfile", "podfile", "brewfile",
+                         "vagrantfile", "jenkinsfile", "src", "tests", "__tests__", "venv",
+                         "node_modules"})
+# The extensions of files a check reads or runs (source, tests, build and config files, data
+# beside them). A dotted name with no folder part names a file in the tree when its last part is
+# one of these or it starts with a dot (`.venv`, `.npmrc`); any other dotted name (a module
+# `app.models`, a table `public.users`, a host `docs.python.org`) names none.
+_FILE_EXTENSIONS = frozenset({
+    "py", "pyi", "pyc", "pyx", "pxd", "pyd", "pth", "ipynb", "ini", "cfg", "toml", "json", "jsonc",
+    "json5", "yaml", "yml", "xml", "lock", "txt", "md", "rst", "csv", "tsv", "js", "mjs", "cjs",
+    "jsx", "ts", "mts", "cts", "tsx", "vue", "svelte", "go", "mod", "sum", "work", "rs", "rb",
+    "gemspec", "rake", "java", "kt", "kts", "gradle", "groovy", "scala", "sbt", "cs", "csproj",
+    "fsproj", "vbproj", "sln", "props", "targets", "fs", "vb", "php", "sh", "bash", "zsh", "fish",
+    "ps1", "psm1", "psd1", "bat", "cmd", "exe", "dll", "so", "dylib", "c", "h", "cc", "cpp", "cxx",
+    "hpp", "hh", "m", "mm", "swift", "lua", "pl", "pm", "r", "jl", "ex", "exs", "erl", "hrl", "dart",
+    "zig", "nim", "properties", "conf", "config", "env", "sql", "html", "htm", "css", "scss", "sass",
+    "less", "snap", "patch", "diff", "jar", "war", "whl", "egg", "zip", "tar", "gz", "tgz", "mk",
+    "cmake", "proto", "graphql", "gql", "tf", "hcl", "nix", "el", "clj", "cljs", "hs", "ml", "mli",
+    "elm", "coffee", "pyw", "sol", "wasm", "bin", "dat", "db", "sqlite", "pem", "crt", "key"})
 _FOLDER_PART = re.compile(r"[\\/]")
 # What the parser keeps for a part of a tool input past the reading depth (_DEEP): a read-named
 # tool given one is read as saving where nothing names (the whole tree).
@@ -262,15 +297,31 @@ def _remote_source(key, value) -> bool:
 
 
 def _read_key(key) -> bool:
-    """A key known to only read: a source key, `to` or `target` out of the copy shape (save_key),
-    or a key with no save or write word in it (_NOT_READ_WORDS) whose last word names what a tool
-    reads (a path key, or a word on _READ_WORDS). `output_name` and `insert_text` are none."""
+    """A key that names what a read-named tool reads: a source key, or a key whose every word is a
+    target noun or qualifier with one noun (_TARGET_NOUNS: `path`, `relative_path`, `cwd`,
+    `target_directory`). `report_file`, `to_file`, `to` and `key` are none: their values are judged."""
     words = key_words(key)
     if not words:
         return False
-    if _source_key(key) or words[0] in _COPY_WORDS:
-        return True
-    return not set(words) & _NOT_READ_WORDS and (path_key(key) or words[-1] in _READ_WORDS)
+    return _source_key(key) or (all(w in _TARGET_NOUNS or w in _TARGET_QUALIFIERS for w in words)
+                                and any(w in _TARGET_NOUNS for w in words))
+
+
+def _read_switch(key) -> bool:
+    """A `true` switch that only changes how a tool reads (_READ_SWITCH_HEADS first, no write verb
+    anywhere in the key)."""
+    words = key_words(key)
+    return bool(words) and words[0] in _READ_SWITCH_HEADS \
+        and not any(verb in "".join(words) for verb in WRITE_VERBS)
+
+
+def _target_value(value) -> bool:
+    """A value under a target key that names a place to read: one line of text that is not a url
+    the tool fetches, or a list holding one."""
+    if isinstance(value, list):
+        return any(_target_value(item) for item in value if not isinstance(item, list))
+    return isinstance(value, str) and bool(value.strip()) and "\n" not in value \
+        and not (_REMOTE.match(value) and not value.lower().startswith("file:"))
 
 
 def _write_word(key) -> bool:
@@ -280,11 +331,23 @@ def _write_word(key) -> bool:
 
 
 def _path_word(word: str) -> bool:
-    """One word that looks like a path: a folder part, a home folder, or a file name (_FILE_NAME);
-    a url a tool fetches is none."""
+    """One word that names a path in the tree, judged by the word alone: a folder part or a home
+    folder unless the word is a shape known to name none (_NO_TREE_PATH: a revision, a mime type,
+    a time zone); with no folder part, a build file or tree folder name (_TREE_NAMES), a dotted
+    name that starts with a dot or ends in a file extension (_FILE_EXTENSIONS). A url a tool
+    fetches is none, and so is a plain word or a dotted name such as `app.models`."""
     if not word or (_REMOTE.match(word) and not word.lower().startswith("file:")):
         return False
-    return bool(_FOLDER_PART.search(word)) or word.startswith("~") or bool(_FILE_NAME.fullmatch(word))
+    if _NO_TREE_PATH.fullmatch(word):
+        return False
+    if _FOLDER_PART.search(word) or word.startswith("~"):
+        return True
+    low = word.lower()
+    if low in _TREE_NAMES:
+        return True
+    head, dot, last = low.rpartition(".")
+    return bool(dot) and bool(re.fullmatch(r"\.?[a-z][\w-]*", low) if not head else
+                              last in _FILE_EXTENSIONS)
 
 
 def _text_paths(text: str, args: bool = True) -> list:
@@ -336,23 +399,28 @@ def _texts(value, depth: int = 0) -> list:
     return [None]
 
 
-def input_saves(tool_input, reader: bool = False, texts: bool = True) -> tuple[bool, list]:
+def input_saves(tool_input, reader: bool = False, texts: bool = True,
+                known: bool = False) -> tuple[bool, list]:
     """(writes, saves) of a tool input, at any depth: whether a key hands the
     tool text to write or a command (write_key; inside a list too, but a planner's `content`),
     and what the keys that name where it saves hold (save_key, or `filename` beside a source
     key): texts, None for a value that names none. A folder it saves into also names the folder
     joined with each file the tool reads, by the nearest source keys at its level or above, and
     with each name a name key beside it gives (`out_dir` + `name`: _saved_names).
-    `reader`: the input of a read-named tool, read the other way round: it is clean only when each
-    argument is under a key known to only read (_read_key) or names nothing it can write. A path
-    key beside a url it fetches (`local_path` beside `download_url`) is a save; under any other key
-    a text that names a path is a save to it (_text_saves: one path, the path words of an argument
-    text, a JSON text read as part of the input, an unreadable one the whole tree), a text of more
-    than one line or a key that says it writes (_write_word) makes the call a write; a number, a
-    flag or one line of plain words is none. At any depth, in a list or a list inside a list; past
+    `reader`: the input of a read-named tool, judged by its values: it is clean only when each
+    argument is under a key that names what the tool reads (_read_key) or names no path in the
+    tree. A path key beside a url it fetches (`local_path` beside `download_url`) is a save; under
+    any other key a text that names a tree path (_path_word) is a save to it (_text_saves: one
+    path, the path words of an argument text, a JSON text read as part of the input, an unreadable
+    one the whole tree), a text of more than one line or a key that says it writes (_write_word)
+    makes the call a write, and so does a `true` switch off the read switches (_read_switch) when
+    the call names a tree path; a number, `false` or one line of plain words is none. At any depth, in a list or a list inside a list; past
     _DEEP (or the parser's TOO_DEEP) None, the whole tree. `texts` off (a planner tool, _PLAN_TOOLS):
-    free text is no write and only a text with a folder part and a file name is a save."""
+    free text is no write and only a text with a folder part and a file name is a save. `known` (an
+    agent's own read tool, known_reader): every value is what it reads; only its save keys, write
+    keys and keys that say they write count."""
     writes, saves = False, []
+    switched = tree_named = False  # a writer switch seen; a tree path named under a target key
     stack = [(tool_input, 0, False, [], False, False)]
     while stack:
         node, depth, listed, sources, remote, read = stack.pop()
@@ -390,6 +458,10 @@ def input_saves(tool_input, reader: bool = False, texts: bool = True) -> tuple[b
             read_here = _read_key(key)
             if reader and texts and value and not read_here and _write_word(key):
                 writes = True  # `insert_text`, `delete_after`: the key says the call writes
+            read_here = read_here or known  # a known read tool reads every value it is given
+            if reader and texts and value is True and not read_here and not _read_switch(key):
+                switched = True  # `fix: true`: a writer only where the call names a tree path
+            tree_named = tree_named or (read_here and _target_value(value))
             if isinstance(value, (dict, list)):
                 if depth < _DEEP:
                     stack.append((value, depth + 1, listed, sources, remote, read_here))
@@ -399,7 +471,7 @@ def input_saves(tool_input, reader: bool = False, texts: bool = True) -> tuple[b
                 found, wrote = _text_saves(value, stack, depth, sources, remote, read_here, texts)
                 saves.extend(found)
                 writes = writes or wrote
-    return writes, saves
+    return writes or (switched and (tree_named or bool(saves))), saves
 
 
 def _text_saves(text: str, stack: list, depth: int, sources: list, remote: bool,
@@ -475,6 +547,8 @@ def saving_input(tool_input, depth: int = 0) -> dict:
             inner = _kept_other(value, depth + 1)
             if inner is None and value and _write_word(key):
                 inner = True  # a key that says it writes (`insert_text`, `delete_after`): present
+            if inner is None and value is True and not _read_switch(key):
+                inner = True  # a switch that may turn a read tool into a writer (`fix: true`)
             if inner is not None:
                 kept[key] = inner
     return kept
@@ -549,7 +623,8 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
     # A save key in any spelling, at any depth; a read-named tool's input is read the other way
     # round (input_saves with `reader`); the Artifact tool saves only into `out_dir`.
     if tool_input and any(input_saves(tool_input, reader=not artifact_tool(name),
-                                      texts=(name or "").lower() not in _PLAN_TOOLS)):
+                                      texts=(name or "").lower() not in _PLAN_TOOLS,
+                                      known=known_reader(name))):
         return False
     if artifact_tool(name) and keys & ARTIFACT_SAVE_KEYS:
         return False
@@ -567,6 +642,13 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
             return False
         return last.lower() in READ_ONLY_TOOLS or words[0] in READ_ONLY_TOOL_PREFIXES
     return low in READ_ONLY_TOOLS
+
+
+def known_reader(name: str) -> bool:
+    """An agent's own read tool by its whole name (READ_ONLY_TOOLS, not an MCP tool): its behaviour
+    is known, so a tree path it is given is what it reads (Grep's `glob`, LS's `ignore`)."""
+    low = (name or "").lower()
+    return low in READ_ONLY_TOOLS and not low.startswith("mcp__") and low not in _PLAN_TOOLS
 
 
 def artifact_tool(name: str) -> bool:

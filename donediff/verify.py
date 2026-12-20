@@ -54,7 +54,7 @@ from . import checkshape
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
-    Source, Verdict, input_saves, path_key, read_only_tool,
+    Source, Verdict, input_saves, known_reader, path_key, read_only_tool,
 )
 from .parser import epoch
 from .redact import redact_secrets
@@ -7612,7 +7612,8 @@ def _saves_only(event: Event) -> bool:
     """A read-named tool (the Artifact tool too) whose input hands it nothing to write: what it
     reads is no edit, only where it saves."""
     return (event.is_artifact or read_only_tool(event.tool_name)) \
-        and not input_saves(event.tool_input, reader=not event.is_artifact)[0]
+        and not input_saves(event.tool_input, reader=not event.is_artifact,
+                            known=known_reader(event.tool_name))[0]
 
 
 def tool_paths(event: Event) -> list[str] | None:
@@ -7623,7 +7624,8 @@ def tool_paths(event: Event) -> list[str] | None:
     whole tree as well. An Artifact call names the files its read saves."""
     if event.is_artifact:
         return _artifact_paths(event.tool_input)
-    items = list(input_saves(event.tool_input, reader=read_only_tool(event.tool_name))[1])
+    items = list(input_saves(event.tool_input, reader=read_only_tool(event.tool_name),
+                             known=known_reader(event.tool_name))[1])
     seen = bool(items)
     if not _saves_only(event):
         for key, value in event.tool_input.items():
