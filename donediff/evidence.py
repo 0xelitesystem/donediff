@@ -2764,30 +2764,62 @@ _PS_SET_ENV_VALUE = re.compile(
 # on the raw text with quotes and escapes taken out, in any shell layer: the setting is written to
 # a file, so it lasts past a child shell. Each: (pattern, the variable name its key stands for).
 _SETTING_NOISE = re.compile(r"[\\'\"`]")
-_GO_ENV_W = re.compile(r"(?<![\w.-])go(?:\d[\d.]*)?(?:\.exe)?\s+env\s+(?:-\S+\s+)*?--?w(?:=\S*)?"
+# A tool name starts where a word starts: at the start, after a blank, a separator or a path. Inside
+# a word (`-x=poetry`) it names no run; starting there made each such word scan the rest of a long
+# flag run, so the time grew with the square of the run.
+_TOOL_START = r"(?<![^\s;&|(){}<>/\\])"
+_GO_ENV_W = re.compile(_TOOL_START + r"go(?:\d[\d.]*)?(?:\.exe)?\s+env\s+(?:-\S+\s+)*?--?w(?:=\S*)?"
                        r"((?:\s+[A-Za-z_]\w*=\S*)+)", re.IGNORECASE)
 _FLAGS = r"(?:-\S+\s+)*"
 _VALUE_FLAGS = r"(?:-\S+\s+(?:(?!-)\S+\s+)??)*?"  # flags that may take a value (`-C sub`, `--file x`)
 _SETTINGS = (
-    (re.compile(r"(?<![\w.-])(?:npm|pnpm)(?:\.cmd)?\s+" + _FLAGS + r"(?:(?:config|conf|c)\s+" + _FLAGS
+    (re.compile(_TOOL_START + r"(?:npm|pnpm)(?:\.cmd)?\s+" + _FLAGS + r"(?:(?:config|conf|c)\s+" + _FLAGS
                 + r")?set\s+" + _FLAGS + r"([\w@:/.-]+?)(?:=(\S*)|\s+(?!-)(\S+)|(?=\s|$))", re.I),
      "npm_config_"),
-    (re.compile(r"(?<![\w.-])yarn(?:\.cmd)?\s+" + _FLAGS + r"config\s+" + _FLAGS + r"set\s+" + _FLAGS
+    (re.compile(_TOOL_START + r"yarn(?:\.cmd)?\s+" + _FLAGS + r"config\s+" + _FLAGS + r"set\s+" + _FLAGS
                 + r"([\w@:/.-]+?)(?:=(\S*)|\s+(?!-)(\S+)|(?=\s|$))", re.I), "yarn_"),
-    (re.compile(r"(?<![\w.-])pip[\d.]*(?:\.exe)?\s+" + _FLAGS + r"config\s+" + _FLAGS + r"set\s+"
+    (re.compile(_TOOL_START + r"pip[\d.]*(?:\.exe)?\s+" + _FLAGS + r"config\s+" + _FLAGS + r"set\s+"
                 + _FLAGS + r"(?:[\w-]+\.)?([\w-]+)()\s+(\S+)()", re.I), "pip_"),
-    (re.compile(r"(?<![\w.-])poetry\s+" + _VALUE_FLAGS + r"config\s+" + _FLAGS
+    (re.compile(_TOOL_START + r"poetry\s+" + _VALUE_FLAGS + r"config\s+" + _FLAGS
                 + r"([A-Za-z][\w.-]*)()\s+(?!-)(\S+)()", re.I), "poetry_"),
-    (re.compile(r"(?<![\w.-])pdm\s+" + _VALUE_FLAGS + r"config\s+" + _FLAGS
+    (re.compile(_TOOL_START + r"pdm\s+" + _VALUE_FLAGS + r"config\s+" + _FLAGS
                 + r"([A-Za-z][\w.-]*)()\s+(?!-)(\S+)()", re.I), "pdm_"),
-    (re.compile(r"(?<![\w.-])conda\s+config\s+" + _VALUE_FLAGS + r"--(?:set|add|append|prepend)\s+"
+    (re.compile(_TOOL_START + r"conda\s+config\s+" + _VALUE_FLAGS + r"--(?:set|add|append|prepend)\s+"
                 r"([\w.-]+)()\s+(\S+)()", re.I), "conda_"),
-    (re.compile(r"(?<![\w.-])bundle\s+config\s+(?:set\s+)?" + _FLAGS
+    (re.compile(_TOOL_START + r"bundler?(?:\.bat|\.cmd|\.exe)?\s+config\s+(?:set\s+)?" + _FLAGS
                 + r"(?!(?:list|get|unset)\b)([A-Za-z][\w.-]*)()\s+(?!-)(\S+)()", re.I), "bundle_"),
-    (re.compile(r"(?<![\w.-])rustup\s+(?:override\s+set|default)()()\s+(?!-)(\S+)()", re.I),
-     "rustup_toolchain"),
-    (re.compile(r"(?<![\w.-])gem\s+sources\s+(?:-a|--add)()()\s+(\S+)()", re.I), "gem_sources"),
+    (re.compile(_TOOL_START + r"rustup(?:\.exe)?\s+(?:override\s+set|default)()()\s+(?!-)(\S+)()",
+                re.I), "rustup_toolchain"),
+    (re.compile(_TOOL_START + r"gem(?:\.bat|\.cmd)?\s+sources\s+(?:-a|--add)()()\s+(\S+)()", re.I),
+     "gem_sources"),
 )
+# Each tool's own setting writer, by the name its writes read as (the _SETTINGS names, and go's
+# env -w, whose names cannot be read when its form is not parsed): the program names (by the last
+# part of a path, with any .exe/.cmd/.bat suffix and version digits taken off), the subcommand
+# words that write or show settings, and the words that name a read form (`config get`,
+# `config list`). None: any word after the subcommand reads (`go env GOPATH`).
+_WRITER_PROGRAMS = {"npm": "npm_config_", "pnpm": "npm_config_", "yarn": "yarn_", "pip": "pip_",
+                    "poetry": "poetry_", "pdm": "pdm_", "conda": "conda_", "bundle": "bundle_",
+                    "bundler": "bundle_", "rustup": "rustup_toolchain", "gem": "gem_sources",
+                    "go": "go"}
+_WRITERS = {
+    "npm_config_": (frozenset({"config", "conf", "c", "set"}), frozenset({"get", "list", "ls"})),
+    "yarn_": (frozenset({"config"}), frozenset({"get", "list"})),
+    "pip_": (frozenset({"config"}), frozenset({"list", "get", "debug"})),
+    "poetry_": (frozenset({"config"}), frozenset()),
+    "pdm_": (frozenset({"config"}), frozenset()),
+    "conda_": (frozenset({"config"}), frozenset()),
+    "bundle_": (frozenset({"config"}), frozenset({"list", "get"})),
+    "rustup_toolchain": (frozenset({"override", "default"}), frozenset({"list"})),
+    "gem_sources": (frozenset({"sources"}), frozenset()),
+    "go": (frozenset({"env"}), None),
+}
+# The flags a read form may carry; any other flag after the subcommand may write.
+_READ_FLAGS = frozenset({"--list", "-l", "--show", "--json", "-json", "-changed", "-h", "--help"})
+_WRITER_SPLIT = re.compile(r"[;&|\r\n(){}<>]")
+_PROGRAM_EXT = re.compile(r"\.(?:exe|cmd|bat|ps1)$")
+_PROGRAM_VERSION = re.compile(r"(?<=[a-z])\d[\d.]*$")  # pip3, pip3.12, go1.22
+_VERSION_PICK = re.compile(r"_\d[\w.]*_")  # `bundle _2.5.0_ config`, `gem _3.5.0_ sources`
 
 
 # Programs that search text and print what they find: a setting's words they search for set nothing.
@@ -2827,6 +2859,62 @@ def _tool_settings(command: str, shell: str | None = None) -> list[tuple[str, st
             found.append((name, m.group(2) or m.group(3) or None))
             if prefix == "npm_config_":
                 found += _more_npm_keys(_STATEMENT_REST.match(text, m.end()).group())
+    return found + _unparsed_writers(text)
+
+
+def _program_base(word: str) -> str:
+    """The program a word names: the last part of a path or of a `x=` word, in lower case, with an
+    .exe/.cmd/.bat/.ps1 suffix and version digits taken off."""
+    base = re.split(r"[=/\\:]", word)[-1].lower()
+    return _PROGRAM_VERSION.sub("", _PROGRAM_EXT.sub("", base))
+
+
+def _unparsed_writers(text: str) -> list[tuple[str, str | None]]:
+    """A tool's own setting writer (_WRITERS) the exact forms do not parse: one write name with a
+    value that cannot be read for each statement where a call to it is not a known read form and
+    the exact patterns (_SETTINGS, _GO_ENV_W) parse fewer writes than it holds. A subcommand word
+    counts when it stands in the program's leading run of flags, flag values and version picks.
+    One pass over the words of each statement (linear)."""
+    found: list[tuple[str, str | None]] = []
+    for segment in _WRITER_SPLIT.split(text):
+        words = segment.split()
+        # Backward pass: for each place, whether every flag after it is a read flag, and the first
+        # plain word after it.
+        all_read, first_plain = [True] * (len(words) + 1), [None] * (len(words) + 1)
+        for j in range(len(words) - 1, -1, -1):
+            w = words[j]
+            dash = w.startswith("-")
+            all_read[j] = all_read[j + 1] and (not dash or w.lower() in _READ_FLAGS)
+            first_plain[j] = first_plain[j + 1] if dash else w.lower()
+        hits: dict[str, int] = {}
+        active: set[str] = set()
+        value_next = False  # the word after a flag with no `=` may be its value
+        for j, w in enumerate(words):
+            low = w.lower()
+            subs = [f for f in active if low in _WRITERS[f][0]]
+            if subs:
+                for family in subs:
+                    verbs = _WRITERS[family][1]
+                    plain = first_plain[j + 1]
+                    if not (all_read[j + 1] and (verbs is None or plain is None or plain in verbs)):
+                        hits[family] = hits.get(family, 0) + 1
+                active, value_next = set(), False
+                continue
+            family = _WRITER_PROGRAMS.get(_program_base(w))
+            if w.startswith("-"):
+                value_next = "=" not in w
+                if family:
+                    active.add(family)
+            elif family:
+                active, value_next = {family}, False
+            elif value_next or _VERSION_PICK.fullmatch(w):
+                value_next = False
+            else:
+                active, value_next = set(), False
+        for family, count in hits.items():
+            patterns = [_GO_ENV_W] if family == "go" else [p for p, n in _SETTINGS if n == family]
+            if sum(len(p.findall(segment)) for p in patterns) < count:
+                found.append((_HIDDEN_EXPORT if family == "go" else family, None))
     return found
 
 
@@ -3016,14 +3104,61 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
         for match in _PS_SET_ENV_CALL.finditer(command):
             name = match.group(2).lower() if match.group(1) and match.group(2) else None
             found.append((name, named.get(name)) if name else (_HIDDEN_EXPORT, None))
+    if drive:
+        found += _ps_env_targets(command, shell)
     if "setx" in lowered:
+        # setx is read wherever it stands in a stage (`cmd /c setx A v` too): the words after it.
+        # setx inside a word (a quoted command line) is a write whose name cannot be read.
         for st in split_statements(command, "powershell"):
             for stage in st.stages:
                 texts = [_read_text(w, _PS_PART) or w for w in _PS_RAW_WORD.findall(stage or "")]
-                if len(texts) > 1 and texts[0].lower() in ("setx", "setx.exe"):
-                    rest = [t for t in texts[1:] if not t.startswith("/")]
-                    if rest and _NAME_VALUE.fullmatch(rest[0]):
-                        found.append((rest[0].lower(), rest[1] if len(rest) > 1 else None))
+                for k, text in enumerate(texts):
+                    if re.split(r"[/\\]", text)[-1].lower() in ("setx", "setx.exe"):
+                        rest = [t for t in texts[k + 1:] if not t.startswith("/")]
+                        if rest and _NAME_VALUE.fullmatch(rest[0]):
+                            found.append((rest[0].lower(), rest[1] if len(rest) > 1 else None))
+                        elif rest:
+                            found.append((_HIDDEN_EXPORT, None))
+                        break
+                    if _SETX_WORD.search(text):
+                        found.append((_HIDDEN_EXPORT, None))
+                        break
+    return found
+
+
+_SETX_WORD = re.compile(r"(?<![\w.-])setx(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+# PowerShell: an env reference, an assignment operator, the end of a statement, quoted text.
+_PS_ENV_REF = re.compile(r"\$\{?env:([A-Za-z_]\w*)\}?", re.IGNORECASE)
+_PS_ASSIGN_OP = re.compile(r"(?<![=!<>])(?:[-+*/%]|\?\?)?=(?!=)")
+_PS_STATEMENT_END = re.compile(r"[;|{}\r\n]")
+_PS_QUOTE_SPAN = re.compile(r"'[^']*'|\"(?:[^\"`]|`.)*\"", re.S)
+_PS_TARGET_AFTER = re.compile(r"[ \t]*(?:\+\+|--|in\b)", re.IGNORECASE)
+
+
+def _ps_env_targets(command: str, shell: str | None) -> list[tuple[str, str | None]]:
+    """Env variables a PowerShell reading may assign by a form other than `$env:NAME = v` (read by
+    _PS_ENV_ASSIGN). An env reference reads as a read only when no assignment operator follows it
+    in its statement, no ++ or -- stands next to it, no cast (`[ref]`) stands right before it and it
+    is no foreach variable (`in` after it). Any other reference (`$env:A, $x = ..`) reads as a
+    write whose value cannot be read. Operators in quoted text count only where PowerShell is
+    the shell; in a bash call the quotes may hold the code PowerShell runs."""
+    bare = command if shell != "powershell" else _PS_QUOTE_SPAN.sub(
+        lambda m: " " * len(m.group()), command)
+    assigns = [m.start() for m in _PS_ASSIGN_OP.finditer(bare)]
+    ends = [m.start() for m in _PS_STATEMENT_END.finditer(bare)]
+    parsed = {m.start() for m in _PS_ENV_ASSIGN.finditer(command)}
+    found: list[tuple[str, str | None]] = []
+    for m in _PS_ENV_REF.finditer(command):
+        if m.start() in parsed:
+            continue
+        a, e = bisect.bisect_left(assigns, m.end()), bisect.bisect_left(ends, m.end())
+        assigned = a < len(assigns) and (e == len(ends) or assigns[a] < ends[e])
+        j = m.start() - 1
+        while j >= 0 and command[j] in " \t":
+            j -= 1  # each blank run stands before one reference at most: linear in all
+        cast = j >= 0 and (command[j] == "]" or j > 0 and command[j - 1:j + 1] in ("++", "--"))
+        if assigned or cast or _PS_TARGET_AFTER.match(command, m.end()):
+            found.append((m.group(1).lower(), None))
     return found
 
 
@@ -3148,6 +3283,7 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
                             found += [(_OPAQUE_EXPORT, None), (_HIDDEN_EXPORT, None)]
     found += _ps_env_writes(command, shell)
     found += _tool_settings(command, shell)
+    found += _unread_binds(command, found, before)
     # GIT_PAGER set to a plain pager name, a channel toolchain and the other plain values start no
     # program a check reads, in any spelling (_plain_value), only when EVERY value the call gives the
     # name is plain: a later write may never run (`false && export ..`, a function never called, a
@@ -3156,6 +3292,41 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
     # later bare assignment of a script counts.
     dirty = {n for n, v in found if not _plain_value(n, v)}
     return [(_KNOWN_EXPORT + n, None) if n not in dirty else (n, v) for n, v in found]
+
+
+# A plain read of a variable: `$NAME`, `${NAME}`, `$env:NAME`, `${env:NAME}` (the name follows).
+_PLAIN_READ_BEFORE = re.compile(r"(?:\$\{?(?:env:)?)\Z", re.IGNORECASE)
+
+
+def _unread_binds(command: str, found: list[tuple[str, str | None]],
+                  before: frozenset[str]) -> list[tuple[str, str | None]]:
+    """A watched setting (one given a plain value, _plain_value, in this call or an earlier one)
+    reads clean only when the reader can work out its final value. The writes it parses in full are
+    in `found`; a plain read ($NAME, ${NAME}) sets nothing. Each other place the call names it may
+    bind it (a for variable, a `:=` default, getopts, unset, any form not parsed), so when the call
+    names it more often than those account for, it reads as set to a value that cannot be read."""
+    counts: dict[str, int] = {}
+    watched = {n[len(_KNOWN_EXPORT):] for n in before if n.startswith(_KNOWN_EXPORT)}
+    for name, value in found:
+        if name.startswith(_KNOWN_EXPORT):
+            name = name[len(_KNOWN_EXPORT):]
+            watched.add(name)
+        elif _plain_value(name, value):
+            watched.add(name)
+        counts[name] = counts.get(name, 0) + 1
+    out: list[tuple[str, str | None]] = []
+    assigned = {m.start(1) for m in _PS_ENV_ASSIGN.finditer(command)} if watched else set()
+    for name in sorted(n for n in watched if _NAME_ONLY.fullmatch(n)):
+        places = 0
+        for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", command, re.IGNORECASE):
+            start = command[max(0, m.start() - 6):m.start()]
+            braced = start.endswith("{") or start.lower().endswith("{env:")
+            read = m.start() not in assigned and _PLAIN_READ_BEFORE.search(start) \
+                and (not braced or command[m.end():m.end() + 1] == "}")
+            places += not read
+        if places > counts.get(name, 0):
+            out.append((name, None))
+    return out
 
 
 def _whole_substitutions(words: list[str]) -> list[str]:
