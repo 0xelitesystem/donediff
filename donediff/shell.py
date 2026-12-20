@@ -247,11 +247,10 @@ def split_statements(command: str, shell: str | None = None, *,
     def argument_word() -> bool:
         # The current word is read by the argument rule (_ps_argument_comment) unless it is
         # known to sit in an expression: a word of one, or the first word of a pipeline
-        # element that starts with a value. Not known reads as an argument.
+        # element known to be a value (_value_parts). Not known reads as an argument.
         if mode != "start":
             return mode != "expr"
-        head = "".join(part[:2] for part in buf[last_blank + 1:last_blank + 3])[:2]
-        return not _value_start(head)
+        return not _value_parts(buf, last_blank + 1)
 
     def end_statement(op: str, at: int) -> None:
         nonlocal stages, marks, stmt_start
@@ -660,22 +659,45 @@ _PS_NOT_COMMANDS = frozenset({
     "throw", "exit", "break", "continue", "trap", "try", "catch", "finally", "function",
     "filter", "param", "data", "using", "class", "enum", "begin", "process", "end",
     "dynamicparam", "in", "workflow", "parallel", "sequence", "inlinescript", "configuration"})
-# First characters of a PowerShell value, not a command name: a variable, an array or
-# hash literal, a group, a type, a string, a script block, a unary operator, a number.
-_VALUE_FIRST = frozenset("$@([{'\"!+-,0123456789")
+# First characters PowerShell never reads as the start of a command name: a variable, an
+# array or hash literal, a group, a type, a string, a script block, `!` and `,`.
+_VALUE_MARKS = frozenset("$@([{'\"!,")
+_NUMBER_FIRST = frozenset("0123456789+-.")
 
 
 def _value_start(text: str) -> bool:
-    """True when a pipeline element whose first word starts with `text` is an
-    expression in PowerShell (a value comes first). `.5` is a number; `.`, `.\\x`, `&`
-    and any other start name a command."""
-    return bool(text) and (text[0] in _VALUE_FIRST or (text[0] == "." and text[1:2].isdigit()))
+    """True when a pipeline element whose first word is `text` is known to be an
+    expression in PowerShell: the word starts with a value mark (_VALUE_MARKS) or it is
+    a whole number literal (`5`, `-1.5e3`, `.5`, `0x1F`, `10kb`). Every other first word
+    names a command (`7z`, `7z.exe`, `2to3`, `.\\x`, `-not`), and its words are read by
+    the argument rule, which keeps a glued `#` as text (and marks it): a word not known
+    to be a value never drops the step after a `#`."""
+    return _value_parts(list(text), 0)
+
+
+def _value_parts(parts: list[str], begin: int) -> bool:
+    """_value_start for the word parts[begin:] as split_statements keeps it (the word so
+    far, while it is read), without joining the word first: a number literal is made of
+    number characters only, so the look back stops at the first other part (a kept `#`
+    included) and a line stays linear."""
+    if begin >= len(parts):
+        return False
+    first = parts[begin][:1]
+    if first in _VALUE_MARKS:
+        return True
+    if first not in _NUMBER_FIRST:
+        return False
+    j = len(parts) - 1
+    while j >= begin and parts[j] in _NUMBER_CHARS:
+        j -= 1
+    return j < begin and bool(_NUMBER_LITERAL.fullmatch("".join(parts[begin:])))
 
 
 def _element_mode(first: str) -> str:
     """How PowerShell reads a pipeline element whose first word is `first`: "start" when
-    it is empty or a keyword (the next word starts the element), "expr" when it starts
-    with a value, "arg" when it names a command (its words are arguments)."""
+    it is empty or a keyword (the next word starts the element), "expr" when it is known
+    to start with a value (_value_start), "arg" otherwise: it names a command, or it is
+    not known, and its words are read as arguments."""
     first = first.strip()
     if not first or first.lower() in _PS_NOT_COMMANDS:
         return "start"
