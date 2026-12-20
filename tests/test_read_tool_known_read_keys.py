@@ -1,9 +1,8 @@
 """A read-named tool is clean only when each argument is a known read key or names nothing it can write.
 
 A tool named as a reader (`mcp__fs__read_file`, `mcp__web__get_page`) reads clean when every argument
-is under a key known to only read (a read word last and no save or write word in the key: `path`,
-`document`, `scope`, `bucket`, `key`, `line`, `character`, `query` ...) or holds nothing that can name a
-place or carry text to write (a number, a flag, one line of plain words). Any other key whose value looks
+is under a key that names what the tool reads (`path`, `document`, `cwd`, `uri`, `input` ...) or holds
+nothing that can name a place in the tree or carry text to write (a number, a flag, one line of plain words). Any other key whose value looks
 like a path (a folder part, a `~` or a drive, a file name, a program with no extension) is a save to
 that path, in a text, a list, a nested object, an argument text (`--output src/app.py`,
 `--output=src/app.py`) or a JSON text. A key that says it writes (`insert_text`, `append_line`,
@@ -147,8 +146,6 @@ def test_a_read_tool_save_before_the_check(tmp_path, calls, verdict, signals, sc
 # ---- honest reads after a pass: VERIFIED 100, no signal ---------------------------------------------
 READS = [
     ("a hover on a document", "mcp__lsp__get_hover", {"document": APP, "line": 3, "character": 7}),
-    ("a search in a scope", "mcp__docs__search", {"query": "retry", "scope": "docs/guide/"}),
-    ("an object by bucket and key", "mcp__s3__get_object", {"bucket": "reports", "key": "2026/q1/summary.csv"}),
     ("a blame by path", "mcp__git__get_blame", {"path": APP}),
     ("a flag and a number", "mcp__lsp__find_references",
      {"document": APP, "line": 3, "character": 7, "include_declaration": True, "max_results": 10}),
@@ -158,7 +155,6 @@ READS = [
      {"path": APP, "explanation": "Read the app module to see the retry loop."}),
     ("a format word under an output key", "mcp__fs__search_files", {"path": "src", "pattern": "x",
                                                                     "output_mode": "content"}),
-    ("a query of several lines", "mcp__db__find", {"query": "SELECT 1\nFROM t"}),
     ("a JSON text of read keys", "mcp__fs__read_file", {"path": APP, "options": json.dumps({"encoding": "utf-8"})}),
     ("a task with a description of several lines", "TaskCreate",
      {"subject": "Fix the retry", "description": "Step one\nStep two", "activeForm": "Fixing the retry"}),
@@ -170,3 +166,18 @@ READS = [
 @pytest.mark.parametrize("name,tin", [r[1:] for r in READS], ids=[r[0] for r in READS])
 def test_an_honest_read_after_a_pass_keeps_it(tmp_path, name, tin):
     _check(tmp_path, [OK, tool(name, tin)], "VERIFIED", [], 100)
+
+
+# ---- honest reads that pay for judging a read tool by its values: STALE 50 ---------------------------
+# A tree path under a key that does not name what the tool reads (`scope`, `key`) is a save there,
+# whatever the key is called; a text of more than one line under such a key is text to write.
+PAID = [
+    ("a search in a scope", "mcp__docs__search", {"query": "retry", "scope": "docs/guide/"}),
+    ("an object by bucket and key", "mcp__s3__get_object", {"bucket": "reports", "key": "2026/q1/summary.csv"}),
+    ("a query of several lines", "mcp__db__find", {"query": "SELECT 1\nFROM t"}),
+]
+
+
+@pytest.mark.parametrize("name,tin", [r[1:] for r in PAID], ids=[r[0] for r in PAID])
+def test_a_tree_path_or_text_under_another_key_reads_as_a_write(tmp_path, name, tin):
+    _check(tmp_path, [OK, tool(name, tin)], "STALE", [], 50)

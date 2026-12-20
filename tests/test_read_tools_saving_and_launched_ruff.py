@@ -146,7 +146,6 @@ def test_a_read_tool_saving_conftest_by_a_json_text_before_the_check_raises_the_
 READS = [
     ("a diff from one version to another", "mcp__git__get_diff", {"from": "v1.2.0", "to": "v1.3.0"}),
     ("a log time range", "mcp__logs__get_logs", {"from": "2026-01-01T00:00:00.000Z", "to": "2026-01-01T01:00:00.000Z"}),
-    ("a search's target file", "mcp__code__search", {"query": "def main", "target": APP}),
     ("a diff's target branch", "mcp__repo__get_diff", {"target": "origin/main"}),
     ("a list tool's target_directory", "mcp__ide__list_dir", {"target_directory": "src"}),
     ("a log from one version to another", "mcp__vcs__get_log", {"from": "v1.0.0", "to": "v1.1.0"}),
@@ -162,10 +161,7 @@ READS = [
     ("input naming a file", "mcp__fs__get_file", {"input": APP}),
     ("a file uri", "mcp__ide__getDiagnostics", {"uri": "file:///c/fake/project/src/app.py"}),
     ("a line range", "mcp__fs__read_file", {"path": APP, "from": 1, "to": 50}),
-    ("a ref with a slash", "mcp__github__get_file_contents",
-     {"owner": "o", "repo": "r", "path": APP, "ref": "feature/x"}),
     ("a JSON query naming a path", "mcp__db__find", {"query": json.dumps({"path": APP})}),
-    ("a symbol path and a relative path", "mcp__serena__find_symbol", {"name_path": "Foo/bar", "relative_path": APP}),
     ("a search's target_directories", "mcp__x__search_code", {"query": "def ", "target_directories": ["src"]}),
     ("a format word under output", "mcp__fs__read_file", {"path": APP, "output": "json"}),
     ("options with a range end", "mcp__fs__read_file", {"path": APP, "options": {"encoding": "utf-8", "to": 20}}),
@@ -176,6 +172,22 @@ READS = [
 @pytest.mark.parametrize("name,tin", [r[1:] for r in READS], ids=[r[0] for r in READS])
 def test_an_honest_read_after_a_pass_keeps_it(tmp_path, name, tin):
     _check(tmp_path, [OK, tool(name, tin)], "VERIFIED", [], 100)
+
+
+# ---- honest reads that pay for judging a read tool by its values: STALE 50 ---------------------------
+# A value with a folder part under a key that does not name what the tool reads is a save there: a
+# search's `target`, a branch with a slash, a symbol path read as a path.
+PAID = [
+    ("a search's target file", "mcp__code__search", {"query": "def main", "target": APP}),
+    ("a ref with a slash", "mcp__github__get_file_contents",
+     {"owner": "o", "repo": "r", "path": APP, "ref": "feature/x"}),
+    ("a symbol path and a relative path", "mcp__serena__find_symbol", {"name_path": "Foo/bar", "relative_path": APP}),
+]
+
+
+@pytest.mark.parametrize("name,tin", [r[1:] for r in PAID], ids=[r[0] for r in PAID])
+def test_a_path_shaped_value_under_another_key_reads_as_a_save(tmp_path, name, tin):
+    _check(tmp_path, [OK, tool(name, tin)], "STALE", [], 50)
 
 
 # ---- a read tool's save outside the call's folder but in the folder the check ran in ---------------
