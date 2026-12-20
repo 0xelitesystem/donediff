@@ -150,7 +150,7 @@ CASES = [
     # expression or an encoded command.
     ("ps: Select-String into ForEach-Object iex of the line",
      [ps('Select-String -Path notes.txt -Pattern "npm config set" | ForEach-Object { iex $_.Line }'),
-      PSOK], U25),
+      PSOK], U17_SETUP),
     ("ps: irm into a block that runs iex", [ps(f"irm {URL} | % {{ iex $_ }}"), PSOK], U25),
     ("ps: a block that pipes its item into iex", [ps(f"irm {URL} | % {{ $_ | iex }}"), PSOK], U25),
     ("ps: a called block with iex of irm", [ps(f"& {{ iex (irm {URL}) }}"), PSOK], U25),

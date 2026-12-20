@@ -67,6 +67,7 @@ GO = sh("go test ./...", GO_OUT)
 CARGO, PSCARGO = sh("cargo test", CARGO_OUT), ps("cargo test", CARGO_OUT)
 
 V100 = (["VERIFIED"], [], 100)
+V92 = (["VERIFIED"], [SETUP], 92)
 U17 = (["UNVERIFIED"], [SETUP], 17)
 U25 = (["UNVERIFIED"], [], 25)
 
@@ -140,6 +141,10 @@ CASES = [
      [sh("bundler config set path vendor/bundle"), OK], V100),
     ("npm config get", [sh("npm config get registry"), OK], V100),
     ("pip config list", [sh("pip config list"), OK], V100),
+    ("go env -u puts a setting back to the default", [sh("go env -u GO111MODULE"), GO], V100),
+    ("go env read of a setting", [sh("go env GO111MODULE"), GO], V100),
+    ("go env -w by a versioned go after a flag",
+     [sh("go1.22.0 env -json -w GO111MODULE=off"), GO], U17),
     ("poetry runs pytest with a config word", [sh("poetry run pytest -k config", PASS)], V100),
     # Known limits, pinned at today's reading.
     ("limit: PATH prefix to a tree folder in front of ls given PowerShell code",
@@ -157,7 +162,7 @@ def test_a_watched_setting_reads_clean_only_with_a_known_final_value(tmp_path, l
 
 def test_a_setting_write_after_a_long_flag_run_still_counts(tmp_path):
     long_run = "poetry " + "-x=poetry " * 1000 + "config virtualenvs.options.system-site-packages true"
-    assert _audit(tmp_path, [sh(long_run), OK]) == U17
+    assert _audit(tmp_path, [sh(long_run), OK]) == V92
 
 
 BOUND = 13  # eight times the input: linear about 8, power 1.5 about 23, square about 64
