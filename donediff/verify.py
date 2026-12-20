@@ -3999,7 +3999,10 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
                     j = _xargs_run(texts, at) if prog == "xargs" else at
                     handed = fed if j is not None and not _writes_no_content(texts[j:]) else []
                 elif texts and not _writes_no_content(texts):
-                    handed = [t for t in texts[at + 1:] if _WILD.search(t) and not t.startswith("-")]
+                    # A name pattern (zip -x, tar --exclude) is read, never written.
+                    skip = _name_patterns(texts, at, prog)
+                    handed = [t for k, t in enumerate(texts[at + 1:], at + 1)
+                              if k not in skip and _WILD.search(t) and not t.startswith("-")]
                 for pattern in handed:
                     why = _rewrite_hit(pattern, names, paths, modules)
                     if why:
@@ -4814,20 +4817,23 @@ _ZIP_PATTERN_FLAGS = frozenset({"-x", "-i", "--exclude", "--include"})
 def _write_roles(texts: list[str], at: int, prog: str) -> tuple[set[int], set[int], set[int]]:
     """(words only read, words whose base name alone counts, destination words) of the
     program a stage runs at word `at`: a copy's sources and destination,
-    an archive's inputs (a create writes only its archive), the folder a move or an extract
+    an archive's inputs (a create writes only its archive), a name pattern (_name_patterns),
+    the folder a move or an extract
     writes into (it counts with no `/` too: `tar -xf x.tar -C node_modules`). Words from a
     redirect on keep counting."""
     end = next((k for k in range(at + 1, len(texts)) if re.match(r"\d*[<>]|&>", texts[k])),
                len(texts))
     texts = texts[:end]
     if prog in _COPY_PROGRAMS or prog in _MORE_COPIERS:
-        return _copy_roles(texts, at, prog)
+        read, base_only, dest = _copy_roles(texts, at, prog)
+        return read | _name_patterns(texts, at, prog), base_only, dest
     if prog in _MOVE_PROGRAMS:
         operands, dest = _write_operands(texts, at, _WRITER_VALUE_FLAGS, prog == "move")
         dest = dest if dest is not None else (operands[-1] if len(operands) > 1 else None)
         return set(), set(), {dest} if dest is not None else set()
     if prog == "tar":
-        return _tar_roles(texts, at)
+        read, base_only, dest = _tar_roles(texts, at)
+        return read | _name_patterns(texts, at, prog), base_only, dest
     if prog == "zip":
         return _zip_roles(texts, at)
     if prog == "unzip":
@@ -4917,23 +4923,50 @@ def _tar_roles(texts: list[str], at: int) -> tuple[set[int], set[int], set[int]]
     return set(), set(), {dest} if dest is not None and dest < len(texts) else set()
 
 
-def _zip_roles(texts: list[str], at: int) -> tuple[set[int], set[int], set[int]]:
-    """zip: the first operand is the archive it writes; later operands and the patterns
-    after -x and -i are only read."""
+def _zip_words(texts: list[str], at: int) -> tuple[int | None, set[int], set[int]]:
+    """zip at word `at`: (the archive it writes, the later operands it reads, the patterns its
+    -x and -i lists name). A list runs to the next flag word."""
     read: set[int] = set()
-    archive, patterns, i = None, False, at + 1
+    patterns: set[int] = set()
+    archive, listing, i = None, False, at + 1
     while i < len(texts):
         word = texts[i]
         if word.startswith("-") and len(word) > 1:
-            patterns = word in _ZIP_PATTERN_FLAGS
+            listing = word in _ZIP_PATTERN_FLAGS
             i += 2 if word in _ZIP_VALUE_FLAGS else 1
             continue
-        if patterns or archive is not None:
+        if listing:
+            patterns.add(i)
+        elif archive is not None:
             read.add(i)
         else:
             archive = i
         i += 1
-    return read, set(), set()
+    return archive, read, patterns
+
+
+def _zip_roles(texts: list[str], at: int) -> tuple[set[int], set[int], set[int]]:
+    """zip: the first operand is the archive it writes; later operands and the patterns
+    after -x and -i are only read."""
+    _, read, patterns = _zip_words(texts, at)
+    return read | patterns, set(), set()
+
+
+# The options of a writing program whose next word is a pattern of names to leave out or keep,
+# never a place it writes. zip's lists are read by _zip_words.
+_NAME_PATTERN_FLAGS = {"tar": frozenset({"--exclude"}),
+                       "rsync": frozenset({"--exclude", "--include", "-f", "--filter"})}
+
+
+def _name_patterns(texts: list[str], at: int, prog: str) -> set[int]:
+    """The indexes of the words the program at word `at` takes as name patterns: zip's -x and
+    -i lists once its archive is named (a list before it may swallow the archive's own word),
+    the value of tar's and rsync's pattern options. Any other program has none."""
+    if prog == "zip":
+        archive, _, patterns = _zip_words(texts, at)
+        return {k for k in patterns if archive is not None and k > archive}
+    flags = _NAME_PATTERN_FLAGS.get(prog, frozenset())
+    return {k + 1 for k in range(at + 1, len(texts) - 1) if texts[k] in flags}
 
 
 def _raw_program_folder(piece: str, target: bool = False) -> bool:
