@@ -15,6 +15,7 @@ check (a command it cannot read counts as no evidence and no signal).
 from __future__ import annotations
 
 import bisect
+import functools
 import os
 import re
 import stat
@@ -183,6 +184,21 @@ class Statement:
 
 def split_statements(command: str, shell: str | None = None, *,
                      keep_text: bool = False) -> list[Statement]:
+    """Split a command into statements (see _split_statements). The same command is
+    split by many readers, so the split is kept per (command, shell, keep_text); each
+    caller gets its own copies, so no caller can change what another one reads."""
+    return [Statement(list(s.stages), s.op, s.start, s.end, list(s.marks))
+            for s in _split_statements_kept(command, shell, keep_text)]
+
+
+@functools.lru_cache(maxsize=256)
+def _split_statements_kept(command: str, shell: str | None,
+                           keep_text: bool) -> tuple[Statement, ...]:
+    return tuple(_split_statements(command, shell, keep_text=keep_text))
+
+
+def _split_statements(command: str, shell: str | None = None, *,
+                      keep_text: bool = False) -> list[Statement]:
     """Split at top-level &&, ||, ;, &, newline and |, in one pass.
 
     `shell` is the shell the command runs in ("powershell", "bash", None when not
