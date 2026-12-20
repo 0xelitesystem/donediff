@@ -3680,8 +3680,9 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
     if not raw:
         return False
     texts = [_read_word(w, ps)[0] for w in raw]
-    feed = _redirect_input(raw, texts, ps, heredoc) or piped
-    if not ps:  # the redirect words are read above; the program is found without them
+    redirects = "<" in stage  # read only where a redirect may stand: a long stage stays linear
+    feed = redirects and _redirect_input(raw, texts, ps, heredoc) or piped
+    if redirects and not ps:  # read above: the program is found without the redirect words
         cut = _input_redirects(texts)
         raw = [w for i, w in enumerate(raw) if i not in cut]
         texts = [t for i, t in enumerate(texts) if i not in cut]
