@@ -823,7 +823,7 @@ class Timeline:
                 return f"a function or alias named `{name}` was defined in an earlier call"
             runs, saved = _fetched_run(earlier.command, earlier.run_shell, fetched)
             if runs:
-                return "an earlier call runs code it cannot read"
+                return "an earlier call runs code donediff cannot read"
             fetched |= saved
             if own and earlier.cwd == run.cwd \
                     and (_own_file_modes(earlier.command, earlier.run_shell) or {""}) <= paths:
@@ -2713,7 +2713,7 @@ def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
             return why
         package = _package_name(base.lower())  # a package file fed to an installer
         if package and package in names:
-            return ("an earlier call installs a package named like the program the check starts "
+            return ("an earlier call writes or installs a package file named like the program the check starts "
                     f"({package})")
     return None
 
@@ -3075,7 +3075,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     # The safe set: a program off the data set handed text that is not a literal, or a file a
     # download saved, is code the reader cannot read, whatever wrapper or door hands it on.
     if _UNREAD_CODE in bases or _unread_text(command, shell) or _fetched_run(command, shell)[0]:
-        return "an earlier call runs code it cannot read"
+        return "an earlier call runs code donediff cannot read"
     if _RUN_TIME_PATH in bases:
         return "an earlier call's code writes a file it names at run time"
     if folder:

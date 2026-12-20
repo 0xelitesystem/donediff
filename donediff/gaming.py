@@ -946,7 +946,7 @@ def _git_option_program(command: str, shell: str | None) -> str | None:
             ran = next((v for v in _git_run_values(sub, words[at + 1:]) if not _INERT_PROGRAM.fullmatch(v.strip())),
                        None)
             if ran is not None:
-                return f"a program a git option names was run ({_quote(ran)})"
+                return f"a program a git option names may have run ({_quote(ran)})"
     return None
 
 
