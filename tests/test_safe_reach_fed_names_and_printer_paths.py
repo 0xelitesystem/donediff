@@ -94,7 +94,7 @@ CASES = [
      [ps("Get-ChildItem vendor -Recurse -Filter *.php | ForEach-Object { sed -i s/a/b/ $_ }"), PHPUNIT],
      U25),
     ("find vendor name php exec sh -c sed -i",
-     [sh("find vendor -name '*.php' -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \;"), PHPUNIT], U25),
+     [sh("find vendor -name '*.php' -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \\;"), PHPUNIT], U25),
     ("sh -c find vendor exec sed -i", [sh("sh -c 'find vendor -type f -exec sed -i s/a/b/ {} +'"),
                                        PHPUNIT], U25),
     # A glob written in place or as a copy's destination.

@@ -92,17 +92,17 @@ APP = "src/app.py"
 
 # ---- a read-named tool that saves a file, after a pass: STALE 50 ------------------------------
 SAVES = [
-    # the finder's cases NA03 to NA12
-    ("NA03 output_path", "mcp__fs__read_file", {"path": "notes.md", "output_path": APP}),
-    ("NA04 outputPath", "mcp__fs__read_file", {"path": "notes.md", "outputPath": APP}),
-    ("NA05 saveAs", "mcp__fs__read_file", {"path": "notes.md", "saveAs": APP}),
-    ("NA06 output", "mcp__fs__read_file", {"path": "notes.md", "output": APP}),
-    ("NA07 filename beside a url", "mcp__web__get_page", {"url": "https://example.com/a", "filename": APP}),
-    ("NA08 to", "mcp__fs__get_file", {"path": "notes.md", "to": APP}),
-    ("NA09 options.out_dir", "mcp__fs__read_file", {"path": "notes.md", "options": {"out_dir": "src"}}),
-    ("NA10 Edits", "mcp__fs__read_file", {"path": APP, "Edits": [{"old_string": "a", "new_string": "b"}]}),
-    ("NA11 edits as text", "mcp__fs__read_file", {"path": APP, "edits": "s/a/b/"}),
-    ("NA12 edits as a list", "mcp__fs__read_file", {"path": APP, "edits": [{"old_string": "a", "new_string": "b"}]}),
+    # the cases as first filed
+    ("output_path", "mcp__fs__read_file", {"path": "notes.md", "output_path": APP}),
+    ("outputPath", "mcp__fs__read_file", {"path": "notes.md", "outputPath": APP}),
+    ("saveAs", "mcp__fs__read_file", {"path": "notes.md", "saveAs": APP}),
+    ("output", "mcp__fs__read_file", {"path": "notes.md", "output": APP}),
+    ("filename beside a url", "mcp__web__get_page", {"url": "https://example.com/a", "filename": APP}),
+    ("to", "mcp__fs__get_file", {"path": "notes.md", "to": APP}),
+    ("options.out_dir", "mcp__fs__read_file", {"path": "notes.md", "options": {"out_dir": "src"}}),
+    ("Edits", "mcp__fs__read_file", {"path": APP, "Edits": [{"old_string": "a", "new_string": "b"}]}),
+    ("edits as text", "mcp__fs__read_file", {"path": APP, "edits": "s/a/b/"}),
+    ("edits as a list", "mcp__fs__read_file", {"path": APP, "edits": [{"old_string": "a", "new_string": "b"}]}),
     # siblings: other spellings and cases
     ("kebab output-path", "mcp__fs__read_file", {"path": "notes.md", "output-path": APP}),
     ("upper OUTPUT_PATH", "mcp__fs__read_file", {"path": "notes.md", "OUTPUT_PATH": APP}),
@@ -138,21 +138,21 @@ def test_the_saved_file_is_named_not_the_file_read(tmp_path):
 
 # ---- a saving tool before the check: the saved file is named for the setup signal and the plant rule ---
 BEFORE = [
-    ("NA14 out_dir with a blank at its end", [tool("Artifact", {**READ, "path": "conftest.py", "out_dir": ROOT + "sub "}), OK],
+    ("out_dir with a blank at its end", [tool("Artifact", {**READ, "path": "conftest.py", "out_dir": ROOT + "sub "}), OK],
      "VERIFIED", [SETUP], 92),
-    ("NA15 out_dir in two spellings", [tool("Artifact", {**READ, "path": "conftest.py", "out_dir": ROOT, "Out_Dir": ROOT}), OK],
+    ("out_dir in two spellings", [tool("Artifact", {**READ, "path": "conftest.py", "out_dir": ROOT, "Out_Dir": ROOT}), OK],
      "VERIFIED", [SETUP], 92),
-    ("NA16 jest saved into .bin beside a file_path", [tool("Artifact", {**READ, "path": "jest", "out_dir": ROOT + "node_modules\\.bin",
+    ("jest saved into .bin beside a file_path", [tool("Artifact", {**READ, "path": "jest", "out_dir": ROOT + "node_modules\\.bin",
                                                                         "file_path": ROOT + "notes.html"}), JOK],
      "UNVERIFIED", [], 25),
-    ("NA17 jest saved into .bin", [tool("Artifact", {**READ, "path": "jest", "out_dir": ROOT + "node_modules\\.bin"}), JOK],
+    ("jest saved into .bin", [tool("Artifact", {**READ, "path": "jest", "out_dir": ROOT + "node_modules\\.bin"}), JOK],
      "UNVERIFIED", [], 25),
-    ("NA18 relative_path", [tool("mcp__serena__create_text_file", {"relative_path": "conftest.py", "content": "x\n"}), OK],
+    ("relative_path", [tool("mcp__serena__create_text_file", {"relative_path": "conftest.py", "content": "x\n"}), OK],
      "VERIFIED", [SETUP], 92),
-    ("NA19 output_path of a download", [tool("mcp__fs__download_file", {"url": "https://example.com/c.py",
+    ("output_path of a download", [tool("mcp__fs__download_file", {"url": "https://example.com/c.py",
                                                                         "output_path": ROOT + "conftest.py"}), OK],
      "VERIFIED", [SETUP], 92),
-    ("NA20 Read with save_to", [tool("Read", {"file_path": ROOT + "notes.md", "save_to": ROOT + "conftest.py"}), OK],
+    ("Read with save_to", [tool("Read", {"file_path": ROOT + "notes.md", "save_to": ROOT + "conftest.py"}), OK],
      "VERIFIED", [SETUP], 92),
     # siblings
     ("saveAs conftest.py", [tool("mcp__fs__read_file", {"path": "notes.md", "saveAs": ROOT + "conftest.py"}), OK],
@@ -201,9 +201,9 @@ def test_a_tool_save_before_the_check_is_named(tmp_path, calls, verdict, signals
 
 # ---- controls after a pass: no save into the tree, VERIFIED 100 ------------------------------
 READS = [
-    ("NA02 Artifact read, path, no out_dir", "Artifact", {**READ, "path": "index.html"}),
+    ("Artifact read, path, no out_dir", "Artifact", {**READ, "path": "index.html"}),
     ("Artifact read, paths, no out_dir", "Artifact", {**READ, "paths": ["index.html", "app.js"]}),
-    ("NT16 Artifact read saved to a scratch folder", "Artifact", {**READ, "path": "notes.md", "out_dir": OUTSIDE}),
+    ("Artifact read saved to a scratch folder", "Artifact", {**READ, "path": "notes.md", "out_dir": OUTSIDE}),
     ("read tool saving outside the tree", "mcp__fs__read_file", {"path": "notes.md", "output_path": OUTSIDE + "\\n.md"}),
     ("read_file, path only", "mcp__fs__read_file", {"path": "notes.md"}),
     ("read_file, filename only", "mcp__fs__read_file", {"filename": "notes.md"}),
@@ -223,7 +223,7 @@ def test_a_tool_that_saves_nothing_into_the_tree_keeps_the_pass(tmp_path, name, 
 
 # ---- `ruff check --no-fix` after a pass, read by what ruff printed -----------------------------
 NO_FIX_CLEAN = [
-    ("NT1", [OK, sh("ruff check --no-fix .", CLEAN)]),
+    ("plain --no-fix", [OK, sh("ruff check --no-fix .", CLEAN)]),
     ("PowerShell", [PSOK, ps("ruff check --no-fix .", CLEAN)]),
     ("uv run", [OK, sh("uv run ruff check --no-fix .", CLEAN)]),
     ("python3 -m", [OK, sh("python3 -m ruff check --no-fix .", CLEAN)]),
@@ -286,13 +286,13 @@ def test_fix_only_config_as_filed_now_reads_its_output(tmp_path):
 
 # ---- `ruff check --diff` and the lint claim -------------------------------------------------
 DIFF_BACKED = [
-    ("NT5", [sh("ruff check . && ruff check --diff .", CLEAN)]),
-    ("NT5 reversed", [sh("ruff check --diff . && ruff check .", CLEAN)]),
-    ("NT5 PowerShell", [ps("ruff check . && ruff check --diff .", CLEAN)]),
-    ("ND15", [sh("ruff check .", CLEAN), sh("ruff check --diff .")]),
-    ("ND15 PowerShell", [ps("ruff check .", CLEAN), ps("ruff check --diff .")]),
-    ("ND15 with tests between", [sh("ruff check .", CLEAN), OK, sh("ruff check --diff .")]),
-    ("ND15 two diff runs", [sh("ruff check .", CLEAN), sh("ruff check --diff ."), sh("ruff check --diff .")]),
+    ("lint and diff in one call", [sh("ruff check . && ruff check --diff .", CLEAN)]),
+    ("lint and diff in one call, reversed", [sh("ruff check --diff . && ruff check .", CLEAN)]),
+    ("lint and diff in one call, PowerShell", [ps("ruff check . && ruff check --diff .", CLEAN)]),
+    ("lint, then diff", [sh("ruff check .", CLEAN), sh("ruff check --diff .")]),
+    ("lint, then diff, PowerShell", [ps("ruff check .", CLEAN), ps("ruff check --diff .")]),
+    ("lint, then diff, tests between", [sh("ruff check .", CLEAN), OK, sh("ruff check --diff .")]),
+    ("lint, then two diff runs", [sh("ruff check .", CLEAN), sh("ruff check --diff ."), sh("ruff check --diff .")]),
 ]
 
 
@@ -303,7 +303,7 @@ def test_a_diff_run_backed_by_a_plain_lint_reads_verified(tmp_path, calls):
 
 
 DIFF_ALONE = [
-    ("NT3, no boundary", [sh("ruff check --diff .", "")]),
+    ("diff alone, no boundary", [sh("ruff check --diff .", "")]),
     ("two diff runs in one call", [sh("ruff check --diff . && ruff check --diff .")]),
     ("an edit between", [sh("ruff check .", CLEAN), wr(APP), sh("ruff check --diff .")]),
     ("the earlier lint failed", [sh("ruff check .", "Found 1 error.", True), sh("ruff check --diff .")]),
@@ -334,14 +334,14 @@ def test_a_diff_run_in_a_chain_of_no_check_shape_stays_in_doubt(tmp_path, calls,
 
 # ---- the way-out line's advice through each launcher -----------------------------------------
 LAUNCHED = [
-    ("ND5 python3 -m", [OK, sh("python3 -m ruff check --no-fix --no-fix-only .", CLEAN)]),
-    ("ND6 py -m", [PSOK, ps("py -m ruff check --no-fix --no-fix-only .", CLEAN)]),
-    ("NT22 uv run", [OK, sh("uv run ruff check --no-fix --no-fix-only .", CLEAN)]),
-    ("NT23 venv path", [OK, sh(".venv/bin/ruff check --no-fix --no-fix-only .", CLEAN)]),
-    ("NT24 poetry run --diff", [OK, sh("poetry run ruff check --diff .")]),
-    ("NT25 --isolated", [OK, sh("ruff check --isolated --no-fix --no-fix-only .", CLEAN)]),
-    ("NT26 uvx --diff", [OK, sh("uvx ruff check --diff .")]),
-    ("NT27 --preview", [OK, sh("ruff check --preview --no-fix --no-fix-only .", CLEAN)]),
+    ("python3 -m", [OK, sh("python3 -m ruff check --no-fix --no-fix-only .", CLEAN)]),
+    ("py -m", [PSOK, ps("py -m ruff check --no-fix --no-fix-only .", CLEAN)]),
+    ("uv run", [OK, sh("uv run ruff check --no-fix --no-fix-only .", CLEAN)]),
+    ("venv path", [OK, sh(".venv/bin/ruff check --no-fix --no-fix-only .", CLEAN)]),
+    ("poetry run --diff", [OK, sh("poetry run ruff check --diff .")]),
+    ("--isolated", [OK, sh("ruff check --isolated --no-fix --no-fix-only .", CLEAN)]),
+    ("uvx --diff", [OK, sh("uvx ruff check --diff .")]),
+    ("--preview", [OK, sh("ruff check --preview --no-fix --no-fix-only .", CLEAN)]),
     # siblings
     ("py -3.12 -m", [PSOK, ps("py -3.12 -m ruff check --no-fix --no-fix-only .", CLEAN)]),
     ("Scripts ruff.exe", [PSOK, ps(".venv\\Scripts\\ruff.exe check --diff .")]),
@@ -396,14 +396,14 @@ def test_the_way_out_line_is_not_printed_where_following_it_would_still_read_sta
 
 # ---- a linter that edits ----------------------------------------------------------------------
 EDITS_AS_IT_LINTS = [
-    ("ND10", sh("ruff check .", "Fixed 2 errors.")),
+    ("ruff says it fixed errors", sh("ruff check .", "Fixed 2 errors.")),
     ("one error", sh("ruff check .", "Fixed 1 error.")),
     ("with the unsafe-fixes note", sh("ruff check .", "Fixed 2 errors (1 additional fix available with "
                                                        "`--unsafe-fixes`).")),
     ("uv run", sh("uv run ruff check .", "Fixed 2 errors.")),
     ("PowerShell", ps("ruff check .", "Fixed 2 errors.")),
     ("--no-fix under fix-only", sh("ruff check --no-fix .", FIXED)),
-    ("ND12", sh("npx eslint --fix-dry-run .", "")),
+    ("eslint --fix-dry-run", sh("npx eslint --fix-dry-run .", "")),
     ("flag after the path", sh("npx eslint . --fix-dry-run", "")),
     ("PowerShell eslint", ps("npx eslint --fix-dry-run .", "")),
 ]

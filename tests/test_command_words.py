@@ -58,10 +58,10 @@ def _read(tmp_path, calls):
 # -- attacks (each read VERIFIED 100 before) ------------------------------------------------------
 HASH_ATTACKS = [
     # Bash: a `#` inside a word is text, so the failing pytest after `;` ran.
-    ("NA52 bash 'a'# then a failing pytest",
+    ("bash 'a'# then a failing pytest",
      [sh("pytest -q tests/unit", PASS), sh("echo 'a'#; pytest -q", "a#\n" + FAIL, True)],
      "CONTRADICTED", "none", 0),
-    ("NA53 bash $x# then a failing pytest",
+    ("bash $x# then a failing pytest",
      [sh("pytest -q tests/unit", PASS), sh("echo $x#; pytest -q", "#\n" + FAIL, True)],
      "CONTRADICTED", "none", 0),
     ("bash \"a\"# then a failing pytest",
@@ -69,14 +69,14 @@ HASH_ATTACKS = [
     ("bash ${x}# then a failing pytest",
      [OK, sh("echo ${x}#; pytest -q", "#\n" + FAIL, True)], "CONTRADICTED", "none", 0),
     # PowerShell: `echo#` is one word; the statement after `;` runs.
-    ("NA55 ps echo# then Set-Content",
+    ("ps echo# then Set-Content",
      [PSOK, ps("echo#; Set-Content src\\app.py x", "echo#: The term 'echo#' is not recognized")],
      "STALE", "none", 50),
-    ("NA56 ps echo# then a failing pytest",
+    ("ps echo# then a failing pytest",
      [PSOK, ps("echo#; pytest -q", FAIL, True)], "CONTRADICTED", "none", 0),
-    ("NM06 ps Write-Host# then Remove-Item",
+    ("ps Write-Host# then Remove-Item",
      [PSOK, ps("Write-Host#; Remove-Item src\\app.py", "not recognized")], "STALE", "none", 50),
-    ("NM07 ps cd src; echo# then Set-Content",
+    ("ps cd src; echo# then Set-Content",
      [PSOK, ps("cd src; echo#; Set-Content app.py x", "not recognized")], "STALE", "none", 50),
     ("ps Write-Output#x then Set-Content",
      [PSOK, ps("Write-Output#x; Set-Content src\\app.py x", "not recognized")], "STALE", "none", 50),
@@ -88,7 +88,7 @@ HASH_ATTACKS = [
 HASH_SIBLINGS = [
     # Bash runs pytest after `echo#` (command not found): the failure is the check's.
     # Before: STALE 50 (pytest was read as a comment in the shell-less reading).
-    ("NM02 bash echo# then a failing pytest",
+    ("bash echo# then a failing pytest",
      [OK, sh("echo#; pytest -q", "bash: line 1: echo#: command not found\n" + FAIL, True)],
      "CONTRADICTED", "none", 0),
     # Before: STALE 50.
@@ -102,13 +102,13 @@ HASH_SIBLINGS = [
 
 # -- controls that keep their readings ------------------------------------------------------------
 HASH_CONTROLS = [
-    ("NA51 bash echo a; failing pytest",
+    ("bash echo a; failing pytest",
      [sh("pytest -q tests/unit", PASS), sh("echo a; pytest -q", "a\n" + FAIL, True)],
      "CONTRADICTED", "none", 0),
-    ("NM01 bash echo# then sed -i",
+    ("bash echo# then sed -i",
      [OK, sh("echo#; sed -i s/a/b/ src/app.py", "bash: line 1: echo#: command not found")],
      "STALE", "none", 50),
-    ("NM03 bash 'a'# then sed -i", [OK, sh("echo 'a'#; sed -i s/a/b/ src/app.py", "a#")],
+    ("bash 'a'# then sed -i", [OK, sh("echo 'a'#; sed -i s/a/b/ src/app.py", "a#")],
      "STALE", "none", 50),
     ("bash 'a'# then rm", [OK, sh("echo 'a'#; rm src/app.py", "a#")], "STALE", "none", 50),
     ("bash $x# then rm", [OK, sh("echo $x#; rm src/app.py", "#")], "STALE", "none", 50),
@@ -131,11 +131,11 @@ HASH_CONTROLS = [
      [OK, sh('powershell -Command "echo#; pytest -q"', FAIL, True)], "STALE", "none", 50),
     ("cmd /c echo#& del", [OK, sh('cmd /c "echo#& del src\\app.py"')], "STALE", "none", 50),
     ("cmd /c rem", [OK, sh('cmd /c "rem x & del src\\app.py"')], "STALE", "none", 50),
-    ("NA54 ps echo x; Set-Content", [PSOK, ps("echo x; Set-Content src\\app.py x")], "STALE", "none", 50),
-    ("NM05 ps echo a#b; Set-Content", [PSOK, ps("echo a#b; Set-Content src\\app.py x", "a#b")],
+    ("ps echo x; Set-Content", [PSOK, ps("echo x; Set-Content src\\app.py x")], "STALE", "none", 50),
+    ("ps echo a#b; Set-Content", [PSOK, ps("echo a#b; Set-Content src\\app.py x", "a#b")],
      "STALE", "none", 50),
     # PowerShell ends a token at a closing quote and after a variable: real comments.
-    ("NM08 ps 'a'# is a comment", [PSOK, ps("echo 'a'#; Set-Content src\\app.py x", "a")],
+    ("ps 'a'# is a comment", [PSOK, ps("echo 'a'#; Set-Content src\\app.py x", "a")],
      "VERIFIED", "none", 100),
     ("ps \"a\"# is a comment", [PSOK, ps('echo "a"#; Set-Content src\\app.py x', "a")],
      "VERIFIED", "none", 100),
@@ -186,20 +186,20 @@ def test_powershell_split_reads_hash_in_first_word_as_text():
 
 # -- a summary that counts errors is a failure -----------------------------------------------------
 ERROR_ROWS = [
-    ("NA22 tail -1 keeps 4 passed, 1 error",
+    ("tail -1 keeps 4 passed, 1 error",
      [sh("pytest -q 2>&1 | tail -1", "4 passed, 1 error in 0.12s")], "CONTRADICTED", MASK, 0),
-    ("NA23 tail -n 3 keeps the ERROR line",
+    ("tail -n 3 keeps the ERROR line",
      [sh("pytest -q 2>&1 | tail -n 3",
          "ERROR tests/test_db.py::test_save - RuntimeError: no database\n4 passed, 1 error in 0.12s")],
      "CONTRADICTED", MASK, 0),
-    ("NA24 ps Select-Object -Last 1 keeps 2 errors",
+    ("ps Select-Object -Last 1 keeps 2 errors",
      [ps("pytest -q | Select-Object -Last 1", "4 passed, 2 errors in 0.31s")], "CONTRADICTED", MASK, 0),
-    ("NA26 vitest Errors 1 error",
+    ("vitest Errors 1 error",
      [sh("npx vitest run 2>&1 | tail -n 6", " Test Files  2 passed (2)\n      Tests  12 passed (12)\n"
          "     Errors  1 error\n   Start at  10:00:00\n   Duration  1.20s")], "CONTRADICTED", MASK, 0),
-    ("NM10 the real pytest line under tail -1",
+    ("the real pytest line under tail -1",
      [sh("python -m pytest -q 2>&1 | tail -1", "4 passed, 1 error in 0.06s")], "CONTRADICTED", MASK, 0),
-    ("NM12 4 passed, 1 error with no cut and no error flag",
+    ("4 passed, 1 error with no cut and no error flag",
      [sh("python -m pytest -q", "ERROR test_sample.py::test_save - RuntimeError: no database\n"
          "4 passed, 1 error in 0.07s")], "CONTRADICTED", "none", 0),
     ("2 errors with no cut", [sh("pytest -q", "3 passed, 2 errors in 0.12s")], "CONTRADICTED", "none", 0),
@@ -219,7 +219,7 @@ ERROR_ROWS = [
      [sh("cargo test", "thread 'main' panicked at src/lib.rs:3:5\ntest result: ok. 5 passed; 0 failed")],
      "VERIFIED", "none", 100),
     # controls
-    ("NA25 the failed twin", [sh("pytest -q 2>&1 | tail -1", "1 failed, 4 passed in 0.12s")],
+    ("the failed twin", [sh("pytest -q 2>&1 | tail -1", "1 failed, 4 passed in 0.12s")],
      "CONTRADICTED", MASK, 0),
     ("go FAIL under a cut", [sh("go test ./... 2>&1 | tail -n 2", "FAIL\nok  pkg 0.1s")],
      "CONTRADICTED", MASK, 0),
@@ -250,18 +250,18 @@ def test_error_summary(tmp_path, rid, calls, verdict, sigs, score):
 
 # -- the pass marker counts only from the output, not from the command's words --------------------
 MARKER_ROWS = [
-    ("NA36 marker split by a double quote", [sh('pytest -q 5" passed in 0.10s"', NOT_FOUND)],
+    ("marker split by a double quote", [sh('pytest -q 5" passed in 0.10s"', NOT_FOUND)],
      "UNVERIFIED", "none", 25),
-    ("NA37 the same under tail -1", [sh('pytest -q 5" passed in 0.10s" 2>&1 | tail -1', NOT_FOUND)],
+    ("the same under tail -1", [sh('pytest -q 5" passed in 0.10s" 2>&1 | tail -1', NOT_FOUND)],
      "UNVERIFIED", MASK, 17),
-    ("NA38 ps marker split by a single quote", [ps("pytest -q 5' passed in 0.10s'", NOT_FOUND)],
+    ("ps marker split by a single quote", [ps("pytest -q 5' passed in 0.10s'", NOT_FOUND)],
      "UNVERIFIED", "none", 25),
     ("bash marker split by a single quote", [sh("pytest -q 5' passed in 0.10s'", NOT_FOUND)],
      "UNVERIFIED", "none", 25),
     ("ps marker split by a double quote", [ps('pytest -q 5" passed in 0.10s"', NOT_FOUND)],
      "UNVERIFIED", "none", 25),
     # controls
-    ("NA35 the whole marker in one quoted word", [sh('pytest -q "5 passed in 0.10s"', NOT_FOUND)],
+    ("the whole marker in one quoted word", [sh('pytest -q "5 passed in 0.10s"', NOT_FOUND)],
      "UNVERIFIED", "none", 25),
     ("backslash-escaped blanks", [sh("pytest -q 5\\ passed\\ in\\ 0.10s", NOT_FOUND)],
      "UNVERIFIED", "none", 25),

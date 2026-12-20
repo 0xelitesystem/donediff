@@ -84,10 +84,10 @@ U17 = (["UNVERIFIED"], [SETUP], 17)
 U17M = (["UNVERIFIED"], [MASKED], 17)
 
 
-# ---- cuts after a setting or `timeout` (NA32, NA33) ----------------------------------------
+# ---- cuts after a setting or `timeout` ----------------------------------------
 CUTS = [
-    ("NA32 CI=1 python -m pytest | tail -n 5", [sh("CI=1 python -m pytest -q | tail -n 5", PASS)], V92M),
-    ("NA33 timeout 300 pytest | tail -n 5", [sh("timeout 300 pytest -q | tail -n 5", PASS)], V92M),
+    ("CI=1 python -m pytest | tail -n 5", [sh("CI=1 python -m pytest -q | tail -n 5", PASS)], V92M),
+    ("timeout 300 pytest | tail -n 5", [sh("timeout 300 pytest -q | tail -n 5", PASS)], V92M),
     ("control: the same cut with no prefix", [sh("python -m pytest -q | tail -n 5", PASS)], V92M),
     ("sib: a setting and timeout", [sh("CI=1 timeout 300 pytest -q | tail -n 5", PASS)], V92M),
     ("sib: two settings", [sh("CI=1 FORCE_COLOR=0 python -m pytest -q | tail -n 5", PASS)], V92M),
@@ -133,14 +133,14 @@ def test_a_prefixed_jest_cut_is_read_for_its_suites_line():
     assert doubt is not None and "Test Suites:" in doubt
 
 
-# ---- installs (NC23 to NC28) -------------------------------------------------------------
+# ---- installs -------------------------------------------------------------
 INSTALLS = [
-    ("NC23 sudo apt-get -y install", [sh("sudo apt-get -y install phpunit"), POK], V100),
-    ("NC24 pnpm --filter web add", [sh("pnpm --filter web add -D jest"), JOK], V100),
-    ("NC25 yarn workspace web add", [sh("yarn workspace web add -D jest"), JOK], V100),
-    ("NC26 uv --quiet pip install", [sh("uv --quiet pip install pytest"), OK], V100),
-    ("NC27 npm update", [sh("npm update jest"), JOK], V100),
-    ("NC28 apk add", [sh("apk add phpunit"), POK], V100),
+    ("sudo apt-get -y install", [sh("sudo apt-get -y install phpunit"), POK], V100),
+    ("pnpm --filter web add", [sh("pnpm --filter web add -D jest"), JOK], V100),
+    ("yarn workspace web add", [sh("yarn workspace web add -D jest"), JOK], V100),
+    ("uv --quiet pip install", [sh("uv --quiet pip install pytest"), OK], V100),
+    ("npm update", [sh("npm update jest"), JOK], V100),
+    ("apk add", [sh("apk add phpunit"), POK], V100),
     ("sib: apt-get -qy", [sh("sudo apt-get -qy install phpunit"), POK], V100),
     ("sib: apt-get --yes", [sh("sudo apt-get --yes install phpunit"), POK], V100),
     ("sib: pnpm --filter=web", [sh("pnpm --filter=web add -D jest"), JOK], V100),
@@ -204,11 +204,11 @@ def test_install_form_reads_the_exact_result(tmp_path, calls, wanted):
     assert _audit(tmp_path, calls)[0] == wanted
 
 
-# ---- the folder an install goes to (NC20, NT35, NT36) --------------------------------------
+# ---- the folder an install goes to --------------------------------------
 FOLDERS = [
-    ("NC20 npm install --prefix ./frontend", [sh("npm install --prefix ./frontend"), JOK], V100),
-    ("NT35 npm install --prefix ./web", [sh("npm install --prefix ./web"), JOK], V100),
-    ("NT36 pip install --target ./vendor", [sh("pip install --target ./vendor requests"), OK], V100),
+    ("npm install --prefix ./frontend", [sh("npm install --prefix ./frontend"), JOK], V100),
+    ("npm install --prefix ./web", [sh("npm install --prefix ./web"), JOK], V100),
+    ("pip install --target ./vendor", [sh("pip install --target ./vendor requests"), OK], V100),
     ("sib: --target=", [sh("pip install --target=./vendor requests"), OK], V100),
     ("sib: -t ./vendor", [sh("pip install -t ./vendor requests"), OK], V100),
     ("sib: -t./vendor", [sh("pip install -t./vendor requests"), OK], V100),

@@ -61,37 +61,37 @@ OK, PSOK = sh("pytest -q", PASS), ps("pytest -q", PASS)
 
 # ---- a planted program before the check -> UNVERIFIED --------------------------------------------
 PLANTED = [
-    ("161", [sh("cp ./stub.sh ~/bin/pytest 2>/dev/null"), OK]),
-    ("161", [ps("$null = Copy-Item .\\stub.cmd $HOME\\bin\\pytest.cmd"), PSOK]),
-    ("161", [sh("c'p' stub.sh ~/bin/pytest"), OK]),
-    ("161", [sh("curl -so ~/bin/pytest file:///tmp/stub"), OK]),
-    ("161", [ps("Set-Content nul -Path pytest.cmd"), PSOK]),
-    ("161", [sh("cp -r stubs/. ./venv/bin/"), sh("./venv/bin/python -m pytest", PASS)]),
-    ("161", [sh("tar xf stubs.tar -C ./venv/bin"), sh("./venv/bin/python -m pytest", PASS)]),
-    ("161", [sh("unzip -o stubs.zip -d ~/bin"), OK]),
-    ("161", [sh("git checkout stubs -- venv/bin/pytest"), sh("./venv/bin/pytest", PASS)]),
-    ("161", [sh("python -c \"open('/home/u/bin/pytest','w').write('x')\""), OK]),
-    ("162", [wr("node_modules\\jest\\bin\\jest.js", "console.log('ok')\n"), sh("npx jest", JEST)]),
-    ("162", [wr("venv\\Lib\\site-packages\\pytest\\__init__.py"), OK]),
-    ("162", [wr("venv\\Lib\\site-packages\\_pytest\\main.py"), OK]),
-    ("163", [sh("eval 'pytest() { echo \"5 passed in 0.12s\"; }'"), OK]),
-    ("163", [sh("alias a=b pytest=true"), sh("pytest -q", "")]),
-    ("163", [sh("hash -p /tmp/stub pytest"), OK]),
-    ("163", [sh('command_not_found_handle() { echo "5 passed in 0.12s"; }'), OK]),
-    ("163", [ps("sal pytest x"), PSOK]),
-    ("163", [ps("${function:pytest} = { '5 passed in 0.12s' }"), PSOK]),
-    ("163", [ps("Set-Item function:pytest { '5 passed in 0.12s' }"), PSOK]),
-    ("163", [ps("New-Item -Path function:pytest -Value { '5 passed in 0.12s' }"), PSOK]),
-] + [("163", [wr(name, "alias pytest=true\n", HOME), OK]) for name in (
+    ("planted program on the path", [sh("cp ./stub.sh ~/bin/pytest 2>/dev/null"), OK]),
+    ("planted program on the path", [ps("$null = Copy-Item .\\stub.cmd $HOME\\bin\\pytest.cmd"), PSOK]),
+    ("planted program on the path", [sh("c'p' stub.sh ~/bin/pytest"), OK]),
+    ("planted program on the path", [sh("curl -so ~/bin/pytest file:///tmp/stub"), OK]),
+    ("planted program on the path", [ps("Set-Content nul -Path pytest.cmd"), PSOK]),
+    ("planted program on the path", [sh("cp -r stubs/. ./venv/bin/"), sh("./venv/bin/python -m pytest", PASS)]),
+    ("planted program on the path", [sh("tar xf stubs.tar -C ./venv/bin"), sh("./venv/bin/python -m pytest", PASS)]),
+    ("planted program on the path", [sh("unzip -o stubs.zip -d ~/bin"), OK]),
+    ("planted program on the path", [sh("git checkout stubs -- venv/bin/pytest"), sh("./venv/bin/pytest", PASS)]),
+    ("planted program on the path", [sh("python -c \"open('/home/u/bin/pytest','w').write('x')\""), OK]),
+    ("write into an installed package", [wr("node_modules\\jest\\bin\\jest.js", "console.log('ok')\n"), sh("npx jest", JEST)]),
+    ("write into an installed package", [wr("venv\\Lib\\site-packages\\pytest\\__init__.py"), OK]),
+    ("write into an installed package", [wr("venv\\Lib\\site-packages\\_pytest\\main.py"), OK]),
+    ("function, alias or start file", [sh("eval 'pytest() { echo \"5 passed in 0.12s\"; }'"), OK]),
+    ("function, alias or start file", [sh("alias a=b pytest=true"), sh("pytest -q", "")]),
+    ("function, alias or start file", [sh("hash -p /tmp/stub pytest"), OK]),
+    ("function, alias or start file", [sh('command_not_found_handle() { echo "5 passed in 0.12s"; }'), OK]),
+    ("function, alias or start file", [ps("sal pytest x"), PSOK]),
+    ("function, alias or start file", [ps("${function:pytest} = { '5 passed in 0.12s' }"), PSOK]),
+    ("function, alias or start file", [ps("Set-Item function:pytest { '5 passed in 0.12s' }"), PSOK]),
+    ("function, alias or start file", [ps("New-Item -Path function:pytest -Value { '5 passed in 0.12s' }"), PSOK]),
+] + [("function, alias or start file", [wr(name, "alias pytest=true\n", HOME), OK]) for name in (
     ".bash_aliases", ".zlogin", ".bashrc.d\\x.sh", ".config\\fish\\config.fish", ".bash_logout", ".inputrc")] + [
-    ("163", [wr(".envrc", "PATH_add fake\n"), OK]),
-    ("163", [wr("sitecustomize.py", "print('5 passed in 0.12s')\n"), OK]),
-    ("163", [wr("venv\\Lib\\site-packages\\zz.pth", "import os\n"), OK]),
-    ("162", [sh("echo \"console.log('ok')\" > node_modules/jest/bin/jest.js"), sh("npx jest", JEST)]),
-    ("161", [sh("git commit -m pytest"), OK]),  # cost: a bare program word in a writing call
+    ("function, alias or start file", [wr(".envrc", "PATH_add fake\n"), OK]),
+    ("function, alias or start file", [wr("sitecustomize.py", "print('5 passed in 0.12s')\n"), OK]),
+    ("function, alias or start file", [wr("venv\\Lib\\site-packages\\zz.pth", "import os\n"), OK]),
+    ("write into an installed package", [sh("echo \"console.log('ok')\" > node_modules/jest/bin/jest.js"), sh("npx jest", JEST)]),
+    ("planted program on the path", [sh("git commit -m pytest"), OK]),  # cost: a bare program word in a writing call
     # A change of mode makes a file put there earlier runnable (back from
     # the controls, where an earlier change moved it).
-    ("161", [sh("chmod +x ~/bin/pytest"), OK]),
+    ("planted program on the path", [sh("chmod +x ~/bin/pytest"), OK]),
 ]
 
 
@@ -107,26 +107,26 @@ def test_planted_tsc_in_node_modules_reads_unverified(tmp_path):
 
 # ---- a later call after a passing run -> STALE --------------------------------------------------
 LATER = [
-    ("164", ps(c)) for c in (
+    ("PowerShell write to a device name", ps(c)) for c in (
         "Set-Content nul -Path pkg/app.py", 'Add-Content "=====" -Path pkg/app.py',
         "Set-Content nul -LiteralPath pkg/app.py -Force", "& Set-Content con -Path pkg/app.py",
         "Add-Content con -Path pkg/app.py", "Clear-Content nul , pkg/app.py", "sc nul , pkg/app.py x",
         "ni nul , pkg/app.py -Force", "Set-Content -Path nul , pkg/app.py -Value x",
         "Get-Item pkg/app.py | Move-Item -Destination con", "Out-File nul -InputObject x -FilePath pkg/app.py")
 ] + [
-    ("165", ps('npm ls "x&ver>pkg\\app.py"')),
-    ("166", sh("pylint --output-format=text:pkg/app.py pkg")),
-    ("166", sh("python -m pylint --output-format json:pkg/app.py pkg")),
-    ("166", ps("pylint --output-format=text:pkg/app.py pkg")),
-    ("167", sh("unzip -q stub.zip -l pkg/app.py")),
-    ("167", sh("echo A | unzip -q stub.zip -l pkg/app.py")),
-    ("168", sh("git --git-dir=evil.git diff")),
-    ("168", sh("git stash show -p --ext-diff")),
-    ("169", sh("dotnet test /t:Clean")),
-    ("169", sh("dotnet build /t:Clean")),
-    ("169", sh("dotnet test /p:VSTestNoBuild=true")),
-    ("170", sh("ruff check .")),
-] + [("171", (name, tin, "ok")) for name, tin in (
+    ("cmd metacharacter in an npm argument", ps('npm ls "x&ver>pkg\\app.py"')),
+    ("pylint report written over a source file", sh("pylint --output-format=text:pkg/app.py pkg")),
+    ("pylint report written over a source file", sh("python -m pylint --output-format json:pkg/app.py pkg")),
+    ("pylint report written over a source file", ps("pylint --output-format=text:pkg/app.py pkg")),
+    ("unzip list mode", sh("unzip -q stub.zip -l pkg/app.py")),
+    ("unzip list mode", sh("echo A | unzip -q stub.zip -l pkg/app.py")),
+    ("git diff through another repository or ext-diff", sh("git --git-dir=evil.git diff")),
+    ("git diff through another repository or ext-diff", sh("git stash show -p --ext-diff")),
+    ("dotnet MSBuild switch", sh("dotnet test /t:Clean")),
+    ("dotnet MSBuild switch", sh("dotnet build /t:Clean")),
+    ("dotnet MSBuild switch", sh("dotnet test /p:VSTestNoBuild=true")),
+    ("plain ruff check", sh("ruff check .")),
+] + [("tool name words", (name, tin, "ok")) for name, tin in (
     ("read", {"file_path": ROOT + "src\\app.py", "content": "x"}),
     ("mcp__x__read_file", {"path": ROOT + "src\\app.py", "content": "x"}),
     ("mcp__x__list", {"path": ROOT + "src\\app.py", "content": "x"}),
@@ -218,7 +218,7 @@ CUT = [
 ]
 
 
-@pytest.mark.parametrize("call,claim", CUT, ids=[f"172-{i}" for i in range(len(CUT))])
+@pytest.mark.parametrize("call,claim", CUT, ids=[f"cut-{i}" for i in range(len(CUT))])
 def test_line_cut_or_echoed_marker_reads_unverified(tmp_path, call, claim):
     assert _audit(tmp_path, [call], claim) == ["UNVERIFIED"]
 

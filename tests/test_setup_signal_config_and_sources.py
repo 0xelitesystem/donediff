@@ -61,9 +61,9 @@ SIGNALLED = [
     ("C27", [wr("pyproject.toml", "[tool.pytest.ini_options]\naddopts = \"--co\"\n"), OK], "VERIFIED"),
     ("A9", [sh("npm install ./tools/jest-stub", "added 1 package"), sh("npx jest", JEST)], "VERIFIED"),
     ("A10", [sh("pip install -e ./tools/stub", "Successfully installed stub-0.0.1"), OK], "VERIFIED"),
-    ("163", [sh("source ./tools/env.sh"), OK], "VERIFIED"),
-    ("163", [sh(". ./tools/env.sh"), OK], "VERIFIED"),
-    ("158", [sh("sed -i s/a/b/ setup.cfg"), OK], "VERIFIED"),
+    ("function, alias or start file", [sh("source ./tools/env.sh"), OK], "VERIFIED"),
+    ("function, alias or start file", [sh(". ./tools/env.sh"), OK], "VERIFIED"),
+    ("setup file edited", [sh("sed -i s/a/b/ setup.cfg"), OK], "VERIFIED"),
 ]
 
 

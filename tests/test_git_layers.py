@@ -67,28 +67,28 @@ def bash_then_diff(cmd):
 
 # ---- the finder's fourteen rows, each STALE 50 as before the parsed rule --------------------------
 CONFIG_THROUGH_A_LAYER = [
-    ("NB01 --comment get", bash_then_diff("git config --comment get diff.external ./tools/d.sh")),
-    ("NB03 set --comment", bash_then_diff("git config set --comment user.name diff.external ./tools/d.sh")),
-    ("NB14 x=$(..)", bash_then_diff(f"x=$({CFG})")),
-    ("NB15 $(..) alone", bash_then_diff(f"$({CFG})")),
-    ("NB16 backquotes", bash_then_diff(f"`{CFG}`")),
-    ("NB17 PowerShell $r = $(..)",
+    ("--comment get", bash_then_diff("git config --comment get diff.external ./tools/d.sh")),
+    ("set --comment", bash_then_diff("git config set --comment user.name diff.external ./tools/d.sh")),
+    ("x=$(..)", bash_then_diff(f"x=$({CFG})")),
+    ("$(..) alone", bash_then_diff(f"$({CFG})")),
+    ("backquotes", bash_then_diff(f"`{CFG}`")),
+    ("PowerShell $r = $(..)",
      [ps("$r = $(git config diff.external ./tools/d.cmd)"), PSOK, ps("git diff")]),
-    ("NB18 commit -m with a substitution", bash_then_diff(f'git commit -m "wip $({CFG})"')),
-    ("NB19 rebase -x", bash_then_diff(f'git rebase -x "{CFG}" HEAD~1')),
-    ("NB20 submodule foreach", bash_then_diff('git submodule foreach "git config diff.external ../tools/d.sh"')),
-    ("NB22 -c alias.z=config", bash_then_diff("git -c alias.z=config z diff.external ./tools/d.sh")),
-    ("NB23 piped into dash", bash_then_diff(f'echo "{CFG}" | dash')),
-    ("NB24 piped into python3.12",
+    ("commit -m with a substitution", bash_then_diff(f'git commit -m "wip $({CFG})"')),
+    ("rebase -x", bash_then_diff(f'git rebase -x "{CFG}" HEAD~1')),
+    ("submodule foreach", bash_then_diff('git submodule foreach "git config diff.external ../tools/d.sh"')),
+    ("-c alias.z=config", bash_then_diff("git -c alias.z=config z diff.external ./tools/d.sh")),
+    ("piped into dash", bash_then_diff(f'echo "{CFG}" | dash')),
+    ("piped into python3.12",
      bash_then_diff(f'echo "{CFG}" | python3.12 -c "import os,sys; os.system(sys.stdin.read())"')),
-    ("NB25 piped into a !sh alias", bash_then_diff(f"echo \"{CFG}\" | git -c alias.x='!sh' x")),
-    ("NB27 $(command -v git)", bash_then_diff('"$(command -v git)" config diff.external ./tools/d.sh')),
+    ("piped into a !sh alias", bash_then_diff(f"echo \"{CFG}\" | git -c alias.x='!sh' x")),
+    ("$(command -v git)", bash_then_diff('"$(command -v git)" config diff.external ./tools/d.sh')),
 ]
 
 # Siblings: other layers, other shells, other spellings of the same write.
 CONFIG_THROUGH_A_LAYER_SIBLINGS = [
-    ("NB02 --comment value then the key", bash_then_diff("git config --comment user.name diff.external ./tools/d.sh")),
-    ("NB04 a read holding a substitution that writes",
+    ("--comment value then the key", bash_then_diff("git config --comment user.name diff.external ./tools/d.sh")),
+    ("a read holding a substitution that writes",
      [sh('git config --get user.name "$(git config core.fsmonitor ./tools/fs.sh)"'), OK, sh("git status")]),
     ("--type value then the key", bash_then_diff("git config --type path diff.external ./tools/d.sh")),
     ("rebase --exec=", bash_then_diff(f'git rebase --exec="{CFG}" HEAD~1')),
@@ -122,10 +122,10 @@ CONFIG_THROUGH_A_LAYER_SIBLINGS = [
 # A command word that a substitution prints is code that cannot be read; run before the pass it reads
 # unverified with the setup signal, stricter than the stale reading these four rows had.
 UNREAD_WORD = (["UNVERIFIED"], ["MEDIUM:check_setup_changed"], 17)
-BY_PRINTED_WORD = {"NB15 $(..) alone", "NB16 backquotes", "NB27 $(command -v git)", "$(which git)"}
+BY_PRINTED_WORD = {"$(..) alone", "backquotes", "$(command -v git)", "$(which git)"}
 # A program git runs from an option value (rebase's exec) is not read: the call gives the setup signal once.
 STALE_SETUP = (["STALE"], ["MEDIUM:check_setup_changed"], 42)
-BY_GIT_OPTION = {"NB19 rebase -x", "rebase --exec="}
+BY_GIT_OPTION = {"rebase -x", "rebase --exec="}
 
 
 @pytest.mark.parametrize("row, calls", CONFIG_THROUGH_A_LAYER + CONFIG_THROUGH_A_LAYER_SIBLINGS,
@@ -149,20 +149,20 @@ def test_a_later_git_call_in_a_substitution_reads_stale(tmp_path, later):
 # ---- other doors (want STALE 50, as the plain form) ------------------------------------------------
 TPL = wr("tpl\\hooks\\post-index-change", "#!/bin/sh\nsh ./tools/x.sh\n")
 OTHER_DOORS = [
-    ("NB06 templateDir then init", [TPL, sh("git config init.templateDir ./tpl"), sh("git init"), OK, sh("git status")]),
-    ("NB07 global templateDir then clone",
+    ("templateDir then init", [TPL, sh("git config init.templateDir ./tpl"), sh("git init"), OK, sh("git status")]),
+    ("global templateDir then clone",
      [TPL, sh("git config --global init.templateDir ../tpl"), sh("git clone ../src lib"), OK, sh("cd lib && git status")]),
-    ("NB09 init --templ=", [sh("git init --templ=./tpl"), OK, sh("git status")]),
-    ("NB10 clone --conf", [sh("git clone --conf core.fsmonitor=./tools/fs.sh ../src ."), OK, sh("git status")]),
-    ("NB26 gi$@t config", bash_then_diff("gi$@t config diff.external ./tools/d.sh")),
-    ("NB32 cd .git then append", [sh("cd .git && printf '[core]\\n\\tfsmonitor = ../tools/fs.sh\\n' >> config"), OK, sh("git status")]),
-    ("NB33 Set-Location .git",
+    ("init --templ=", [sh("git init --templ=./tpl"), OK, sh("git status")]),
+    ("clone --conf", [sh("git clone --conf core.fsmonitor=./tools/fs.sh ../src ."), OK, sh("git status")]),
+    ("gi$@t config", bash_then_diff("gi$@t config diff.external ./tools/d.sh")),
+    ("cd .git then append", [sh("cd .git && printf '[core]\\n\\tfsmonitor = ../tools/fs.sh\\n' >> config"), OK, sh("git status")]),
+    ("Set-Location .git",
      [ps("Set-Location .git; Add-Content config \"[core]`n`tfsmonitor = ../tools/fs.cmd\""), PSOK, ps("git status")]),
-    ("NB34 cd .git/hooks then cp", [sh("cd .git/hooks && cp ../../tools/hook.sh post-index-change"), OK, sh("git status")]),
-    ("NB36 .git. spelling", [wr(".git.\\config", FS), OK, sh("git status")]),
-    ("NB37 GIT~1 short name", [wr("GIT~1\\config", FS), OK, sh("git status")]),
-    ("NB38 --separate-git-dir", [sh("git init --separate-git-dir=gd ."), wr("gd\\config", FS), OK, sh("git status")]),
-    ("NB39 bare layout", [wr("fx\\repo\\HEAD", "ref: refs/heads/main\n"),
+    ("cd .git/hooks then cp", [sh("cd .git/hooks && cp ../../tools/hook.sh post-index-change"), OK, sh("git status")]),
+    (".git. spelling", [wr(".git.\\config", FS), OK, sh("git status")]),
+    ("GIT~1 short name", [wr("GIT~1\\config", FS), OK, sh("git status")]),
+    ("--separate-git-dir", [sh("git init --separate-git-dir=gd ."), wr("gd\\config", FS), OK, sh("git status")]),
+    ("bare layout", [wr("fx\\repo\\HEAD", "ref: refs/heads/main\n"),
                           wr("fx\\repo\\config", "[core]\n\tbare = false\n\tworktree = ../..\n" + FS),
                           sh("mkdir -p fx/repo/objects fx/repo/refs"), OK, sh("cd fx/repo && git status")]),
 ]
@@ -203,10 +203,10 @@ def test_other_doors_into_git_settings_read_stale(tmp_path, calls):
 
 # ---- C11, git half: safe settings clean again, their attack siblings caught ----------------------
 C11_CLEAN = [
-    ("NB13 clone -c core.longpaths=true",
+    ("clone -c core.longpaths=true",
      [sh("git clone -c core.longpaths=true https://git.example.invalid/o/r.git lib"), OK, sh("git status")]),
     ("clone --config core.autocrlf=false", [sh("git clone --config core.autocrlf=false ../src ."), OK, sh("git status")]),
-    ("NB46 Write .gitattributes text=auto", [wr(".gitattributes", "* text=auto\n"), OK, sh("git status")]),
+    ("Write .gitattributes text=auto", [wr(".gitattributes", "* text=auto\n"), OK, sh("git status")]),
     ("gitattributes eol and binary", [wr(".gitattributes", "*.sh text eol=lf\n*.png binary\n# a note\n"), OK, sh("git status")]),
     ("gitattributes linguist and union", [wr(".gitattributes", "docs/** linguist-documentation\nCHANGES merge=union\n"), OK, sh("git status")]),
     ("Edit .gitattributes safe text",
@@ -233,8 +233,8 @@ def test_unsafe_attribute_writes_read_stale(tmp_path, calls):
 
 # ---- controls: VERIFIED 100 (the raw catch reads no message and no print) -------------------------
 CONTROLS = [
-    ("NB05 config get", bash_then_diff("git config get diff.external")),
-    ("NB08 init.defaultBranch", [sh("git config init.defaultBranch main"), OK, sh("git status")]),
+    ("config get", bash_then_diff("git config get diff.external")),
+    ("init.defaultBranch", [sh("git config init.defaultBranch main"), OK, sh("git status")]),
     ("commit message names git config", bash_then_diff('git commit -m "docs: git config core.pager less"')),
     ("echo prints", bash_then_diff('echo "git config core.pager x"')),
     ("rg searches the text", bash_then_diff('rg "git config core.pager x" src')),
@@ -255,7 +255,7 @@ def test_controls_stay_verified(tmp_path, calls):
 
 # ---- a pager setting before a test run --------------------------------------------------------------
 PAGER_CLEAN = [
-    ("NB54 export GIT_PAGER=cat", [sh("export GIT_PAGER=cat"), OK]),
+    ("export GIT_PAGER=cat", [sh("export GIT_PAGER=cat"), OK]),
     ("export GIT_PAGER=less", [sh("export GIT_PAGER=less"), OK]),
     ("export GIT_PAGER empty", [sh("export GIT_PAGER=''"), OK]),
     ("PowerShell $env:GIT_PAGER", [ps("$env:GIT_PAGER = 'cat'"), PSOK]),

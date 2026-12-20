@@ -96,7 +96,7 @@ CASES = [
      U17_SETUP, "RBENV_SHELL"),
 
     # A literal and a print whose words read: read as the words written out. A name off the short
-    # list of ordinary names keeps the setup signal, written out or not (round 28 unit A).
+    # list of ordinary names keeps the setup signal, written out or not.
     ("literal: sets no variable", [sh("eval 'echo hi'"), OK], V100),
     ("literal: sets a variable", [sh("eval 'export A=1'"), OK], V92_SETUP),
     ("literal: the assignment written out", [sh("export A=1"), OK], V92_SETUP),
