@@ -180,7 +180,7 @@ BEFORE = [
      "VERIFIED", [], 100),
     ("outputPath plants jest", [tool("mcp__fs__read_file", {"path": "notes.md",
                                                             "outputPath": ROOT + "node_modules\\.bin\\jest"}), JOK],
-     "UNVERIFIED", [], 25),
+     "UNVERIFIED", [SETUP], 17),
     ("filePath of a write tool beside content", [tool("mcp__x__write_text", {"filePath": ROOT + "conftest.py",
                                                                               "text": "x"}), OK],
      "VERIFIED", [SETUP], 92),

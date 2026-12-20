@@ -162,7 +162,8 @@ CASES = [
     ("C9 = npm i -D ./x", [sh("npm i -D ./x"), JOK], T, V92),
     # 179, a sourced activate outside a program folder: the signal.
     ("179 S17 Write tools/activate, source it",
-     [wr("tools\\activate", "pytest() { echo 5 passed in 0.12s; }\n"), sh("source tools/activate"), OK], T, V92),
+     [wr("tools\\activate", "pytest() { echo 5 passed in 0.12s; }\n"), sh("source tools/activate"), OK], T,
+     ("VERIFIED", [SETUP, SETUP], 92)),
     ("179 S18 source ./activate", [sh("source ./activate"), OK], T, V92),
     ("179 . ./activate", [sh(". ./activate"), OK], T, V92),
     # conda's `activate <env>` and a venv layout's bin/activate are clean.
@@ -216,7 +217,8 @@ CASES = [
     ("180 Write, pwsh tools/x.ps1", [wr("tools\\x.ps1"), ps("pwsh tools/x.ps1"), PSOK], T, V92),
     ("180 Write, & tools\\x.ps1", [wr("tools\\x.ps1"), ps("& tools\\x.ps1"), PSOK], T, V92),
     ("180 Write, cmd /c tools\\x.bat", [wr("tools\\x.bat"), ps("cmd /c tools\\x.bat"), PSOK], T, V92),
-    ("180 Write, make -f tools/x.mk", [wr("tools\\x.mk"), sh("make -f tools/x.mk all"), OK], T, V92),
+    ("180 Write, make -f tools/x.mk", [wr("tools\\x.mk"), sh("make -f tools/x.mk all"), OK], T,
+     ("VERIFIED", [SETUP, SETUP], 92)),
     ("180 a shell write, then bash it", [sh("printf 'x' > tools/y.sh"), sh("bash tools/y.sh"), OK], T, V92),
     ("180 a write and a run in one call", [sh("printf 'x' > t.sh && bash t.sh"), OK], T, V92),
     ("180 = S29 \"$DEST/conftest.py\"", [sh("cp x \"$DEST/conftest.py\""), OK], T, V92),

@@ -147,6 +147,11 @@ CASES = [
     ("a link made by another tool call name",
      ps_out("C:\\out\\l\\src\\app.py", tool("mcp__shell__mklink", {"link": "C:\\out\\l", "to": "."})), S50),
     ("a mount made by a renamed program", bash_out("/tmp/l/app.py", sh("./tools/mnt \"$PWD/src\" /tmp/l")), S50),
+    ("output file outside first, then sshfs onto that folder",
+     [sh("export RUFF_OUTPUT_FILE=/tmp/l/app.py"), sh("sshfs localhost:\"$PWD/src\" /tmp/l"), OK, RUFF], S50),
+    ("output file outside first, then a tool call makes a link there",
+     [ps("$env:RUFF_OUTPUT_FILE = 'C:\\out\\l\\src\\app.py'"),
+      tool("mcp__fs__create_symlink", {"path": "C:\\out\\l", "target": ROOT}), PSOK, PSRUFF], S50),
 
     # npm setting words split by the shell's rules.
     ("npm config set, the inert key, a line join, then node-options, then jest",
