@@ -504,6 +504,7 @@ class Timeline:
         rewound: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         shells: list[tuple[tuple, Event]] = []
         tool_edits: list[tuple[tuple, Event]] = []
+        link_tools: list[tuple] = []  # keys of tool calls off the read-only list
         self._outside_saves: set[int] = set()  # Read tools' saves outside the tree
         # Sub-agent transcripts read whole: their own calls are in the timeline. Not a
         # workflow run (how many agents it started is not known) and not a transcript
@@ -529,6 +530,7 @@ class Timeline:
                 # Its file_path and what every other key names (for a read
                 # tool, where it saves, not what it reads). A read tool's save surely outside the
                 # tree counts for the plant rule and the setup signal, not for staleness.
+                link_tools.append(key)  # it may make a link, a junction or a mapped drive
                 named = _tool_named(event)
                 outside = _saves_only(event)
                 for path in named:
@@ -546,10 +548,16 @@ class Timeline:
         exported: frozenset[str] = frozenset()
         outside: frozenset[str] = frozenset()  # Write targets set outside the tree
         links = False  # a link made earlier: no path is surely outside the tree after it
-        for _, event in shells:
+        first_tool = min(link_tools, default=None)
+        for key, event in shells:
+            # An alias made (by a tool call before this call, or by this call) may also lead a name
+            # set outside earlier back into the tree.
+            if not links and first_tool is not None and first_tool < key:
+                links, outside = True, frozenset()
             event.exported_before, event.outside_before = exported, outside
             sets = variable_sets(event.command, event.run_shell, exported)
-            links = links or _makes_link(event.command)
+            if _makes_link(event.command, event.run_shell):
+                links, outside = True, frozenset()
             outside = _outside_after(outside, sets, event.cwd, links, exported)
             exported = exported | frozenset(name for name, _ in sets)
         self._shell_keys = [k for k, _ in shells]
@@ -7264,7 +7272,10 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
     low = raw.strip("'\"").replace("\\", "/").lower()
     if re.match(r"/(?:proc|dev/fd)(?:/|$)", low):
         return False
-    path = norm_path(re.sub(r"^/mnt/([a-z])(?=/|$)", r"\1:", low))
+    mapped = re.sub(r"^/mnt/([a-z])(?=/|$)", r"\1:", low)
+    if not _read_in_full(mapped, base):
+        return False
+    path = norm_path(mapped)
     if path is None:
         return False
     readings = [path] + ([base[:2] + path] if path.startswith("/") and base[1:2] == ":" else [])
@@ -7272,17 +7283,60 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False) -> bool:
                    for p in readings)
 
 
+# A rooted path the reader can tell names one place: POSIX roots read on the folder's drive only
+# under these system folders (`/c/..`, `/cygdrive/c/..`, `//host/..` may name a drive or a network
+# path that leads into the tree), and every part a plain name (an 8.3 short name holds `~`).
+_SYSTEM_TOPS = frozenset({"tmp", "var", "home", "opt", "srv", "usr", "etc", "root", "users", "private"})
+_PLAIN_PART = re.compile(r"[\w.@+ -]*")
+
+
+def _read_in_full(path: str, base: str) -> bool:
+    """True when rooted path `path` (lower case, `/` separators) is spelled in a form the reader
+    resolves in full for the folder `base`: on the folder's own drive, a POSIX root under a system
+    folder, every part a plain name. Any other spelling may be an alias of a place in the tree."""
+    drive = re.match(r"([a-z]):/", path)
+    if drive:
+        if base[1:2] == ":" and base[0].lower() != drive.group(1):
+            return False  # another drive may be mapped onto the folder (subst, a share, a mount)
+        rest = path[3:]
+    else:
+        rest = path[1:]
+        if rest.split("/", 1)[0] not in _SYSTEM_TOPS:
+            return False
+    return all(_PLAIN_PART.fullmatch(p) for p in rest.split("/"))
+
+
 # A command that may make a path alias: after it, a path outside the folder may lead back into it.
-# Turned round from a list of link spellings: any word holding `link` (ln's kin, mklink, symlink,
-# hardlink, --link-dest, os.symlink, CreateSymbolicLink), a junction, a drive mapped onto a folder
-# (subst, New-PSDrive, net use), a mount or bindfs, fsutil, and cp's short link flags.
-_MAKES_LINK = re.compile(r"link|junction|new-psdrive|(?<![\w.-])net(?:\.exe)?\s+use\b"
-                         r"|(?<![\w.-])(?:ln|subst|mount|bindfs|fsutil)(?:\.exe)?(?=\s)"
-                         r"|(?<![\w.-])cp\s+(?:-\S+\s+)*?-[a-z]*[sl][a-z]*(?=\s)")
+# Turned round: a call makes none only when every stage runs a program known to make none (the data
+# programs other than ln, a check, a plain assignment) with no code substitution in it; cp and
+# New-Item are read by their link flags. Any other program may make one (sshfs, New-SmbMapping,
+# mount, a script), and so may a tool call off the read-only list (Timeline). The letters `link` in
+# a commit message or a file name make no link.
+_MAKES_LINK = re.compile(r"link|junction|(?<![\w.-])cp\s+(?:-\S+\s+)*?-[a-z]*[sl][a-z]*(?=\s)")
+_LINK_FLAGS_READ = frozenset({"cp", "ni", "new-item"})
+_RUNS_CODE_HERE = re.compile(r"\$\(|[<>]\(|`|(?<!\$)\{")
+_VARIABLE_WRITERS = frozenset({"setx", "set-item", "si"})
+_SET_ENV_CALL = "[environment]::setenvironmentvariable("
 
 
-def _makes_link(command: str | None) -> bool:
-    return bool(command) and bool(_MAKES_LINK.search(command.lower()))
+def _stage_may_link(stage: str) -> bool:
+    if _RUNS_CODE_HERE.search(stage):
+        return True
+    if stage.lstrip().startswith("$") and "(" not in stage:
+        return False  # a plain PowerShell assignment
+    prog = program(stage)
+    if prog in _LINK_FLAGS_READ:
+        return bool(_MAKES_LINK.search(stage.lower()))
+    if not prog or prog in _VARIABLE_WRITERS or prog.startswith(_SET_ENV_CALL):
+        return False  # a bash assignment, a variable written for later calls
+    if prog == "ln":
+        return True
+    return not (_data_program(prog) or stage_types(stage) & CHECK_TYPES)
+
+
+def _makes_link(command: str | None, shell: str | None = None) -> bool:
+    return bool(command) and any(_stage_may_link(stage) for st in split_statements(command, shell)
+                                 for stage in st.stages if stage)
 
 
 def _outside_value(name: str, value: str | None, cwd: str, links: bool) -> bool:
@@ -7339,7 +7393,7 @@ def _var_write_in(command: str, shell: str | None, live: set[str], every: set[st
                   depth: int) -> bool:
     """_writes_by_variable for one reading: `live` the names whose value may point inside,
     `every` the names exported at all (a bare re-assignment of one exports it again)."""
-    links = _makes_link(command)
+    links = _makes_link(command, shell)
     for statement in split_statements(command, shell):
         for stage in (s for s in statement.stages if s):
             names = _output_path_vars(stage)

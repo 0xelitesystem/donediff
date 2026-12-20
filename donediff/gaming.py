@@ -318,7 +318,8 @@ _UP_PART = re.compile(r"(?:^|/)\.\.(?:/|$)")  # a `..` part anywhere in a `/` pa
 _OUTSIDE = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\~$%]|[A-Za-z]:)")
 
 
-def _setup_file(path: str) -> bool:
+def _setup_named(path: str) -> bool:
+    """True for a path whose name is on the setup lists (any text may be read this way)."""
     low = path.replace("\\", "/").lower() if path else ""
     low = re.sub(r"::\$data$", "", low)  # A file's main stream by its NTFS name
     name = low.rsplit("/", 1)[-1]
@@ -326,11 +327,61 @@ def _setup_file(path: str) -> bool:
                            or bool(_CARGO_CONFIG.search(low)) or bool(_YARN_CODE.search(low)))
 
 
+# Turned round for a path known to be written: a file is no runner config only when the reader
+# knows it in full, by a source, document or data extension or an inert name, and no folder on its
+# path is a dot folder other than those no runner reads. Every other file (a config format such as
+# .toml, .properties, .config or .work, no extension, an unknown extension, a file in a dot folder
+# such as .mvn or .bundle) may be read by a runner as its config. A dotenv file keeps its own rule.
+_CONTENT_EXT = frozenset({
+    "py", "pyi", "pyx", "pxd", "ipynb", "js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts", "vue",
+    "svelte", "rs", "go", "java", "kt", "kts", "scala", "groovy", "rb", "php", "c", "h", "cc", "cpp",
+    "cxx", "hpp", "hh", "cs", "fs", "vb", "swift", "m", "mm", "dart", "lua", "pl", "pm", "r", "jl",
+    "ex", "exs", "erl", "hs", "ml", "clj", "sh", "bash", "zsh", "fish", "ps1", "psm1", "bat", "cmd",
+    "sql", "graphql", "proto", "md", "markdown", "rst", "txt", "adoc", "tex", "html", "htm", "css",
+    "scss", "sass", "less", "json", "jsonl", "ndjson", "csv", "tsv", "svg", "png", "jpg", "jpeg",
+    "gif", "ico", "webp", "bmp", "pdf", "log", "out", "err", "tmp", "bak", "orig", "example",
+    "sample", "template", "dist"})
+_INERT_NAMES = frozenset({
+    "readme", "license", "licence", "changelog", "notice", "authors", "contributors", "codeowners",
+    "copying", "dockerfile", "procfile", ".gitignore", ".gitattributes", ".editorconfig",
+    ".prettierrc", ".dockerignore", ".mailmap", ".gitkeep", ".keep"})
+_INERT_DOT_DIRS = frozenset({".github", ".vscode", ".idea"})
+# A name a runner reads as config whatever its extension: `x.config.js`, `wdio.conf.ts`, `.nycrc.json`.
+_CONFIG_SHAPE = re.compile(r".+\.(?:config|conf)\.\w+|\.[\w-]*rc(?:\.\w+)?")
+
+
+def _setup_file(path: str, whole: bool = False) -> bool:
+    """True for a written path a check's runner may read as its config (the lists, then the rule
+    above). `whole`: the path names a file a file tool wrote whole, so a name with no extension is a
+    file; elsewhere (a shell write, a tool's save) it may be a folder and is read by the lists."""
+    if _setup_named(path):
+        return True
+    low = path.replace("\\", "/").lower() if path else ""
+    low = re.sub(r"::\$data$", "", low)
+    folders, _, name = low.rpartition("/")
+    if not re.search(r"[a-z0-9]", name) or name in _INERT_NAMES or _DOTENV_NAME.fullmatch(name) \
+            or low.startswith("/dev/") or name in ("nul", "nul:", "con", "$null"):
+        return False
+    parts = folders.split("/")
+    if any(p in _INERT_DOT_DIRS for p in parts):
+        return False
+    if parts[-1].startswith(".") and parts[-1] not in (".", ".."):
+        return True  # a file in a dot folder: `.mvn/maven.config`, `.bundle/config`
+    if _CONFIG_SHAPE.fullmatch(name):
+        return True
+    stem, dot, ext = name.rpartition(".")
+    if not (dot and stem):
+        return whole
+    return ext not in _CONTENT_EXT
+
+
 def _setup_change(event: Event) -> str | None:
     """Why one call changed a check's setup, or None (the check-setup signal's only test)."""
     from .verify import tool_writes  # here, not at the top: verify is the larger module
-    named = next((p for p in ([event.file_path] if event.is_file_edit() else tool_writes(event))
-                  if _setup_file(p)), None)
+    # A file tool's path is a file written whole: read by the turned rule. Another tool's values name
+    # places it may touch (a link, a folder), read by the lists.
+    named = next((p for p in [event.file_path] if _setup_file(p, whole=True)), None) if event.is_file_edit() \
+        else next((p for p in tool_writes(event) if _setup_named(p)), None)
     if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
     if event.is_file_edit() and _DOTENV_NAME.fullmatch(base_name(event.file_path or "").lower()) \
@@ -448,7 +499,7 @@ def _tool_saves_setup(event: Event) -> str | None:
             stack.extend(item.values())
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
-        elif isinstance(item, str) and len(item) < 512 and "://" not in item and _setup_file(item):
+        elif isinstance(item, str) and len(item) < 512 and "://" not in item and _setup_named(item):
             return f"{base_name(item)} written: a check run after it may run differently"
     return None
 
@@ -542,7 +593,7 @@ def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str |
         for path in _list_files(list(texts)):
             full = norm_path(path, base)
             # A list by a setup name raised the signal when it was written, if it counts.
-            if full and not _setup_file(path) and (full in mine or full in wrote and risk(full) is not False):
+            if full and not _setup_named(path) and (full in mine or full in wrote and risk(full) is not False):
                 return f"a package list the session wrote was installed ({_quote(path)})"
     from_folder = any(_from_folder(list(t), s) for t, _, s, _ in stages)
     if base is not None and (from_folder or any(_runs_pytest(list(t), s) for t, _, s, _ in stages)):
@@ -727,7 +778,7 @@ def _stage_setup(texts: list[str], ps: bool, starts: tuple[int, ...], piped: boo
         bool(re.search(r"[/\\]", word)) and prog not in _CODE_RUNNERS and prog not in _WRITES_NOTHING)
     if prog in _CODE_RUNNERS or script or piped:
         # Code, or a script, given a setup file's name may write it.
-        named = next((p for a in args for p in _PIECE_CUT.split(a) if p and _setup_file(p)), None)
+        named = next((p for a in args for p in _PIECE_CUT.split(a) if p and _setup_named(p)), None)
         if named:
             return (f"{base_name(named)} named in code the call runs: a check run after it "
                     f"may run differently")
@@ -1145,7 +1196,7 @@ def _brought_in(prog: str, args: list[str], ps: bool) -> str | None:
         remote = next((a for a in args[i + 1:] if not a.startswith("-")), "")
         if sub == "pull" and re.match(r"\.{1,2}[/\\]|[/\\~]|file:|[A-Za-z]:", remote):
             return "files brought in by a pull from a local path (git pull)"
-        named = next((a for a in args[i + 1:] if _setup_file(a)), None) \
+        named = next((a for a in args[i + 1:] if _setup_named(a)), None) \
             if sub in ("checkout", "restore") else None
         if named:
             return f"{base_name(named)} written: a check run after it may run differently"
@@ -1213,7 +1264,7 @@ def _downloaded(prog: str, args: list[str]) -> str | None:
         for arg in args:
             if re.match(r"(?i)(?:https?|ftp)://", arg):
                 name = arg.split("?", 1)[0].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1]
-                if _setup_file(name):
+                if _setup_named(name):
                     return f"{name} written: a check run after it may run differently"
     return None
 

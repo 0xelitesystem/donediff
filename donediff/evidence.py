@@ -2851,15 +2851,21 @@ def _tool_settings(command: str, shell: str | None = None) -> list[tuple[str, st
     text = _SETTING_NOISE.sub(" ", _searches_left_out(command, shell))
     found = [(name.lower(), value) for m in _GO_ENV_W.finditer(text)
              for name, value in re.findall(r"([A-Za-z_]\w*)=(\S*)", m.group(1))]
+    statements: list | None = None
     for pattern, prefix in _SETTINGS:
         for m in pattern.finditer(text):
+            if prefix == "npm_config_":
+                if statements is None:
+                    statements = split_statements(command, shell)
+                keys = _npm_set_keys(command, m.start(), statements, shell)
+                if keys is not None:
+                    found += keys
+                    continue
             key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", m.group(1)) if prefix == "yarn_" else m.group(1)
             name = prefix + re.sub(r"\W", "_", key).lower() if not prefix.endswith(("toolchain",
                                                                                      "sources")) \
                 else prefix
             found.append((name, m.group(2) or m.group(3) or None))
-            if prefix == "npm_config_":
-                found += _more_npm_keys(_STATEMENT_REST.match(text, m.end()).group())
     return found + _unparsed_writers(text)
 
 
@@ -2922,14 +2928,35 @@ def _unparsed_writers(text: str) -> list[tuple[str, str | None]]:
     return found
 
 
-# The rest of one statement: npm reads every key of one `config set` call.
-_STATEMENT_REST = re.compile(r"[^;&|\r\n)]*")
+# A line join the shell takes out before it splits words: bash's backslash-newline, PowerShell's
+# backtick-newline (either when the shell is not known).
+_LINE_JOINS = {"bash": re.compile(r"\\\r?\n"), "powershell": re.compile(r"`\r?\n")}
+_ANY_LINE_JOIN = re.compile(r"[\\`]\r?\n")
 
 
-def _more_npm_keys(rest: str) -> list[tuple[str, str | None]]:
-    """The keys after the first one of an npm `config set` call, as npm reads them: a `key=value`
+def _npm_set_keys(command: str, start: int, statements: list, shell: str | None
+                  ) -> list[tuple[str, str | None]] | None:
+    """Every key of the npm or pnpm `config set` call that starts at `start` in `command`, as npm
+    reads them. The call's stage is bounded by the shared splitter (a quoted `;`, bracket or `&`
+    and a line join do not end it) and its words split by the shell's word rules with quotes
+    removed; then every word after `set` is read (_npm_keys). None when no `set` word follows the
+    program's leading flags and config word. `statements`: split_statements of `command`."""
+    end = next((st.end for st in statements if st.start <= start < st.end), len(command))
+    stage = next((s for st in split_statements(command[start:end], shell) for s in st.stages if s), "")
+    words = command_words(_LINE_JOINS.get(shell, _ANY_LINE_JOIN).sub("", stage))
+    for j in range(1, len(words)):
+        low = words[j].lower()
+        if low == "set":
+            return _npm_keys(words[j + 1:])
+        if not (low.startswith("-") or low in ("config", "conf", "c")):
+            return None
+    return None
+
+
+def _npm_keys(words: list[str]) -> list[tuple[str, str | None]]:
+    """The keys of an npm `config set` call's words after `set`, as npm reads them: a `key=value`
     word, or a key word that takes the next word as its value; a flag word is skipped."""
-    words, found, j = rest.split(), [], 0
+    found, j = [], 0
     while j < len(words):
         key, eq, value = words[j].partition("=")
         if key.startswith("-"):
