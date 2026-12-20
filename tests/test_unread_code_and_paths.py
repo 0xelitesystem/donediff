@@ -127,8 +127,10 @@ CASES = [
     ("fed: tar -C", [sh("ls ~/bin | xargs -I{} tar -xf a.tar -C {}"), OK], U25),
     ("fed: parallel curl -o", [sh(f"ls ~/bin | parallel curl -o {{}} {URL}"), OK], U25),
     ("fed: ps iwr -OutFile", [ps(f"Get-ChildItem ~/bin | % {{ iwr {URL} -OutFile $_ }}"), PSOK], U25),
+    # Same reading as the space form above. The older setup signal came from `-o` matching the start
+    # of `-OutFile:` and reading `utFile:$_` as a written path; -O now takes the -o program test.
     ("fed: ps iwr -OutFile colon form",
-     [ps(f"Get-ChildItem ~/bin | % {{ iwr {URL} -OutFile:$_ }}"), PSOK], U17_SETUP),
+     [ps(f"Get-ChildItem ~/bin | % {{ iwr {URL} -OutFile:$_ }}"), PSOK], U25),
     ("fed: ps Invoke-WebRequest -OutFile FullName",
      [ps(f"Get-ChildItem ~/bin | ForEach-Object {{ Invoke-WebRequest {URL} -OutFile $_.FullName }}"), PSOK], U25),
     ("fed: ps Start-BitsTransfer -Destination",
