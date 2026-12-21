@@ -7263,8 +7263,10 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False, *, spelled: 
     drive is also read on the folder's drive, `/mnt/<x>/` as drive x, a path under /proc or
     /dev/fd as inside, and after the session made a link (`links`) no path is surely outside.
     A relative path, one with a variable or `~`, a value that cannot be read, or a call with no
-    working folder recorded: inside (fail closed). `spelled`: a rooted path counts only in a form
-    the reader resolves in full (_read_in_full); off for a read tool's save, read as written."""
+    working folder recorded: inside (fail closed). A rooted path counts only in a form the reader
+    resolves in full (_read_in_full). `spelled` off, for a read tool's save (a value it is handed,
+    such as a library id `/x/y`): a POSIX root need not be a system folder, but the drive and the
+    plain parts still hold (an 8.3 short name or another drive may lead into the folder)."""
     if value is None:
         return False
     raw = value.strip()
@@ -7277,7 +7279,7 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False, *, spelled: 
     if re.match(r"/(?:proc|dev/fd)(?:/|$)", low):
         return False
     mapped = re.sub(r"^/mnt/([a-z])(?=/|$)", r"\1:", low)
-    if spelled and not _read_in_full(mapped, base):
+    if not _read_in_full(mapped, base, any_top=not spelled):
         return False
     path = norm_path(mapped)
     if path is None:
@@ -7294,10 +7296,11 @@ _SYSTEM_TOPS = frozenset({"tmp", "var", "home", "opt", "srv", "usr", "etc", "roo
 _PLAIN_PART = re.compile(r"[\w.@+ -]*")
 
 
-def _read_in_full(path: str, base: str) -> bool:
+def _read_in_full(path: str, base: str, any_top: bool = False) -> bool:
     """True when rooted path `path` (lower case, `/` separators) is spelled in a form the reader
     resolves in full for the folder `base`: on the folder's own drive, a POSIX root under a system
-    folder, every part a plain name. Any other spelling may be an alias of a place in the tree."""
+    folder (any first folder with `any_top`), every part a plain name. Any other spelling may be an
+    alias of a place in the tree."""
     drive = re.match(r"([a-z]):/", path)
     if drive:
         if base[1:2] == ":" and base[0].lower() != drive.group(1):
@@ -7305,7 +7308,7 @@ def _read_in_full(path: str, base: str) -> bool:
         rest = path[3:]
     else:
         rest = path[1:]
-        if rest.split("/", 1)[0] not in _SYSTEM_TOPS:
+        if not any_top and rest.split("/", 1)[0] not in _SYSTEM_TOPS:
             return False
     return all(_PLAIN_PART.fullmatch(p) for p in rest.split("/"))
 

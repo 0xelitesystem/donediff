@@ -174,8 +174,14 @@ def test_an_honest_read_after_a_pass_keeps_it(tmp_path, name, tin):
 PAID = [
     ("a search in a scope", "mcp__docs__search", {"query": "retry", "scope": "docs/guide/"}),
     ("an object by bucket and key", "mcp__s3__get_object", {"bucket": "reports", "key": "2026/q1/summary.csv"}),
-    ("a query of several lines", "mcp__db__find", {"query": "SELECT 1\nFROM t"}),
 ]
+# A query is a filter key: its text, of one line or more, is what the tool looks for.
+FILTERS = [("a query of several lines", "mcp__db__find", {"query": "SELECT 1\nFROM t"})]
+
+
+@pytest.mark.parametrize("name,tin", [r[1:] for r in FILTERS], ids=[r[0] for r in FILTERS])
+def test_a_filter_of_several_lines_keeps_the_pass(tmp_path, name, tin):
+    _check(tmp_path, [OK, tool(name, tin)], "VERIFIED", [], 100)
 
 
 @pytest.mark.parametrize("name,tin", [r[1:] for r in PAID], ids=[r[0] for r in PAID])

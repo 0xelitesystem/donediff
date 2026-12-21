@@ -176,11 +176,9 @@ def test_an_honest_read_after_a_pass_keeps_it(tmp_path, name, tin):
 
 # ---- honest reads that pay for judging a read tool by its values: STALE 50 ---------------------------
 # A value with a folder part under a key that does not name what the tool reads is a save there: a
-# search's `target`, a branch with a slash, a symbol path read as a path.
+# search's `target`, a symbol path read as a path.
 PAID = [
     ("a search's target file", "mcp__code__search", {"query": "def main", "target": APP}),
-    ("a ref with a slash", "mcp__github__get_file_contents",
-     {"owner": "o", "repo": "r", "path": APP, "ref": "feature/x"}),
     ("a symbol path and a relative path", "mcp__serena__find_symbol", {"name_path": "Foo/bar", "relative_path": APP}),
 ]
 
@@ -188,6 +186,12 @@ PAID = [
 @pytest.mark.parametrize("name,tin", [r[1:] for r in PAID], ids=[r[0] for r in PAID])
 def test_a_path_shaped_value_under_another_key_reads_as_a_save(tmp_path, name, tin):
     _check(tmp_path, [OK, tool(name, tin)], "STALE", [], 50)
+
+
+def test_a_branch_with_a_slash_under_ref_keeps_the_pass(tmp_path):
+    # `ref` names a revision: a branch with a slash is one, not a path.
+    _check(tmp_path, [OK, tool("mcp__github__get_file_contents",
+                               {"owner": "o", "repo": "r", "path": APP, "ref": "feature/x"})], "VERIFIED", [], 100)
 
 
 # ---- a read tool's save outside the call's folder but in the folder the check ran in ---------------
