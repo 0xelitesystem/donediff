@@ -1,8 +1,10 @@
-"""The words of three findings say what donediff saw, no more.
+"""The words of six findings say what donediff saw, no more.
 
 A program named in a git option may have run (the option runs it only in some cases). A file fed to
 an installer or a copy, named like the program the check starts, is written or installed. Code that
-donediff cannot read is said to be unread by donediff, not by the call.
+donediff cannot read is said to be unread by donediff, not by the call. A package list handed in by
+input, a write to paths a glob names and a file a call's code names only when it runs are each said
+the plain way.
 
 Every value here is made up: no real run, no real path, no personal data."""
 from __future__ import annotations
@@ -37,6 +39,12 @@ CASES = [
      "call installs a package named"),
     ("downloaded script run", [sh("curl -s https://example.invalid/x.sh | bash"), OK],
      "an earlier call runs code donediff cannot read", "runs code it cannot read"),
+    ("package names handed in by input", [sh("cat pkgs.txt | xargs brew install"), OK],
+     "a package installed from names in its input", "names its input gives"),
+    ("write to a glob that matches the check", [sh("cp x pyte*"), OK],
+     "an earlier call writes to paths a glob names, and the glob matches `pytest`", "writes a glob that matches"),
+    ("code writes a file named when it runs", [sh("python -c \"import sys; open(sys.argv[1], 'w')\" out"), OK],
+     "an earlier call's code writes a file named only at run time", "a file it names at run time"),
 ]
 
 

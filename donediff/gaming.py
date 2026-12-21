@@ -838,7 +838,7 @@ def _system_source(texts: list[str], starts: Collection[int]) -> str | None:
                 return f"a package installed from a local path ({_shown(value)})"
         if any(texts[t] in _FED_SLOTS or _unversioned(texts[t]) in ("xargs", "parallel")
                for t in range(s)):
-            return "a package installed from names its input gives"
+            return "a package installed from names in its input"
     return None
 
 

@@ -3064,7 +3064,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     globbed = sorted(n for n in names for b in bases
                      if b.startswith(_WRITTEN_GLOB) and fnmatchcase(n, b[len(_WRITTEN_GLOB):]))
     if globbed:
-        return f"an earlier call writes a glob that matches `{globbed[0]}`"
+        return f"an earlier call writes to paths a glob names, and the glob matches `{globbed[0]}`"
     if _MODE_MARK in bases:  # Names a mode change reads at run time
         why = _mode_marks(command, shell, bases, names)
         if why:
@@ -3077,7 +3077,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
     if _UNREAD_CODE in bases or _unread_text(command, shell) or _fetched_run(command, shell)[0]:
         return "an earlier call runs code donediff cannot read"
     if _RUN_TIME_PATH in bases:
-        return "an earlier call's code writes a file it names at run time"
+        return "an earlier call's code writes a file named only at run time"
     if folder:
         return f"an earlier call writes into a program folder ({folder})"
     return None
@@ -3975,7 +3975,7 @@ def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
     for module in (m.lower() for m in modules):
         found |= {f"{pre}{module}.py", f"{pre}{module}/__main__.py", f"{pre}{module}/__init__.py"}
     hit = sorted(p for p in found if fnmatchcase(p, pat))
-    return f"an earlier call writes a glob that matches `{base_name(hit[0])}`" if hit else None
+    return f"an earlier call writes to paths a glob names, and the glob matches `{base_name(hit[0])}`" if hit else None
 
 
 @functools.lru_cache(maxsize=1024)
