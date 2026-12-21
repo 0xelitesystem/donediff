@@ -235,14 +235,16 @@ def build_parser() -> argparse.ArgumentParser:
     audit = sub.add_parser("audit", help="audit one session transcript",
                            epilog=_EXIT_CODES,
                            formatter_class=argparse.RawDescriptionHelpFormatter)
-    audit.add_argument("target", help="transcript path, session-id prefix, or 'latest'")
-    audit.add_argument("--project", help="filter session discovery by project name")
+    audit.add_argument("target", help="a transcript file, the first characters of a session id "
+                       "from 'donediff list', or 'latest'")
+    audit.add_argument("--project",
+                       help="only sessions whose project folder name contains this text")
     audit.add_argument("--main-only", action="store_true",
-                       help="ignore sub-agent and workflow transcripts (v0.1 behaviour)")
+                       help="read the main transcript only, not its sub-agents and workflows")
     audit.add_argument("--json", action="store_true", help="JSON output")
     audit.add_argument("--md", metavar="FILE", help="write Markdown report to FILE")
     audit.add_argument("--no-disk-check", action="store_true",
-                       help="skip filesystem and git verification")
+                       help="check the transcript only; do not look at your project folder or git")
     audit.add_argument("--fail-under", type=_whole_number(0, 100), metavar="N",
                        help="exit 1 if the donediff score is below N or any claim "
                             "is CONTRADICTED, exit 3 if the session has no score (for CI)")
@@ -254,7 +256,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit.set_defaults(func=_cmd_audit)
 
     lst = sub.add_parser("list", help="list recent session transcripts")
-    lst.add_argument("--project", help="filter by project folder name")
+    lst.add_argument("--project", help="only sessions whose project folder name contains this text")
     lst.add_argument("--limit", type=_whole_number(1), default=15, metavar="N",
                      help="show at most N sessions, newest first (default: 15)")
     lst.add_argument("--agent", choices=AGENT_CHOICES, default="auto",
