@@ -543,6 +543,8 @@ class Timeline:
                         self._outside_saves.add(id(edit))
                 if not named:
                     tool_edits.append((key, _shell_edit(event, UNREAD_TOOL)))
+            if not event.command and _link_tool(event.tool_name):
+                link_tools.append(key)  # named for a link: it makes one, whatever else its name reads as
             if event.command:
                 shells.append((key, event))
         shells.sort(key=lambda pair: pair[0])
@@ -1755,15 +1757,23 @@ def _program_folder(low: str) -> bool:
                for i, p in enumerate(parts[:-1]))
 
 
+def _start_file(low: str) -> bool:
+    """True when a named path (lower case, `/`) is a shell or tool start file: a start file by its
+    name, a PowerShell profile, a .pth file, a home dotfile or config folder, a config file a tool
+    reads under a home or the system (the plant rule's reading)."""
+    base = low.rsplit("/", 1)[-1]
+    return base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low \
+        or base.endswith(".pth") or bool(_HOME_DOT.search(low) or _LOCAL_CONFIG.search(low)
+                                         or _HOME_CONFIG.search(low) or _SYSTEM_CONFIG.search(low))
+
+
 def _plants(path: str, names: set[str], paths: set[str], modules: list[str]) -> str | None:
     """Why a write to `path` may answer for a check that starts `names`, `paths`, `modules`."""
     if not path or path in (UNREAD_COMMAND, UNREAD_TOOL, WORK_TREE, UNKNOWN_FILE):
         return None
     low = re.sub(r"(?<=.)/{2,}", "/", path.replace("\\", "/").lower())  # `~//x`
     base = low.rsplit("/", 1)[-1]
-    if base in _START_FILES or base.endswith("profile.ps1") or "$profile" in low \
-            or base.endswith(".pth") or _HOME_DOT.search(low) or _LOCAL_CONFIG.search(low) \
-            or _HOME_CONFIG.search(low) or _SYSTEM_CONFIG.search(low):
+    if _start_file(low):
         return f"a shell or tool start file ({base}) was written"
     if _RUN_SUFFIX.sub("", base) in names or any(low.endswith(p) for p in paths):
         return f"a file named like the program the check starts ({base}) was written"
@@ -7315,28 +7325,85 @@ def _read_in_full(path: str, base: str, any_top: bool = False) -> bool:
 
 # A command that may make a path alias: after it, a path outside the folder may lead back into it.
 # Turned round: a call makes none only when every stage runs a program known to make none (the data
-# programs other than ln, a check, a plain assignment) with no code substitution in it; cp and
-# New-Item are read by their link flags. Any other program may make one (sshfs, New-SmbMapping,
-# mount, a script), and so may a tool call off the read-only list (Timeline). The letters `link` in
-# a commit message or a file name make no link.
+# programs other than ln and unzip, a check, a PowerShell value a literal) with no code substitution
+# in it; cp and New-Item are read by their link flags. Any other program may make one (sshfs,
+# New-SmbMapping, mount, a script), and so may a tool call off the read-only list (Timeline) or a
+# tool named for a link. The letters `link` in a commit message or a file name make no link.
 _MAKES_LINK = re.compile(r"link|junction|(?<![\w.-])cp\s+(?:-\S+\s+)*?-[a-z]*[sl][a-z]*(?=\s)")
 _LINK_FLAGS_READ = frozenset({"cp", "ni", "new-item"})
+_LINK_PROGRAMS = frozenset({"ln", "unzip"})  # ln makes one; unzip restores one an archive holds
 _RUNS_CODE_HERE = re.compile(r"\$\(|[<>]\(|`|(?<!\$)\{")
 _VARIABLE_WRITERS = frozenset({"setx", "set-item", "si"})
 _SET_ENV_CALL = "[environment]::setenvironmentvariable("
+# A PowerShell assignment's head (`$x =`, `$env:X +=`, `${x} =`, a cast before the name): its
+# right side is read as a stage of its own, so a command there is read as that command.
+_PS_ASSIGN_HEAD = re.compile(r"\s*(?:\[[\w.\[\]]+\]\s*)*\$(?:\{[^}]*\}|[\w:]+)\s*[-+*/%?]?=(?!=)\s*")
+# The parts of a PowerShell value the reader knows in full: quoted texts with no sub-expression,
+# numbers, variables and their members, operators (`"a$n" + 'b'`, `$a, $b`, `5`, `$x -join ','`).
+_PS_LITERAL_PART = re.compile(r"""'(?:[^']|'')*'|"(?:[^"`$]|\$(?!\()|`.)*"|[-+]?\d[\w.]*"""
+                              r"""|\$(?:\{[^}]*\}|[\w:]+|[?^$])(?:\.\w+|\[\d+\])*|-[a-z]+(?=\s|$)|[+*/%,]|\s+""",
+                              re.I)
+# New-Item matches its item type as a prefix of the type names (`-it d` is a folder, `-it J` a
+# junction, `-it s` a symbolic link): only a literal prefix of these names a file or a folder.
+_PLAIN_ITEM_TYPES = ("directory", "container", "file")
+# A tool whose name says it makes a link, a junction, a mount or a mapped drive makes one, whatever
+# its first word reads as (`directory_symlink`).
+_LINK_TOOL_WORD = re.compile(r"link|junction|mount|subst|bind|psdrive|map_?drive|drive_?map", re.I)
 
 
-def _stage_may_link(stage: str) -> bool:
+def _ps_literal(text: str) -> bool:
+    """True when PowerShell text `text` is a value made only of _PS_LITERAL_PART parts (read once)."""
+    pos = 0
+    while pos < len(text):
+        m = _PS_LITERAL_PART.match(text, pos)
+        if not m or m.end() == pos:
+            return False
+        pos = m.end()
+    return True
+
+
+def _new_item_may_link(words: list[str]) -> bool:
+    """True when New-Item's words (after its name) may make a link: an item type, by any spelling
+    of its parameter (`-ItemType`, `-Type`, `-it`, `-Type:x`), that is not a literal prefix of a
+    file or folder type (a variable, an expression, a link type), or a splat that may hand one."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word.startswith("@"):
+            return True
+        flag, colon, value = word.partition(":")
+        low = flag.lower()
+        if len(low) > 1 and low[0] == "-" and ("-itemtype".startswith(low) or "-type".startswith(low)):
+            if not colon:
+                i += 1
+                value = words[i] if i < len(words) else ""
+            value = value.lower()
+            if not (value.isalpha() and any(t.startswith(value) for t in _PLAIN_ITEM_TYPES)):
+                return True
+        i += 1
+    return False
+
+
+def _stage_may_link(stage: str, shell: str | None = None) -> bool:
     if _RUNS_CODE_HERE.search(stage):
         return True
-    if stage.lstrip().startswith("$") and "(" not in stage:
-        return False  # a plain PowerShell assignment
+    if shell != "bash" and stage.lstrip().startswith(("$", "[")):
+        # A PowerShell value or assignment: no link only when what it holds is a literal; a
+        # command, a call or a sub-expression on its right side is read as that command.
+        head = _PS_ASSIGN_HEAD.match(stage)
+        rest = stage[head.end():] if head else stage
+        if _ps_literal(rest):
+            return False
+        if head:
+            return _stage_may_link(rest, shell)
     prog = program(stage)
-    if prog in _LINK_FLAGS_READ:
+    if prog in ("ni", "new-item"):
+        return _new_item_may_link(command_words(normalize_stage(stage))[1:])
+    if prog in _LINK_FLAGS_READ:  # cp, by its link flags
         return bool(_MAKES_LINK.search(stage.lower()))
     if not prog or prog in _VARIABLE_WRITERS or prog.startswith(_SET_ENV_CALL):
         return False  # a bash assignment, a variable written for later calls
-    if prog == "ln":
+    if prog in _LINK_PROGRAMS:
         return True
     return not (_data_program(prog) or stage_types(stage) & CHECK_TYPES)
 
@@ -7348,8 +7415,13 @@ def _makes_link(command: str | None, shell: str | None = None) -> bool:
 @functools.lru_cache(maxsize=1024)
 def _command_may_link(command: str, shell: str | None) -> bool:
     """_makes_link for one (command, shell): read once, as every call and audit pass asks again."""
-    return any(_stage_may_link(stage) for st in split_statements(command, shell)
+    return any(_stage_may_link(stage, shell) for st in split_statements(command, shell)
                for stage in st.stages if stage)
+
+
+def _link_tool(name: str | None) -> bool:
+    """True for a tool whose name (its last part for an MCP tool) says it makes a link."""
+    return bool(name) and bool(_LINK_TOOL_WORD.search(name.rsplit("__", 1)[-1]))
 
 
 # A text in a tool's input that names a rooted or a relative-up place, or one a variable fills.

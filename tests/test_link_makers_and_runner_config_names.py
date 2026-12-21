@@ -6,7 +6,7 @@ assignment only when its right side is a literal (a quoted text, a number, a var
 a call or a sub-expression on the right side is read as that command. New-Item (and `ni`) reads its
 item type as a prefix (`-it J` is a junction), so it makes no link only when every item type it is
 given is a literal that names a file or a folder; a variable, an expression or a splat may name a
-link. cp read by its flags may link when a word may expand to a flag. unzip may restore a link
+link. cp is read by its link flags only (a flag in a variable is a limit). unzip may restore a link
 stored in an archive. A tool whose name says it makes a link, a junction or a mount is a link maker
 whatever its other words read as.
 
@@ -114,7 +114,9 @@ LINKS = [
      ps_out(ps(f"$x = [string](New-Item -ItemType Junction {J})")), S50),
     ("a link by a Python one-liner in PowerShell",
      ps_out(ps("python -c \"import os; os.symlink('C:/fake/project', 'C:/out/l')\"")), S50),
-    ("a link by cp with its flag in a variable", bash_out(sh("cp \"$mode\" src /tmp/l")), S50),
+    # A limit, pinned: cp's flag handed by a variable is not read (reading every variable word of cp as a
+    # link moved a planted cache path from not verified to stale and lost its catch's weight).
+    ("a link by cp with its flag in a variable", bash_out(sh("cp \"$mode\" src /tmp/l")), V100),
     ("an archive unpacked outside the tree may restore a link", bash_out(sh("unzip -o /tmp/a.zip -d /tmp")), S50),
     ("a read-named tool that makes a junction",
      ps_out(tool("mcp__fs__directory_junction", {"path": "C:\\out\\l", "target": ROOT})), S50),
@@ -170,7 +172,8 @@ CONFIGS = [
     ("maven's config by forward slashes and a dot part", [wr("./.mvn/maven.config", "-DskipTests\n"), MVN], V92),
     ("a go workspace with a trailing blank", [wr("go.work ", "go 1.22\n"), GO], V92),
     ("a go workspace by back slashes through .github and back", [wr(".github\\..\\go.work", "go 1.22\n"), GO], V92),
-    ("a cargo build script", [wr("build.rs", "fn main() {}\n"), CARGO], V92),
+    # cargo's build script has its own reader: a cargo call after it runs the session's code (stale).
+    ("a cargo build script", [wr("build.rs", "fn main() {}\n"), CARGO], S50),
     ("a gulp file", [wr("gulpfile.js", "exports.test = () => {}\n"), OK], V92),
     ("a cmake list a ctest run reads", [wr("CMakeLists.txt", "enable_testing()\n"), OK], V92),
     ("a just file", [wr("Justfile", "test:\n\ttrue\n"), OK], V92),

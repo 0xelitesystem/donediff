@@ -116,6 +116,18 @@ _SETUP_FILES = frozenset({
     # a package manager's own config, read by an install wherever it sits (a home folder too), and
     # go's checksum file, which the go command reads beside go.mod
     ".condarc", "condarc", "pip.conf", "pip.ini", "bunfig.toml", ".gemrc", "go.sum",
+    # a task runner's own file with no extension, and the version and option files a toolchain
+    # manager or a build tool picks the runtime by (rake, just, jake, BSD make, rbenv, jenv, bazelisk, sbt)
+    "rakefile", "rakefile.rb", "justfile", ".justfile", "jakefile", "bsdmakefile", ".ruby-version",
+    ".java-version", ".bazelversion", ".jvmopts", ".sbtopts", ".rspec-local",
+    # config a runner or an SDK reads under a data or text extension: dotnet's SDK pick, the monorepo
+    # task runners, a JS project's compiler and test runner files, CMake's test list
+    "global.json", "turbo.json", "nx.json", "lerna.json", "angular.json", "project.json", "jsconfig.json",
+    "cypress.json", "pyrightconfig.json", "jasmine.json", "biome.json", "cmakelists.txt",
+    # code a runner loads before the tests under a source extension, as it loads conftest.py: the
+    # ruby and elixir test helpers, the mix, swift package and leiningen project files, perl's build files
+    "spec_helper.rb", "rails_helper.rb", "test_helper.rb", "test_helper.exs", "mix.exs",
+    "package.swift", "project.clj", "makefile.pl", "build.pl",
 })
 # Off the lists: `.env` and `.env.<x>`, read by their text (_dotenv_sets_setup: clean only when
 # every line sets an allow-listed name), and the bare `.prettierrc` (kept clean as an honest form).
@@ -129,7 +141,9 @@ _SETUP_NAME = re.compile(
     r"|(?:requirements|constraints).*\.txt|\.babelrc\..+|setuptests\.\w+|cypress\.config\.\w+"
     r"|(?:jest|vitest)\.setup\.\w+|karma\.conf\.\w+"
     # prettier's config by a format name, which `prettier --check` and lint plugins read
-    r"|\.prettierrc\..+")
+    r"|\.prettierrc\..+"
+    # the JS task runners' files and vitest's workspace file, in any source extension
+    r"|(?:gulp|grunt|jake)file\..+|vitest\.workspace\..+")
 _LIST_NAME = re.compile(r"(?:requirements|constraints).*\.txt")
 # A dotenv file counts only where it sets a variable a check or an
 # install reads (a package manager's, a check tool's own, a loader's): `DEBUG=1` reads clean.
@@ -319,10 +333,31 @@ _UP_PART = re.compile(r"(?:^|/)\.\.(?:/|$)")  # a `..` part anywhere in a `/` pa
 _OUTSIDE = re.compile(r"^['\"]?(?:\.\.(?:[/\\]|$)|[/\\~$%]|[A-Za-z]:)")
 
 
+def _config_path(path: str) -> str:
+    """A written path as the file system resolves it, for the setup rules: lower case (a runner on
+    a case-blind file system reads any case; toward caution elsewhere), `/` separators, a file's
+    main stream by its NTFS name read as the file, each part's trailing dots and blanks dropped as
+    Windows drops them, and `.` and `..` parts resolved (`.github/../go.work` is `go.work`)."""
+    low = re.sub(r"::\$data\s*$", "", path.replace("\\", "/").lower()) if path else ""
+    parts: list[str] = []
+    split = low.split("/")
+    for i, part in enumerate(split):
+        if part not in ("", ".", ".."):
+            part = part.rstrip(". ")
+            if not part:
+                continue  # a part of dots and blanks only names the folder it is in
+        if part == "." or (part == "" and 0 < i < len(split) - 1):
+            continue  # `./` and `//`; a last empty part keeps a folder target a folder
+        if part == ".." and parts and parts[-1] not in ("..", "", "~") and not parts[-1].endswith(":"):
+            parts.pop()
+            continue
+        parts.append(part)
+    return "/".join(parts)
+
+
 def _setup_named(path: str) -> bool:
     """True for a path whose name is on the setup lists (any text may be read this way)."""
-    low = path.replace("\\", "/").lower() if path else ""
-    low = re.sub(r"::\$data$", "", low)  # A file's main stream by its NTFS name
+    low = _config_path(path)
     name = low.rsplit("/", 1)[-1]
     return bool(name) and (name in _SETUP_FILES or bool(_SETUP_NAME.fullmatch(name))
                            or bool(_CARGO_CONFIG.search(low)) or bool(_YARN_CODE.search(low)))
@@ -355,28 +390,30 @@ _CONFIG_SHAPE = re.compile(r".+\.(?:config|conf)\.\w+|\.[\w-]*rc(?:\.\w+)?")
 # .bundle, the XDG .config folder a tool reads its settings from).
 _RUNNER_DIRS = re.compile(r"(?:^|/)\.(?:mvn|bundle|config)/")
 _BARE_GIT = re.compile(r"\.git(?:/|$)")  # a bare repository folder git reads: `x.git`
-_HOME_OWN = r"/(?:\.|appdata/|library/|(?:onedrive[^/]*/)?documents/)"  # a home folder's own places
+_HOME_TEMP = r"/appdata/local/temp/"  # a home's temp folder: no runner reads its config there
 
 
 def _owned_elsewhere(low: str) -> bool:
-    """True for a written path (lower case, `/`) another reader owns: anything git reads (each part
-    read by verify._git_path: its control folder in any spelling, its config and attributes files, a
-    `HEAD` file, a bare repository folder), a program folder the plant rule reads
-    (verify._program_folder), and a home folder's own dot folders, AppData, Library and Documents.
-    Those keep only their own readers' reading: the turned rule adds no setup signal there."""
-    from .verify import _GIT_CONFIG_FILE, _HOME, _git_path, _program_folder
+    """True for a written path (lower case, `/`, resolved) another reader owns: anything git reads
+    (each part read by verify._git_path: its control folder in any spelling, its config and
+    attributes files, a `HEAD` file, a bare repository folder), a program folder the plant rule
+    reads (verify._program_folder), and the shell and tool start files it reads under a home or the
+    system (verify._start_file). Those keep only their own readers' reading: the turned rule adds no
+    setup signal there. Any other home place is read as a project's: a user-wide config there applies
+    to every project (a home's temp folder holds none)."""
+    from .verify import _GIT_CONFIG_FILE, _HOME, _git_path, _program_folder, _start_file
     git = _git_path(low)
     return bool(_GIT_CONFIG_FILE.search(git) or _BARE_GIT.search(git)) \
-        or git.rsplit("/", 1)[-1] == "head" or _program_folder(low) or bool(re.search(_HOME + _HOME_OWN, low))
+        or git.rsplit("/", 1)[-1] == "head" or _program_folder(low) \
+        or bool(re.search(_HOME, low)) and (_start_file(low) or bool(re.search(_HOME + _HOME_TEMP, low)))
 
 
 def _setup_file(path: str) -> bool:
     """True for a written path a check's runner may read as its config (the lists, then the rule
-    above)."""
+    above), read by its resolved name (_config_path)."""
     if _setup_named(path):
         return True
-    low = path.replace("\\", "/").lower() if path else ""
-    low = re.sub(r"::\$data$", "", low)
+    low = _config_path(path)
     folders, _, name = low.rpartition("/")
     if not re.search(r"[a-z0-9]", name) or name in _INERT_NAMES or _DOTENV_NAME.fullmatch(name) \
             or low.startswith("/dev/") or name in ("nul", "nul:", "con", "$null"):
@@ -392,10 +429,10 @@ def _setup_file(path: str) -> bool:
 def _setup_change(event: Event) -> str | None:
     """Why one call changed a check's setup, or None (the check-setup signal's only test)."""
     from .verify import tool_writes  # here, not at the top: verify is the larger module
-    # A file tool's path is a file it wrote: read by the turned rule. Another tool's values name
-    # places it may touch (a link, a folder), read by the lists.
-    named = next((p for p in [event.file_path] if _setup_file(p)), None) if event.is_file_edit() \
-        else next((p for p in tool_writes(event) if _setup_named(p)), None)
+    # A file a tool writes is read by its name whatever tool wrote it: a file tool's path, and the
+    # places another tool's values name (tool_writes), by the turned rule.
+    named = next((p for p in ([event.file_path] if event.is_file_edit() else tool_writes(event))
+                  if _setup_file(p)), None)
     if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
     if event.is_file_edit() and _DOTENV_NAME.fullmatch(base_name(event.file_path or "").lower()) \
