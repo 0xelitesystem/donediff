@@ -11,8 +11,8 @@ a call are found in one pass (the same paren each opener got before, checked her
 
 The timing tests run one whole audit per shape at one and two times the input, every reader
 cache emptied before each run, the best of three at each size. Linear work at two times the
-input takes about 2 times as long, square work about 4 times; the bound is 2.2. A try over it is
-taken again, up to three times.
+input takes about 2 times as long, square work about 4 times; the bound is 2.2, and 2.5 for the
+nested openers (the reason is at NESTED_BOUND). A try over it is taken again, up to three times.
 
 Each reading asserts the exact verdict, the exact signals and the exact score, and is the one
 these shapes gave before. Every value here is made up: no real run, no real path, no personal
@@ -30,6 +30,12 @@ from donediff import cli, evidence, verify
 
 PASS = "5 passed in 0.12s"
 BOUND = 2.2  # two times the input: linear about 2, square about 4
+# The nested openers alone get 2.5. Their best-of ratio measured 2.12 to 2.30 on this code with no
+# change to the reading, and a profile at 1, 2, 4 and 8 times the input showed the same calls per
+# opener at every size: linear work with a fixed cost per opener that a busy machine pushes past
+# 2.2. Square work is about 4, so 2.5 still fails it.
+NESTED_BOUND = 2.5
+BOUNDS = {"many nested script block openers": NESTED_BOUND}
 
 
 def _sh(cmd, out=""):
@@ -92,12 +98,12 @@ def test_a_long_input_reads_as_before(tmp_path, name, calls, verdict, signals, s
 @pytest.mark.parametrize("name,calls,verdict,signals,score", SHAPES, ids=[s[0] for s in SHAPES])
 def test_twice_the_input_takes_about_twice_the_time(tmp_path, name, calls, verdict, signals, score):
     one, two = _session(tmp_path, calls(1), "one"), _session(tmp_path, calls(2), "two")
-    ratio = float("inf")
+    ratio, bound = float("inf"), BOUNDS.get(name, BOUND)
     for _ in range(3):  # a try over the bound is taken again, up to three times
         ratio = min(ratio, _best(two) / _best(one))
-        if ratio < BOUND:
+        if ratio < bound:
             break
-    assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
+    assert ratio < bound, f"two times the input took {ratio:.2f} times as long"
 
 
 def test_failing_summaries_still_read_as_failures(tmp_path):
