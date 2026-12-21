@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bisect
 import functools
+import json
 import re
 
 from .models import ClaimType
@@ -113,7 +114,7 @@ _RUNNER_ERROR_LINE = (
     r"|^!{3,} .* !{3,}[ \t]*$"
     r"|^[_ ]*ERROR collecting\b|^=+ ERRORS =+[ \t]*$"
     r"|^[ \t]*Errors[ \t]+[1-9]\d* errors?\b"
-    r"|^(?:FAILED )?\((?:\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
+    r"|^(?:FAILED )?\((?:(?!errors=[1-9])\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
     r"|^Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining\))"
     r"|^(?:[^\w\s]+[ \t]*)?[1-9]\d* problems? \([1-9]\d* errors?,"
     r"|^[1-9]\d* errors?, \d+ warnings?, \d+ informations?\b"
@@ -155,94 +156,212 @@ _FAILURE_MARKERS = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
-# A runner's summary is known by its whole shape, wherever it sits on a line.
-# Workspace runners, CI logs, build tools and terminals put any text before
-# the runner's own line (package prefixes, bracket labels, yarn's line mark, a
-# build step's "#9 4.512 ", a CI mark, timestamps), colour the counts and end
-# a progress line with a carriage return. No list of such prefixes is kept:
-# each shape below runs from where it starts to the end of the line (or ends
-# in runner words no log line holds), and whatever stands before it is the
-# prefix. A line that only holds a label and a count ("queue: 1 failed",
-# "Tests: 1 failed" with no total) is a log line, not a summary. The bare
-# counts that carry no runner words (playwright's "  1 failed", a bare "FAIL")
-# are the same text as such a log line, so they are read only at a line start,
-# by the markers above. A shape starts at a word start, not inside a word or a
-# number, and a count list only at its first count, so a long line is read in
-# one pass.
-_COLOUR_CODE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+# A runner's summary is known by its whole shape: the runner's own words, its
+# own count words and, where the runner prints one, its time or its total.
+# Such a shape is read wherever it sits on a line, since workspace runners, CI
+# logs, build tools and terminals put any text before it (package prefixes,
+# bracket labels, yarn's line mark, a build step's "#9 4.512 ", timestamps). A
+# count that carries no runner words, time or total ("queue: 1 failed", "note:
+# 2 tests failed", a "Tests:" line with no total, playwright's "  1 failed",
+# mocha's "  1 failing") is the same text as a log line, so it is read at a line
+# start (the markers above), or behind a label that stands on the line before
+# or after it too (see _runner_view). A shape starts at a word start, and a
+# count list only at its first count (not right after another count and its
+# word), and every list puts its one failed count in one place, so a long line
+# is read in one pass.
+_TERMINAL_CONTROL = re.compile(
+    # a control string (OSC titles and hyperlinks, DCS, SOS, PM, APC), 7-bit or
+    # 8-bit, up to its end mark or the line end
+    r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)?"
+    # CSI (colours, cursor moves), 7-bit or 8-bit
+    r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    # any other escape: charset selects, keypad and save modes
+    r"|\x1b[ -/]*[0-~]"
+    # any other control character, a lone ESC among them (tab, LF and CR stay)
+    r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
+)
 _SHAPE_START = r"(?<![\w.])"
-_COUNTS_START = r"(?<![\w.])(?<!, )"
-_SUMMARY_BEHIND_ANY_PREFIX = re.compile(
-    # pytest's count line, in its banner or not, ending in its time
-    _COUNTS_START + r"(?:\d+ \w+, )*[1-9]\d* (?:failed|errors?)(?:, \d+ \w+)*"
-    r" in \d+(?:\.\d+)? ?s(?:econds)?(?: \(\d+:\d\d:\d\d(?:\.\d+)?\))?[ \t]*=*[ \t]*$"
-    # jest's Tests and Test Suites lines with their total, vitest's with theirs
-    r"|" + _SHAPE_START + r"(?:Test Suites|Tests):[ \t]+(?:\d+ \w+, )*[1-9]\d* failed, "
-    r"(?:\d+ \w+, )*(?:\d+ of )?\d+ total[ \t]*$"
-    r"|" + _SHAPE_START + r"(?:Test Files|Tests)[ \t]+(?:\d+ \w+ \| )*[1-9]\d* failed"
-    r"(?: \| \d+ \w+)* \(\d+\)[ \t]*$"
-    # mocha's failing line, rspec, jasmine and mix counts
-    r"|" + _COUNTS_START + r"[1-9]\d* failing[ \t]*$"
-    r"|" + _COUNTS_START + r"(?:\d+ \w+, )*\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?"
+# A count list starts at a digit, and not right after another count and its
+# word; the longest count word the lists below take is 12 letters.
+_COUNTS_START = r"(?=\d)" + _SHAPE_START + "".join(r"(?<!\d \w{%d}, )" % n for n in range(1, 13))
+_PYTEST_WORD = r"(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)"
+# The shapes that start with a count, and those that start with a runner's
+# word, each behind one start check (read once per place on a line).
+_COUNT_SHAPES = (
+    # pytest's count line, in its banner or not, ending in its own time (two decimals)
+    r"(?:\d+ (?!failed\b|errors?\b)" + _PYTEST_WORD + r", )*[1-9]\d* (?:failed|errors?)"
+    r"(?:, \d+ " + _PYTEST_WORD + r")* in \d+\.\d\d(?:s| seconds)(?: \(\d+:\d\d:\d\d(?:\.\d+)?\))?"
+    r"[ \t]*(?:=+[ \t]*)?$"
+    # rspec, jasmine and mix counts; minitest's
+    r"|(?:\d+ \w{1,12}, )*\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?"
     r"(?:, \d+ \w+)*(?:[ \t]+\([^()\n]*\))?[ \t]*$"
-    # XCTest, gradle, cargo nextest, ctest, swift-testing, AVA, cypress, tap, node --test
-    r"|" + _SHAPE_START + r"Executed \d+ tests?, with [1-9]\d* failures?\b"
-    r"|" + _COUNTS_START + r"\d+ tests? completed, [1-9]\d* failed\b"
-    r"|" + _SHAPE_START + r"Summary \[[^\]\n]*\] \d+ tests? run: (?:\d+ \w+, )*[1-9]\d* failed\b"
-    r"|" + _COUNTS_START + r"\d+% tests passed, [1-9]\d* tests? failed out of \d+"
-    r"|" + _SHAPE_START + r"Test run with \d+ tests? failed after\b"
-    r"|" + _COUNTS_START + r"[1-9]\d* tests? failed[ \t]*$"
-    r"|" + _COUNTS_START + r"[1-9]\d* of \d+ failed \(\d+%\)"
+    r"|\d+ runs?, \d+ assertions?, (?:[1-9]\d* failures?, \d+ errors?|\d+ failures?, [1-9]\d* errors?)"
+    r"(?:, \d+ skips?)?[ \t]*$"
+    # gradle, ctest, cypress
+    r"|\d+ tests? completed, [1-9]\d* failed\b"
+    r"|\d+% tests passed, [1-9]\d* tests? failed out of \d+"
+    r"|[1-9]\d* of \d+ failed \(\d+%\)"
+    # bun: a fail count, then its own "Ran N tests across N files." line
+    r"|[1-9]\d* fail[ \t]*\n(?:[^\n]*\n){0,3}?[^\n]*?(?<![\w.])Ran \d+ tests? across \d+ files?\."
+    # cucumber's and behave's counts
+    r"|\d+ (?:scenarios?|steps?) \((?:\d+ (?!fail)\w+(?:,| \|) )*[1-9]\d* "
+    r"(?:failed|failing|failures?)(?:(?:,| \|) \d+ \w+)*\)[ \t]*$"
+    r"|\d+ (?:features?|scenarios?|steps?) passed, [1-9]\d* failed(?:, \d+ \w+)*[ \t]*$"
+    # eslint, pyright, MSBuild, rspec's errors outside examples
+    r"|[1-9]\d* problems? \([1-9]\d* errors?,"
+    r"|[1-9]\d* errors?, \d+ warnings?, \d+ informations?\b"
+    r"|[1-9]\d* Error\(s\)"
+    r"|\d+ examples?, \d+ failures?, [1-9]\d* errors? occurred outside of examples"
+)
+_WORD_SHAPES = (
+    # jest's Tests and Test Suites lines with their total, vitest's with theirs
+    r"(?:Test Suites|Tests):[ \t]+(?:\d+ (?!failed\b)\w+, )*[1-9]\d* failed, "
+    r"(?:\d+ \w+, )*(?:\d+ of )?\d+ total[ \t]*$"
+    r"|(?:Test Files|Tests)[ \t]+(?:\d+ (?!failed\b)\w+ \| )*[1-9]\d* failed(?: \| \d+ \w+)* \(\d+\)[ \t]*$"
+    # surefire, phpunit, XCTest, cargo nextest, swift-testing, the older dotnet test host
+    r"|Tests run: \d+, (?:Failures: [1-9]\d*, Errors: \d+|Failures: \d+, Errors: [1-9]\d*), Skipped: \d+\b"
+    r"|Tests: \d+, Assertions: \d+, (?:Errors: \d+, )?(?:Errors|Failures): [1-9]\d*\b"
+    r"|Executed \d+ tests?, with [1-9]\d* failures?\b"
+    r"|Summary \[[^\[\]\n]*\] \d+ tests? run: (?:\d+ (?!failed\b)\w+, )*[1-9]\d* failed\b"
+    r"|Test run with \d+ tests? failed after\b"
+    r"|Test Run (?:Failed|Aborted)\.[ \t]*$"
+    # collection errors, vitest, unittest
+    r"|ERROR collecting\b"
+    r"|Errors[ \t]+[1-9]\d* errors?\b"
+    r"|\((?:(?!errors=[1-9])\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
+    # ruff, mypy and tsc: "Found N errors" with one of their own endings
+    r"|Found [1-9]\d* errors?(?:\.| in \d+ files?(?:\.| \(checked \d+ source files?\))"
+    r"| in the same file, starting at: \S+| in \S+:\d+| \(\d+ fixed, [1-9]\d* remaining\)\.)?"
+    r"(?:[ \t]+Watching for file changes\.)?[ \t]*$"
+    # rustc and cargo, coverage, phpunit, dotnet
+    r"|error(?:\[E\d+\]:|: (?:could not compile|test failed|aborting due to)\b)"
+    r"|ERROR: Coverage for \w+ \(|Jest: \"[^\"\n]*\" coverage threshold for \w+ \("
+    r"|(?:ERRORS|FAILURES)![ \t]*$"
+    r"|Failed![ \t]+-[ \t]+Failed:[ \t]*[1-9]"
+    # go test's FAIL line for a package, and jest's FAIL line for a test file (a script file name)
+    r"|FAIL[ \t]+\S+[ \t]+\d+(?:\.\d+)?s[ \t]*$"
+    r"|FAIL[ \t]+(?:\S+[ \t]+)?\S+\.(?:[cm]?[jt]sx?|vue|svelte)(?:[ \t]+\(\d+(?:\.\d+)? ?m?s\))?[ \t]*$"
+)
+_SUMMARY_BEHIND_ANY_PREFIX = re.compile(
+    _COUNTS_START + r"(?:" + _COUNT_SHAPES + r")"
+    r"|" + _SHAPE_START + r"(?:" + _WORD_SHAPES + r")"
+    # tap and node --test marks; go test's FAIL line for a test
     r"|(?<!\S)#[ \t]+failed [1-9]\d* of \d+ tests?\b"
     r"|(?<!\S)[#\u2139][ \t]+fail[ \t]+[1-9]\d*[ \t]*$"
-    # cucumber's and behave's counts
-    r"|" + _COUNTS_START + r"\d+ (?:scenarios?|steps?) \((?:\d+ (?!fail)\w+(?:,| \|) )*[1-9]\d* "
-    r"(?:failed|failing|failures?)(?:(?:,| \|) \d+ \w+)*\)[ \t]*$"
-    r"|" + _COUNTS_START + r"\d+ (?:features?|scenarios?|steps?) passed, [1-9]\d* failed(?:, \d+ \w+)*[ \t]*$"
-    # the error lines above: pytest's stop banner (its end is looked for once
-    # per line), collection errors, vitest, unittest, ruff/mypy/tsc, eslint,
-    # pyright, MSBuild, rustc and cargo, coverage, phpunit, rspec, dotnet, make
-    r"|^(?=[^\n]* !{3,}[ \t]*$)[^\n]*?(?<![!\w])!{3,} "
-    r"|" + _SHAPE_START + r"ERROR collecting\b"
-    r"|(?<![\w=])=+ ERRORS =+[ \t]*$"
-    r"|" + _SHAPE_START + r"Errors[ \t]+[1-9]\d* errors?\b"
-    r"|" + _SHAPE_START + r"\((?:\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
-    r"|" + _SHAPE_START + r"Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining\))"
-    r"|" + _COUNTS_START + r"[1-9]\d* problems? \([1-9]\d* errors?,"
-    r"|" + _COUNTS_START + r"[1-9]\d* errors?, \d+ warnings?, \d+ informations?\b"
-    r"|" + _COUNTS_START + r"[1-9]\d* Error\(s\)"
-    r"|" + _SHAPE_START + r"error(?:\[E\d+\]:|: (?:could not compile|test failed|aborting due to)\b)"
-    r"|" + _SHAPE_START + r"(?:ERROR: Coverage for \w+ \(|Jest: \"[^\"\n]*\" coverage threshold for \w+ \()"
-    r"|" + _SHAPE_START + r"(?:ERRORS|FAILURES)![ \t]*$"
-    r"|" + _COUNTS_START + r"\d+ examples?, \d+ failures?, [1-9]\d* errors? occurred outside of examples"
-    r"|" + _SHAPE_START + r"Failed![ \t]+-[ \t]+Failed:[ \t]*[1-9]"
-    r"|^(?=[^\n]*\bError [1-9])[^\n]*?(?<![\w.-])make(?:\[\d+\])?: \*\*\* "
-    # go test's FAIL lines and jest's FAIL line for a test file
     r"|(?<![\w-])--- FAIL: \S+(?: \(\d+(?:\.\d+)?s\))?[ \t]*$"
-    r"|" + _SHAPE_START + r"FAIL[ \t]+\S+[ \t]+\d+(?:\.\d+)?s[ \t]*$"
-    r"|" + _SHAPE_START + r"FAIL[ \t]+(?:\S+[ \t]+)?\S+\.[A-Za-z]\w*(?:[ \t]+\(\d+(?:\.\d+)? ?m?s\))?[ \t]*$",
+    r"|(?<![\w=])=+ ERRORS =+[ \t]*$"
+    # pytest's stop banner in its own words, and make's error line (each end is
+    # looked for once per line)
+    r"|^(?=[^\n]* !{3,}[ \t]*$)[^\n]*?(?<![!\w])!{3,} "
+    r"(?:[\w.]*Interrupted: |stopping after |KeyboardInterrupt\b|[\w.]*Exit: )"
+    r"|^(?=[^\n]*\bError [1-9])[^\n]*?(?<![\w.-])make(?:\[\d+\])?: \*\*\* ",
     re.MULTILINE,
 )
 
+# A label is the leading part two neighbour lines share, up to a count (a word
+# of digits, never part of a label), with any digits inside a word read as any
+# digits (timestamps, "[1]", "app-1"), and ending in a part that ends in a mark
+# (":", "|", "]", ")", "}", ">", "#", a box bar) or holds a digit (a time). A
+# source location ("a_test.go:12: ") is where a test's own log line comes
+# from, not a label.
+_COUNT_WORD = re.compile(r"(?<!\S)\d+(?!\S)")
+_ANY_DIGIT = str.maketrans("123456789", "000000000")
+_LABEL_PART = re.compile(r"(\S+)[ \t]+")
+_LABEL_MARK = re.compile(r"[:|\])}>#\u2502]$|\d")
+_SOURCE_PLACE = re.compile(r"\.\w+:\d+(?::\d+)?:$")
 
-def _runner_view(output: str) -> str:
-    """The output with colour codes gone and a carriage return read as a line
-    end."""
-    return _COLOUR_CODE.sub("", output).replace("\r\n", "\n").replace("\r", "\n")
+
+def _shared_length(a: str, b: str) -> int:
+    """How many leading characters a and b share."""
+    lo, hi = 0, min(len(a), len(b))
+    if a[:hi] == b[:hi]:
+        return hi
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if a[:mid] == b[:mid]:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _label_end(key: str, shared: int) -> int:
+    """Where the label ends in the first `shared` characters of a line's key
+    (0 when they hold none)."""
+    end = 0
+    for part in _LABEL_PART.finditer(key, 0, shared):
+        if _LABEL_MARK.search(part.group(1)) and not _SOURCE_PLACE.search(part.group(1)):
+            end = part.end()
+    return end
+
+
+def _json_strings(text: str) -> list[str]:
+    """The lines of every string value in a JSON object line, terminal control
+    text dropped (a log line that carries a runner's line in a value)."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return []
+    found, todo = [], [value]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, str):
+            found.extend(_lines(item))
+        elif isinstance(item, dict):
+            todo.extend(item.values())
+        elif isinstance(item, list):
+            todo.extend(item)
+    return found
+
+
+def _lines(text: str) -> list[str]:
+    """The text's lines with every terminal escape and control character gone
+    and a carriage return read as a line end."""
+    return _TERMINAL_CONTROL.sub("", text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def _runner_view(output: str) -> tuple[str, str, str]:
+    """Three texts read once each: the output's lines (escapes gone, a carriage
+    return a line end); the rest of each line after a label that stands on the
+    line before or after it too, read with the line-start markers; and the
+    lines read only for a whole summary: a line that ends in a comma joined with
+    the next (a summary wrapped in two), and the string values of a JSON object
+    line."""
+    lines = _lines(output)
+    keys = []
+    for line in lines:
+        count = _COUNT_WORD.search(line)
+        keys.append(line[:count.start() if count else len(line)].translate(_ANY_DIGIT))
+    behind_label, whole_only = [], []
+    last = len(lines) - 1
+    for i, line in enumerate(lines):
+        key = keys[i]
+        shared = max(_shared_length(key, keys[i - 1]) if i else 0,
+                     _shared_length(key, keys[i + 1]) if i < last else 0)
+        end = _label_end(key, shared) if shared else 0
+        if end:
+            behind_label.append(line[end:])
+        bare = line.strip()
+        if bare.startswith("{") and bare.endswith("}"):
+            whole_only.extend(_json_strings(bare))
+        if bare.endswith(",") and i < last:
+            whole_only.append(line.rstrip() + " " + lines[i + 1].lstrip())
+    return "\n".join(lines), "\n".join(behind_label), "\n".join(whole_only)
 
 
 class _FailureInOutput:
-    """A failure marker at a line start in the output as it is or in its
-    runner view, or a runner's whole summary anywhere on a line of the view:
-    the view only adds, so every line read as a failure at a line start
-    before still is."""
+    """A failure marker at a line start in the output as it is, in its runner
+    view, or behind a label that stands on the lines round it; or a runner's
+    whole summary anywhere on a line of the view: the view only adds, so every
+    line read as a failure at a line start before still is."""
 
     __slots__ = ()
 
     def search(self, output: str) -> re.Match[str] | None:
-        view = _runner_view(output)
+        view, behind_label, whole_only = _runner_view(output)
         return (_FAILURE_MARKERS.search(output) or _FAILURE_MARKERS.search(view)
-                or _SUMMARY_BEHIND_ANY_PREFIX.search(view))
+                or _FAILURE_MARKERS.search(behind_label)
+                or _SUMMARY_BEHIND_ANY_PREFIX.search(view) or _SUMMARY_BEHIND_ANY_PREFIX.search(whole_only))
 
 
 FAILURE_IN_OUTPUT = _FailureInOutput()
