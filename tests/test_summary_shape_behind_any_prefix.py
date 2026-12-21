@@ -5,8 +5,8 @@ A failure count is read only in a runner's own summary. The summary is found by 
 4 passed (5)`, and the other runners' full lines), and any text before it is a prefix: any number of bracket
 labels, yarn's line mark, a build step's `#9 4.512 `, a CI log mark, a timestamp, colour codes. A line that only
 holds a label and a count (`upload queue: 1 failed`) is a log line, not a summary, and a passing run that prints
-one stays a pass. The bare counts that carry no runner words (playwright's `  1 failed`) are read only at a line
-start, as before.
+one stays a pass. The bare counts that carry no runner words (playwright's `  1 failed`) are read at a line
+start, or behind a label that stands on the line before or after them too.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
@@ -128,15 +128,15 @@ HONEST = [
      V100),
 ]
 
-# ---- controls: line-start readings are kept, and the bare count behind a prefix is a pinned limit ----
+# ---- controls: line-start readings are kept, and a bare count behind a label on the lines round it is read ----
 CONTROLS = [
     # half a jest line at a line start reads as before: a failure, toward caution
     ("half_jest_line_at_line_start_exit_0", [sh("npm test", "Tests: 1 failed")], C0),
     ("jest_lines_at_line_start_exit_0", [sh("npm test", JEST_TESTS + "\n" + JEST_SUITES)], C0),
     ("playwright_bare_count_at_line_start_exit_0", [sh("npx playwright test", "  1 failed\n  4 passed (2.1s)")], C0),
-    # the same bare count behind a label is the shape of a log line: read as a pass (a listed limit)
+    # the same bare count behind a label that stands on the next line too is the runner's line: a failure
     ("playwright_bare_count_behind_a_label_exit_0",
-     [sh("npx playwright test", "[e2e]   1 failed\n[e2e]   4 passed (2.1s)")], V100),
+     [sh("npx playwright test", "[e2e]   1 failed\n[e2e]   4 passed (2.1s)")], C0),
 ]
 
 SUMMARY_LINES = [
@@ -149,7 +149,6 @@ SUMMARY_LINES = [
     "#9 4.512       Tests  1 failed | 11 passed (12)",
     "any text at all: 1 failed, 4 passed, 1 warning in 125.12s (0:02:05)",
     "x x x x x x ==== 1 failed in 0.12 seconds ====",
-    FIVE + "  1 failing",
     FIVE + "5 tests, 1 failure (1 excluded)",
     FIVE + "Executed 5 tests, with 1 failure (0 unexpected) in 0.012 (0.013) seconds",
     FIVE + "5 tests completed, 1 failed",
@@ -167,6 +166,8 @@ SUMMARY_LINES = [
     FIVE + "Failed!  - Failed:     1, Passed:     4, Skipped:     0, Total:     5",
 ]
 NOT_SUMMARY_LINES = [
+    # mocha's failing count is bare: on one line its label stands on no line round it
+    FIVE + "  1 failing",
     "INFO sync: 2 failed, 5 retried",
     "    upload queue: 1 failed",
     "2026-12-18 10:00:01,123 [worker] 1 failed",
