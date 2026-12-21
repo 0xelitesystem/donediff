@@ -616,7 +616,7 @@ def read_only_tool(name: str, tool_input: dict | None = None) -> bool:
     text to write or a command (WRITE_INPUT_KEYS) or names where it saves
     (SAVE_TARGET_KEYS), never for an Artifact read that saves files
     (ARTIFACT_SAVE_KEYS), and never for an MCP name of more than three parts or one
-    that joins two actions (rounds 23 and 24). Input keys are read in any case."""
+    that joins two actions. Input keys are read in any case."""
     keys = {str(key).lower() for key in tool_input} if tool_input else set()
     if keys & WRITE_INPUT_KEYS or keys & SAVE_TARGET_KEYS:
         return False
