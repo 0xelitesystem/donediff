@@ -126,7 +126,7 @@ def test_an_alias_set_before_the_pass_then_called_reads_stale(tmp_path):
 
 
 # A git variable (or HOME, XDG_CONFIG_HOME) exported before the pass: the exported-loader rule
-# reads it first (it can change what the check runs, so the check never ran): UNVERIFIED 25.
+# reads it first (it can change what the check runs, so donediff cannot tell whether the check ran): UNVERIFIED 25.
 EXPORTED = [
     ("export GIT_EXTERNAL_DIFF", [sh("export GIT_EXTERNAL_DIFF=x"), OK, sh("git diff")]),
     ("export GIT_CONFIG_GLOBAL", [sh("export GIT_CONFIG_GLOBAL=x"), OK, sh("git diff")]),

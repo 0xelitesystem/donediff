@@ -84,7 +84,7 @@ def test_a_bash_call_that_moves_the_check_program_is_no_proof(tmp_path, command)
 @pytest.mark.parametrize("command", _PS_FUNCTION_DRIVE + _BASH_HASH)
 def test_the_redefined_name_is_named(command):
     why = evidence.redefined_check(command, ClaimType.TESTS_PASS)
-    assert why == "the call redefines `python`"
+    assert why == "the call defines its own `python`"
 
 
 @pytest.mark.parametrize("command", _BASH_PATH + _PS_PATH)

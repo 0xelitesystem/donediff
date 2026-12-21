@@ -3841,13 +3841,13 @@ def _unquote_word(word: str) -> str:
 # Rule for a `#` the scanner keeps as text in a PowerShell call (or one whose shell
 # is not known): it caps every check after it on its line, whichever way PowerShell
 # reads it (a comment hides the check; text lets it run: over-strict, the safe side).
-_HASH_BEFORE = "PowerShell may read the `#` before the check as a comment"
+_HASH_BEFORE = "donediff is not sure how PowerShell takes the `#` before the check"
 # PowerShell reads U+2018-U+201B as `'` and U+201C-U+201E as `"`, so a curly
 # quote can end a string early (`exit 0` or a function then runs as code). In a
 # PowerShell call or one whose shell is not known, a curly quote caps every check in
 # its statement and after it (fail closed; the readers know ASCII quotes only).
 _CURLY_QUOTE = re.compile("[\u2018-\u201e]")
-_CURLY_BEFORE = "PowerShell reads the curly quote before the check as a quote mark"
+_CURLY_BEFORE = "a curly quote before the check is a quote mark in PowerShell"
 
 
 def redefined_check(command: str, kind: ClaimType | None = None, shell: str | None = None,
@@ -3917,7 +3917,7 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
                 found = found or (f"an earlier call exported {(earlier or every)[0]}, which can change "
                                   f"what `{head}` runs")
             elif head in names:
-                found = found or f"the call redefines `{head}`"
+                found = found or f"the call defines its own `{head}`"
             elif hook:
                 found = found or (f"the call can change where `{head}` is found "
                                   "(a command lookup hook)")

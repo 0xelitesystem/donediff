@@ -429,16 +429,16 @@ def _not_started(run: Event, kind: ClaimType | None) -> str | None:
     shapes of _quiet_statement.
 
     A check stage whose program the same call redefines (a function or
-    alias, evidence.redefined_check) never ran, whatever the output shows."""
+    alias, evidence.redefined_check) may not have run, whatever the output shows."""
     if kind is not None and kind not in CHECK_TYPES:
         return None  # a deploy, commit or push is judged as before
     redefined = redefined_check(run.command, kind, exported=run.exported_before) \
         if run.command else None
     if redefined:
-        # The function or alias ran, not the check: its output proves nothing.
+        # The function or alias may have answered for the check: its output proves nothing.
         if redefined.startswith("the call can change where"):
             return f"{redefined}, so another program may have answered for the check"
-        return f"{redefined}, so the check itself never ran"
+        return f"{redefined}, so donediff cannot tell whether the check ran"
     # The shell the call ran in; unknown (None) = read both ways.
     why = skipped_check(run.command, kind, powershell=_SHELL_FLAG.get(run.run_shell)) \
         if run.command else None

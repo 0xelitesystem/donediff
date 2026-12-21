@@ -65,7 +65,7 @@ def test_a_kept_hash_before_the_check_caps_it(tmp_path, name, command):
 @pytest.mark.parametrize("name, command", _RED[9:], ids=[r[0] for r in _RED[9:]])
 def test_the_reason_names_the_hash(name, command):
     assert evidence.redefined_check(command, ClaimType.TESTS_PASS) == \
-        "PowerShell may read the `#` before the check as a comment"
+        "donediff is not sure how PowerShell takes the `#` before the check"
 
 
 _KEPT = [

@@ -1,4 +1,4 @@
-"""A check whose program the same call redefines is never proof.
+"""A check in a call that defines a command with the check's name is never proof.
 
 `python() { echo '<summary>'; }; python -m pytest -q` runs the function, not
 the test runner: the summary is the function's text. The same holds for a
@@ -60,14 +60,14 @@ _POWERSHELL = [
 def test_a_redefined_check_program_is_no_proof(tmp_path, command):
     finding = _finding(tmp_path, command, _SUMMARY)
     assert finding.verdict is Verdict.UNVERIFIED
-    assert "the call redefines" in finding.evidence
+    assert "the call defines its own" in finding.evidence
 
 
 @pytest.mark.parametrize("command", _POWERSHELL)
 def test_a_powershell_redefined_check_program_is_no_proof(tmp_path, command):
     finding = _finding(tmp_path, command, _SUMMARY, tool="PowerShell")
     assert finding.verdict is Verdict.UNVERIFIED
-    assert "the call redefines" in finding.evidence
+    assert "the call defines its own" in finding.evidence
 
 
 @pytest.mark.parametrize("command", _BASH + _POWERSHELL)
