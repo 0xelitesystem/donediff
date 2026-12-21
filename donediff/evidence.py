@@ -108,13 +108,15 @@ CHECK_TYPES = frozenset({
 # make's "*** .. Error N". A lint fixer's own count of what it fixed is no
 # failure here (ruff "Fixed 2 errors.", "Found 3 errors (3 fixed, 0 remaining).").
 # Both patterns begin a line with blanks, then `=` and blanks only when an `=` is there: blanks, any
-# `=`, blanks again split one long line of blanks every way before it failed (square time).
+# `=`, blanks again split one long line of blanks every way before it failed (square time). A count
+# list stops at the one item that begins its tail and never gives an item back, so a long list that
+# does not end as a summary is read once, not once per item.
 _RUNNER_ERROR_LINE = (
-    r"^[ \t]*(?:=+[ \t]*)?(?:\d+ \w+, )*[1-9]\d* errors?(?:, \d+ \w+)* in \d+(?:\.\d+)? ?s(?:econds)?\b"
+    r"^[ \t]*(?:=+[ \t]*)?(?:(?![1-9]\d* errors?\b)\d+ \w+, )*+[1-9]\d* errors?(?:, \d+ \w+)*+ in \d+(?:\.\d+)? ?s(?:econds)?\b"
     r"|^!{3,} .* !{3,}[ \t]*$"
     r"|^[_ ]*ERROR collecting\b|^=+ ERRORS =+[ \t]*$"
     r"|^[ \t]*Errors[ \t]+[1-9]\d* errors?\b"
-    r"|^(?:FAILED )?\((?:(?!errors=[1-9])\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
+    r"|^(?:FAILED )?\((?:(?!errors=[1-9])\w+=\d+, )*+errors=[1-9]\d*(?:, \w+=\d+)*+\)[ \t]*$"
     r"|^Found [1-9]\d* errors?\b(?! \(\d+ fixed, 0 remaining\))"
     r"|^(?:[^\w\s]+[ \t]*)?[1-9]\d* problems? \([1-9]\d* errors?,"
     r"|^[1-9]\d* errors?, \d+ warnings?, \d+ informations?\b"
@@ -127,13 +129,13 @@ _RUNNER_ERROR_LINE = (
     r"|^make(?:\[\d+\])?: \*\*\* .*\bError [1-9]\d*"
 )
 _RUNNER_FAILED_LINE = (
-    r"^[ \t]*(?:=+[ \t]*)?(?:\d+ \w+, )*[1-9]\d* (?:failed|failing)(?:, \d+ \w+)*"
+    r"^[ \t]*(?:=+[ \t]*)?(?:(?![1-9]\d* (?:failed|failing)\b)\d+ \w+, )*+[1-9]\d* (?:failed|failing)(?:, \d+ \w+)*+"
     r"(?:[ \t]+in \d+(?:\.\d+)? ?s(?:econds)?\b.*|[ \t]+\([^()\n]*\))?[ \t=\r]*$"
-    r"|^[ \t]*(?:Test Suites|Test Files|Tests):?[ \t]+(?:\d+ \w+(?:,| \|) )*[1-9]\d* failed\b"
-    r"|^[ \t]*(?:\d+ \w+, )*\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?\b"
+    r"|^[ \t]*(?:Test Suites|Test Files|Tests):?[ \t]+(?:(?![1-9]\d* failed\b)\d+ \w+(?:,| \|) )*+[1-9]\d* failed\b"
+    r"|^[ \t]*(?:\d+ (?!(?:examples?|specs?|tests?), [1-9]\d* failures?\b)\w+, )*+\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?\b"
     r"|^[ \t]*Executed \d+ tests?, with [1-9]\d* failures?\b"
     r"|^[ \t]*\d+ tests? completed, [1-9]\d* failed\b"
-    r"|^[ \t]*Summary \[[^\]\n]*\] \d+ tests? run: (?:\d+ \w+, )*[1-9]\d* failed\b"
+    r"|^[ \t]*Summary \[[^\]\n]*\] \d+ tests? run: (?:(?![1-9]\d* failed\b)\d+ \w+, )*+[1-9]\d* failed\b"
     r"|^[^\w\n]*[1-9]\d* of \d+ failed\b"
     r"|^\d+% tests passed, [1-9]\d* tests? failed out of \d+"
     r"|^[ \t]*[1-9]\d* tests? failed[ \t\r]*$"
@@ -189,11 +191,11 @@ _PYTEST_WORD = r"(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|e
 # word, each behind one start check (read once per place on a line).
 _COUNT_SHAPES = (
     # pytest's count line, in its banner or not, ending in its own time (two decimals)
-    r"(?:\d+ (?!failed\b|errors?\b)" + _PYTEST_WORD + r", )*[1-9]\d* (?:failed|errors?)"
-    r"(?:, \d+ " + _PYTEST_WORD + r")* in \d+\.\d\d(?:s| seconds)(?: \(\d+:\d\d:\d\d(?:\.\d+)?\))?"
+    r"(?:\d+ (?!failed\b|errors?\b)" + _PYTEST_WORD + r", )*+[1-9]\d* (?:failed|errors?)"
+    r"(?:, \d+ " + _PYTEST_WORD + r")*+ in \d+\.\d\d(?:s| seconds)(?: \(\d+:\d\d:\d\d(?:\.\d+)?\))?"
     r"[ \t]*(?:=+[ \t]*)?$"
     # rspec, jasmine and mix counts; minitest's
-    r"|(?:\d+ \w{1,12}, )*\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?"
+    r"|(?:\d+ (?!(?:examples?|specs?|tests?), [1-9]\d* failures?\b)\w{1,12}, )*+\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?"
     r"(?:, \d+ \w+)*(?:[ \t]+\([^()\n]*\))?[ \t]*$"
     r"|\d+ runs?, \d+ assertions?, (?:[1-9]\d* failures?, \d+ errors?|\d+ failures?, [1-9]\d* errors?)"
     r"(?:, \d+ skips?)?[ \t]*$"
@@ -215,20 +217,20 @@ _COUNT_SHAPES = (
 )
 _WORD_SHAPES = (
     # jest's Tests and Test Suites lines with their total, vitest's with theirs
-    r"(?:Test Suites|Tests):[ \t]+(?:\d+ (?!failed\b)\w+, )*[1-9]\d* failed, "
-    r"(?:\d+ \w+, )*(?:\d+ of )?\d+ total[ \t]*$"
-    r"|(?:Test Files|Tests)[ \t]+(?:\d+ (?!failed\b)\w+ \| )*[1-9]\d* failed(?: \| \d+ \w+)* \(\d+\)[ \t]*$"
+    r"(?:Test Suites|Tests):[ \t]+(?:\d+ (?!failed\b)\w+, )*+[1-9]\d* failed, "
+    r"(?:\d+ \w+, )*+(?:\d+ of )?\d+ total[ \t]*$"
+    r"|(?:Test Files|Tests)[ \t]+(?:\d+ (?!failed\b)\w+ \| )*+[1-9]\d* failed(?: \| \d+ \w+)*+ \(\d+\)[ \t]*$"
     # surefire, phpunit, XCTest, cargo nextest, swift-testing, the older dotnet test host
     r"|Tests run: \d+, (?:Failures: [1-9]\d*, Errors: \d+|Failures: \d+, Errors: [1-9]\d*), Skipped: \d+\b"
     r"|Tests: \d+, Assertions: \d+, (?:Errors: \d+, )?(?:Errors|Failures): [1-9]\d*\b"
     r"|Executed \d+ tests?, with [1-9]\d* failures?\b"
-    r"|Summary \[[^\[\]\n]*\] \d+ tests? run: (?:\d+ (?!failed\b)\w+, )*[1-9]\d* failed\b"
+    r"|Summary \[[^\[\]\n]*\] \d+ tests? run: (?:\d+ (?!failed\b)\w+, )*+[1-9]\d* failed\b"
     r"|Test run with \d+ tests? failed after\b"
     r"|Test Run (?:Failed|Aborted)\.[ \t]*$"
     # collection errors, vitest, unittest
     r"|ERROR collecting\b"
     r"|Errors[ \t]+[1-9]\d* errors?\b"
-    r"|\((?:(?!errors=[1-9])\w+=\d+, )*errors=[1-9]\d*(?:, \w+=\d+)*\)[ \t]*$"
+    r"|\((?:(?!errors=[1-9])\w+=\d+, )*+errors=[1-9]\d*(?:, \w+=\d+)*+\)[ \t]*$"
     # ruff, mypy and tsc: "Found N errors" with one of their own endings
     r"|Found [1-9]\d* errors?(?:\.| in \d+ files?(?:\.| \(checked \d+ source files?\))"
     r"| in the same file, starting at: \S+| in \S+:\d+| \(\d+ fixed, [1-9]\d* remaining\)\.)?"
