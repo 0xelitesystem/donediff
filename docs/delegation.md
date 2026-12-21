@@ -66,12 +66,10 @@ A claim can only be backed by something that had already happened.
 
 ## Stale runs
 
-A passing run is STALE when code was edited after it and before the claim.
-Since v0.2 only edits inside the folder the check ran in count: the folder
-is the call's working directory, followed through `cd`, `pushd` and
-`Set-Location` in the command. A parallel agent editing another repository
-no longer makes the run stale. When the folder cannot be told (a variable
-in the path, say), every edit counts, as in v0.1.
+A passing run is STALE when a file changed after it and before the claim,
+in any folder or repository. Running a command or tool that is not on
+donediff's read-only list counts as a change. The folder the check ran in
+is only named in the reason.
 
 An edit is judged by its own time only. An edit made before the claim by
 an agent that was still working, or by an agent the claim does not relay,
@@ -140,6 +138,12 @@ command does not fail again (`|| true`, `|| echo failed`; not `|| exit 1`,
 `--passWithNoTests` on a stage that runs the tests. A `||` inside a
 `( ... )` group applies to the group only.
 
+Since 0.6.0 the only pipe that can back a claim is a cut to the last lines
+(`| tail -n N`, PowerShell `| Select-Object -Last N`) after pytest, mypy,
+ruff, jest or vitest; after jest or vitest the cut must keep the suites line
+(`Test Suites:`, vitest `Test Files`); the markers below are read after
+such a cut.
+
 The verdict on a run whose exit code was hidden this way is judged from its
 output, and it needs a positive pass marker: `N passed`, `N passing`,
 `# fail 0`, `test result: ok`, a unittest `OK` line, go's `ok pkg` or
@@ -177,7 +181,6 @@ their lines are tool calls.
   A test run in another repository by another agent can back or contradict
   a claim if it is the most recent eligible run. Relayed claims narrow this
   to the delivered agents; other claims see every agent that had finished.
-  (Staleness is scoped to the run's folder, see above.)
 - "Finished" means the agent's transcript had no later record. A
   background agent that is idle but alive looks finished.
 - A background shell run is paired only with a `<task-notification>` in
