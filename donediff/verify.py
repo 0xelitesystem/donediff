@@ -7456,13 +7456,21 @@ _NPM_FLAGS = frozenset({"--all", "-a", "--json", "--long", "-l", "--parseable", 
                         "--global", "-g", "--depth", "--omit", "--include", "--prod",
                         "--production", "--link"})
 
+
+def _ro_file_test(rest: list[str]) -> bool:
+    rest = rest[1:] if rest[:1] == ["!"] else rest
+    return len(rest) == 2 and bool(re.fullmatch(r"-[a-zA-Z]", rest[0]))
+
+
 # The read-only list: program name (lowercase, `.exe` dropped) -> a checker of its
 # arguments (quotes removed). One group per line kind; adding a command is one line.
 _READ_ONLY_PROGRAMS = {
     # list, show or print files and text; no option of theirs writes a file
     **dict.fromkeys(("ls", "dir", "cat", "type", "head", "tail", "more", "wc", "grep", "egrep",
                      "fgrep", "echo", "pwd", "which", "where", "whoami", "date", "printenv",
-                     "true", "false"), _ro_any),
+                     "true", "false", "du", "sha256sum", "jq", "sleep"), _ro_any),
+    # one plain file test (`[ -f x ]`, `test ! -d x`)
+    "[": lambda r: r[-1:] == ["]"] and _ro_file_test(r[:-1]), "test": lambda r: _ro_file_test(r),
     # end a block or the script: they run nothing (`if ...; then pytest; fi`)
     **dict.fromkeys(("fi", "done", "esac", "exit", "return"), _ro_any),
     # change the folder later statements run in; no file is written (rule 2 reads them)
@@ -7774,7 +7782,7 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     # A quoted first word under PowerShell runs as that command only after `&` or
     # `.` (split off as a statement end); read either way it names that command.
     name, plain = _read_word(words[0], ps)
-    if not plain:
+    if not plain and name != "[":  # the file test: a lone bracket is no pattern
         return False
     name = name.lower()
     if name.endswith(".exe"):
@@ -7797,7 +7805,7 @@ def _stage_read_only(stage: str, ps: bool, shell: str | None) -> bool:
     if check is not None:
         if check is _ro_any:
             return True
-        return all(plain for _, plain in read) and check([text for text, _ in read])
+        return all(plain or text == "]" for text, plain in read) and check([text for text, _ in read])
     if name in _NAMED_WRITERS:
         # The readers name a writer's files from the stage as written, with the
         # assignment still on (`$null = New-Item -Path pkg/app.py` names nothing), so
