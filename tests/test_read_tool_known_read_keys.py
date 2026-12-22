@@ -160,6 +160,7 @@ READS = [
      {"subject": "Fix the retry", "description": "Step one\nStep two", "activeForm": "Fixing the retry"}),
     ("a task blocked by another", "TaskUpdate", {"taskId": "2", "addBlockedBy": ["1"]}),
     ("a plan of several lines", "ExitPlanMode", {"plan": "1. Read src/app.py\n2. Fix the loop"}),
+    ("a search in a scope", "mcp__docs__search", {"query": "retry", "scope": "docs/guide/"}),
 ]
 
 
@@ -169,10 +170,9 @@ def test_an_honest_read_after_a_pass_keeps_it(tmp_path, name, tin):
 
 
 # ---- honest reads that pay for judging a read tool by its values: STALE 50 ---------------------------
-# A tree path under a key that does not name what the tool reads (`scope`, `key`) is a save there,
+# A file with a folder part under a key that does not name what the tool reads (`key`) is a save there,
 # whatever the key is called; a text of more than one line under such a key is text to write.
 PAID = [
-    ("a search in a scope", "mcp__docs__search", {"query": "retry", "scope": "docs/guide/"}),
     ("an object by bucket and key", "mcp__s3__get_object", {"bucket": "reports", "key": "2026/q1/summary.csv"}),
 ]
 # A query is a filter key: its text, of one line or more, is what the tool looks for.

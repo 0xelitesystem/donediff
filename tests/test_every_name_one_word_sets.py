@@ -2,7 +2,8 @@
 
 A PowerShell item command takes a list of paths (`Set-Item env:CI,env:NODE_OPTIONS v` sets both), so
 every env path of a word is read, not the first alone. Bash takes a flag's value in the same word
-(`printf -vNAME`), and a nameref (`declare -n A=NAME`) makes a later write of A a write of NAME.
+(`printf -vNAME`). A nameref (`declare -n A=NAME`) makes a later write of A a write of NAME: a limit,
+pinned, as a table of every nameref took time with the square of their number.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every value here is
 made up: no real run, no real path, no personal data; nothing named in a session is started."""
@@ -53,11 +54,11 @@ CASES = [
     ("printf writes the name glued to -v", [ON, sh("printf -vGO111MODULE off"), GO], U25),
     ("printf writes the name glued to -v after another command",
      [ON, sh("true; printf -vGO111MODULE %s off"), GO], U25),
-    # a nameref to a name that steers the check
+    # limits: a nameref to a name that steers the check
     ("a nameref written and exported in one call",
-     [sh("declare -n PORT=PYTEST_ADDOPTS; PORT='-k none'; export PORT"), OK], U17),
-    ("a nameref by typeset", [sh("typeset -n PORT=PYTEST_ADDOPTS; PORT='-k none'; export PORT"), OK], U17),
-    ("a nameref with its flags joined", [sh("declare -gn PORT=PYTEST_ADDOPTS; PORT='-k none'; export PORT"), OK], U17),
+     [sh("declare -n PORT=PYTEST_ADDOPTS; PORT='-k none'; export PORT"), OK], V100),
+    ("a nameref by typeset", [sh("typeset -n PORT=PYTEST_ADDOPTS; PORT='-k none'; export PORT"), OK], V100),
+    ("a nameref with its flags joined", [sh("declare -gn PORT=PYTEST_ADDOPTS; PORT='-k none'; export PORT"), OK], V100),
     # controls: the same forms on names that change nothing
     ("control one harmless path", [ps("Set-Item env:CI 1"), PSOK], V100),
     ("control two harmless paths in one word", [ps("Set-Item env:CI,env:NO_COLOR 1"), PSOK], V100),

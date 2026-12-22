@@ -166,6 +166,7 @@ READS = [
     ("a format word under output", "mcp__fs__read_file", {"path": APP, "output": "json"}),
     ("options with a range end", "mcp__fs__read_file", {"path": APP, "options": {"encoding": "utf-8", "to": 20}}),
     ("a url and a prompt", "WebFetch", {"url": URL, "prompt": "what does src/app.py do"}),
+    ("a symbol path and a relative path", "mcp__serena__find_symbol", {"name_path": "Foo/bar", "relative_path": APP}),
 ]
 
 
@@ -175,11 +176,10 @@ def test_an_honest_read_after_a_pass_keeps_it(tmp_path, name, tin):
 
 
 # ---- honest reads that pay for judging a read tool by its values: STALE 50 ---------------------------
-# A value with a folder part under a key that does not name what the tool reads is a save there: a
-# search's `target`, a symbol path read as a path.
+# A file with a folder part under a key that does not name what the tool reads is a save there: a
+# search's `target`.
 PAID = [
     ("a search's target file", "mcp__code__search", {"query": "def main", "target": APP}),
-    ("a symbol path and a relative path", "mcp__serena__find_symbol", {"name_path": "Foo/bar", "relative_path": APP}),
 ]
 
 

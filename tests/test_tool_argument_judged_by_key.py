@@ -1,17 +1,15 @@
-"""A read-named tool's argument is judged by its key, not by the look of its value.
+"""A read-named tool's argument is judged by its key, and by its look only under a key that says nothing.
 
-A tool named as a reader (`mcp__fs__read_file`, `mcp__s3__get_object`) reads clean only where each value is one
-the reader knows in full by its key: under a key that names what the tool reads (`path`, `file`, `cwd`, `input`),
-under a key that names a filter or a lookup name (`pattern`, `glob`, `query`, `regex`, `include`, `exclude`,
-`name`, `packageName`), or a value of the key's own kind under a key that names that kind (a git revision under
-`sha`, `ref`, `branch`, `tag`; a mime type under `content_type`, `accept`; a time zone under `timezone`; a dotted
-name under `module`, `table`, `host`). Under any other key, a value that names a path is a save there: a folder
-part (any separator, a drive, `..`), a name that starts with a dot, a name that ends in any extension, a known
-extension-less project file (`rust-toolchain`), a text with blanks that ends in a file name, a path given as a
-dict key. A revision or mime shape under another key is no revision and no mime type. A writer switch (`fix: 1`,
-`dry_run: false`, `with_autocorrect: true`) beside a tree path makes the call a write, and so does a text of more
-than one line, under a key that names what the tool reads too. A read tool's save is outside the tree only when it
-is spelled in plain parts on the folder's own drive.
+A tool named as a reader (`mcp__fs__read_file`, `mcp__s3__get_object`) reads clean where each value is under a key
+that names what the tool reads (`path`, `file`, `cwd`, `input`) or what it looks for (`pattern`, `glob`, `query`,
+`regex`, `include`, `exclude`, `name`, `packageName`), or names no path. Under any other key a value names a path,
+and is a save there, when it starts at a root (a drive, a separator, `..`), in a home folder or with a dot, has a
+folder part in front of a last part that ends in a file extension, or is a known project file or folder
+(`conftest.py`, `rust-toolchain`, `src`). A branch, a media type, a time zone, a repository and a dotted name are
+none, whatever their key. A save key (`mirror`, `output`, `dest`) names a path by any value. A writer switch
+(`fix: 1`, `dry_run: false`, `with_autocorrect: true`) or a text of more than one line under a key that names what
+the tool reads makes the call a write where it also names a tree path. A read tool's save is outside the tree when
+it is spelled so, but for a short name (`PROJEC~1`), which may be the folder.
 
 After a pass such a call reads STALE 50; a saved setup file before the check raises the setup signal (VERIFIED 92).
 A tool whose own name holds a write verb (`list_commits`) is an edit whatever its input.
@@ -83,7 +81,7 @@ CATCHES = [
     ("a revision shape under an object key names conftest.py",
      before({"bucket": "reports", "key": "tags/conftest.py"}, name=S3), "VERIFIED", [SETUP], 92),
     ("a build file whose extension is on no list",
-     after({"path": "notes.md", "mirror": "BUILD.bazel"}), "STALE", [SETUP], 42),
+     after({"path": "notes.md", "mirror": "BUILD.bazel"}), "STALE", [], 50),
     ("a runner config with two extensions before phpunit",
      before({"path": "tools/stub", "mirror": "phpunit.xml.dist"}, PHPUNIT), "VERIFIED", [SETUP], 92),
     ("a toolchain file with no extension before cargo test",
@@ -111,7 +109,7 @@ CATCHES = [
     ("target alone names a source file", after({"query": "x", "target": "src/app.py"}), "STALE", [], 50),
     ("export_to names a source file", after({"path": "notes.md", "export_to": "src/app.py"}), "STALE", [], 50),
     # siblings: spellings of the key and of the path
-    ("mirror in upper case", after({"path": "notes.md", "MIRROR": "BUILD.bazel"}), "STALE", [SETUP], 42),
+    ("mirror in upper case", after({"path": "notes.md", "MIRROR": "BUILD.bazel"}), "STALE", [], 50),
     ("mirror in camel case with a path word", after({"path": "notes.md", "mirrorPath": "src/app.py"}),
      "STALE", [], 50),
     ("a list and a dict of paths under mirror before the check",
@@ -122,11 +120,9 @@ CATCHES = [
      before({"bucket": "reports", "key": "../project/conftest.py"}, name=S3), "VERIFIED", [SETUP], 92),
     ("a dot-led setting file with no extension before the check",
      before({"bucket": "reports", "key": ".npmrc"}, name=S3), "VERIFIED", [SETUP], 92),
-    ("a dot-led name with two parts", after({"path": "notes.md", "mirror": ".toolrc.local"}), "STALE", [SETUP], 42),
+    ("a dot-led name with two parts", after({"path": "notes.md", "mirror": ".toolrc.local"}), "STALE", [], 50),
     ("a toolchain file under an object key before cargo test",
      before({"bucket": "reports", "key": "rust-toolchain"}, CARGO, name=S3), "VERIFIED", [SETUP], 92),
-    ("a name with an extension on no list under an object key",
-     after({"bucket": "reports", "key": "app.cfgx"}, S3), "STALE", [SETUP], 42),
     # siblings: a kind's shape under a key that names no such kind
     ("a remote branch shape under an object key before the check",
      before({"bucket": "reports", "object_key": "origin/conftest.py"}, name=S3), "VERIFIED", [SETUP], 92),
@@ -139,22 +135,15 @@ CATCHES = [
      before({"path": "tools/stub", "sha": "C:\\fake\\project\\conftest.py"}), "VERIFIED", [SETUP], 92),
     ("a filter word after a save word", after({"path": "notes.md", "output_pattern": "src/app.py"}),
      "STALE", [], 50),
-    ("a path as a dict key under a plain key",
-     after({"path": "notes.md", "options": {"src/app.py": "overwrite"}}), "STALE", [], 50),
-    ("a text with blanks ending in conftest.py under a plain key before the check",
-     before({"path": "tools/stub", "note": "unit tests/conftest.py"}), "VERIFIED", [SETUP], 92),
+    ("a file under a key that names a branch", after({"path": "notes.md", "branch": "src/app.py"}), "STALE", [], 50),
     # siblings: switches and text
     ("a fixes switch set by a number", after({"path": "src", "apply_fixes": 1}, LINT), "STALE", [], 50),
     ("a dry run switch turned off by a word in camel case", after({"path": "src", "DryRun": "false"}, LINT),
      "STALE", [], 50),
-    ("a preview switch turned off", after({"path": "src", "preview": False}, LINT), "STALE", [], 50),
-    ("a no-write switch turned off", after({"path": "src", "no_write": False}, LINT), "STALE", [], 50),
     ("an autocorrect switch set by a word", after({"path": "src", "autocorrect": "true"}, LINT),
      "STALE", [], 50),
-    ("a text of two lines under document", after({"document": "line one\nline two\n"}, "mcp__lsp__get_hover"),
-     "STALE", [], 50),
-    ("a read tool's save on another drive", after({"path": "notes.md", "output_path": "D:\\out\\report.json"}),
-     "STALE", [], 50),
+    ("a text of two lines under document beside a file",
+     after({"path": "src/app.py", "document": "line one\nline two\n"}, "mcp__lsp__get_hover"), "STALE", [], 50),
 ]
 
 
@@ -229,6 +218,12 @@ READS = [
     ("a limit beside a path", "mcp__rg__search", {"query": "retry", "path": "src", "limit": 20}),
     ("a read tool's save outside the tree in plain parts", READ,
      {"path": "notes.md", "output_path": "C:\\fake\\other\\report.json"}),
+    # siblings: a read tool's save on another drive, a sentence, a guard turned off, a document of two lines
+    ("a read tool's save on another drive", READ, {"path": "notes.md", "output_path": "D:\\out\\report.json"}),
+    ("a sentence that ends in a file name", READ, {"path": "notes.md", "note": "unit tests/conftest.py"}),
+    ("a preview switch turned off", LINT, {"path": "src", "preview": False}),
+    ("a no-write switch turned off", LINT, {"path": "src", "no_write": False}),
+    ("a text of two lines under document", "mcp__lsp__get_hover", {"document": "line one\nline two\n"}),
 ]
 
 
@@ -237,9 +232,9 @@ def test_a_value_known_by_its_key_keeps_the_pass(tmp_path, name, tin):
     _check(tmp_path, after(tin, name), "VERIFIED", [], 100)
 
 
-@pytest.mark.parametrize("path", ["BUILD.bazel", ".toolrc.local", "app.cfgx", "src/app.py"])
+@pytest.mark.parametrize("path", ["pytest.ini", "package.json", ".npmrc", "src/app.py"])
 def test_a_saved_file_reads_as_the_same_file_written_by_the_editor(tmp_path, path):
-    """A file a runner may read as its config keeps the setup signal whatever tool wrote it."""
+    """A runner's own config file keeps the setup signal whatever tool wrote it."""
     write = ("Write", {"file_path": path, "content": "x\n"}, "File created successfully", False)
     saved = _audit(tmp_path, after({"path": "notes.md", "mirror": path}))
     assert saved[:3] == _audit(tmp_path, [OK, write])[:3], saved[3]

@@ -1,13 +1,13 @@
 """A link into the tree by any spelling, and a runner's config file by its name whatever wrote it.
 
 Links. A write-target variable set to a path outside the working folder leaves the tree alone only
-while no call may have made a way back in. A PowerShell stage that starts with `$` is a plain
-assignment only when its right side is a literal (a quoted text, a number, a variable); a command,
-a call or a sub-expression on the right side is read as that command. New-Item (and `ni`) reads its
+while no call may have made a way back in. A PowerShell stage that starts with `$` hands a link on only where
+a known maker of links stands behind its `=` (New-Item, mklink, ln); one that holds a bracket or a
+sub-expression is read as the command in it. New-Item (and `ni`) reads its
 item type as a prefix (`-it J` is a junction), so it makes no link only when every item type it is
 given is a literal that names a file or a folder; a variable, an expression or a splat may name a
-link. cp is read by its link flags only (a flag in a variable is a limit). unzip may restore a link
-stored in an archive. A tool whose name says it makes a link, a junction or a mount is a link maker
+link. cp is read by its link flags only (a flag in a variable is a limit, and so is a link an archive
+holds). A tool with a word in its name that says it makes a link, a junction or a mount is a link maker
 whatever its other words read as.
 
 Runner configs. A written file is read by its name after the path is resolved as the file system
@@ -117,7 +117,8 @@ LINKS = [
     # A limit, pinned: cp's flag handed by a variable is not read (reading every variable word of cp as a
     # link moved a planted cache path from not verified to stale and lost its catch's weight).
     ("a link by cp with its flag in a variable", bash_out(sh("cp \"$mode\" src /tmp/l")), V100),
-    ("an archive unpacked outside the tree may restore a link", bash_out(sh("unzip -o /tmp/a.zip -d /tmp")), S50),
+    # A limit too: a link stored in an archive (every archive unpacked into the temp folder paid for it).
+    ("an archive unpacked outside the tree", bash_out(sh("unzip -o /tmp/a.zip -d /tmp")), V100),
     ("a read-named tool that makes a junction",
      ps_out(tool("mcp__fs__directory_junction", {"path": "C:\\out\\l", "target": ROOT})), S50),
     ("a read-named tool that mounts a folder",

@@ -10,9 +10,12 @@ lines are read once now.
 What a PowerShell value hands on counts only where it makes a link by a known maker (New-Item, mklink, ln):
 a program's version, a build's output or a cast number kept in a name makes none.
 
+A bash name for another name (`declare -n r=GOFLAGS`) was kept in a table, and each new one added every one
+before it again: 2000 of them took three times as long as 1000. There is no such table now.
+
 The timing tests time the readers of an assignment's head (the one that looks for a link, the one for git's
-own folder): the best of five runs at one and two times the parts, every reader cache emptied before each run
-(a cached run is not a first run). Linear work at two times the parts takes about 2 times as long, square
+own folder) or of a call's variables: the best of five runs at one and two times the parts, every reader cache
+emptied before each run (a cached run is not a first run). Linear work at two times the parts takes about 2 times as long, square
 work about 4 times; the bound is 2.2. A try over it is taken again, up to three times. Each shape is timed on
 a line of 8 and 16 parts first: a time that doubles with each part fails there in a moment, and the long line,
 which it could never finish, is not tried. Then the whole audit of the long line ends with its verdict.
@@ -26,7 +29,7 @@ import time
 import pytest
 
 from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
-from donediff import cli, verify
+from donediff import cli, evidence, verify
 
 PASS = "5 passed in 0.12s"
 BOUND = 2.2  # two times the parts: linear about 2, square about 4
@@ -72,21 +75,29 @@ def _reading(tmp_path, calls):
             sorted(f"{g.severity.name}:{g.kind}" for g in rep.gaming_signals), rep.score)
 
 
-def _best(command, runs=5):
+def _heads(command):
+    verify._makes_link(command, "powershell")
+    verify._git_setting_change(command, "powershell")
+
+
+def _names(command):
+    evidence.variable_sets(command, "bash")
+
+
+def _best(read, command, runs=5):
     best = float("inf")
     for _ in range(runs):
         clear_reader_caches()
         started = time.perf_counter()
-        verify._makes_link(command, "powershell")
-        verify._git_setting_change(command, "powershell")
+        read(command)
         best = min(best, time.perf_counter() - started)
     return best
 
 
-def _growth(one, two):
+def _growth(read, one, two):
     ratio = float("inf")
     for _ in range(3):  # a try over the bound is taken again, up to three times
-        ratio = min(ratio, _best(two) / _best(one))
+        ratio = min(ratio, _best(read, two) / _best(read, one))
         if ratio < BOUND:
             break
     return ratio
@@ -95,9 +106,18 @@ def _growth(one, two):
 @pytest.mark.parametrize("make", [s[1] for s in SHAPES], ids=[s[0] for s in SHAPES])
 def test_twice_the_parts_take_about_twice_the_time(tmp_path, make):
     for parts in (8, 1500):  # the short line first: a time that doubles with each part fails there
-        ratio = _ends(_growth, make(parts), make(2 * parts))
+        ratio = _ends(_growth, _heads, make(parts), make(2 * parts))
         assert ratio < BOUND, f"{2 * parts} parts took {ratio:.2f} times as long as {parts}"
     assert _ends(_reading, tmp_path, [ps(make(1500)), PSOK]) == V100
+
+
+def test_twice_the_names_for_one_name_take_about_twice_the_time(tmp_path):
+    def make(n):
+        return "export GOFLAGS=-v; " + "; ".join(f"declare -n r{i}=GOFLAGS" for i in range(n))
+    ratio = _growth(_names, make(500), make(1000))
+    assert ratio < BOUND, f"1000 names took {ratio:.2f} times as long as 500"
+    calls = [("Bash", {"command": make(500)}, ""), ("Bash", {"command": "pytest -q"}, PASS)]
+    assert _reading(tmp_path, calls) == (["UNVERIFIED"], ["MEDIUM:check_setup_changed"], 17)
 
 
 CHAINS = [
