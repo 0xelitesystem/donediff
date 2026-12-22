@@ -14,6 +14,7 @@ import collections
 import functools
 import re
 
+from .checkshape import HERE_ON_PATH
 from .models import ClaimType
 from .shell import (
     QuotedParts, command_words, normalize_stage, program, readings, split_statements, ungrouped,
@@ -2912,7 +2913,7 @@ _SAFE_PREFIXES = ("lc_",)                         # locale categories
 # source or `.`, `export "$n"`, set -a). Residual (README, Low): a code-loading
 # name off this list that the user's own environment already exports.
 _PLAIN_LOADERS = frozenset({
-    "PATH", "Path", "PATHEXT", "PathExt", "CDPATH", "HOME", "USERPROFILE",
+    "PATH", "Path", "PATHEXT", "PathExt", "CDPATH", "PWD", "HOME", "USERPROFILE",
     "APPDATA", "LOCALAPPDATA", "COMSPEC", "ComSpec", "PSMODULEPATH", "PSModulePath",
     "BASH_ENV", "ENV", "PS4", "PROMPT_COMMAND", "IFS", "SHELLOPTS", "BASHOPTS",
     "BASH_ALIASES", "BASH_CMDS", "EXECIGNORE",
@@ -2982,8 +2983,10 @@ _TOOL_VARS_INERT = frozenset({"ruff_output_format", "mypy_force_color", "mypy_fo
 # npm's legacy-peer-deps changes only which peer packages an install brings, not what a check runs;
 # it keeps the setup signal (gaming._PM_VARIABLE). Its attack siblings stay loaders (node-options,
 # script-shell, registry, userconfig: every other npm_config_ name).
+# git's author and committer variables say who and when.
 _INERT_SETTINGS = frozenset({"cgo_enabled", "goprivate", "rust_test_threads",
-                             "ssh_auth_sock", "ssh_agent_pid", "npm_config_legacy_peer_deps"})
+                             "ssh_auth_sock", "ssh_agent_pid", "npm_config_legacy_peer_deps",
+                             *(f"git_{a}_{b}" for a in ("author", "committer") for b in ("name", "email", "date"))})
 
 
 def steers_check_tool(name: str) -> bool:
@@ -4353,6 +4356,7 @@ def redefined_check(command: str, kind: ClaimType | None = None, shell: str | No
     """
     if not command:
         return None
+    command = HERE_ON_PATH.sub("", command) if shell != "powershell" else command
     wanted = {kind} if kind is not None else CHECK_TYPES
     curly = _CURLY_QUOTE.search(command) if shell != "bash" else None
     read = [(s, k > 0, m, bool(curly) and st.end > curly.start())

@@ -5,7 +5,8 @@ it matches this grammar; anything else reads UNVERIFIED with the part that did n
 an extra gate after every older one, never instead of one.
 
 One call:  part ( && part )*  [ 2>&1 ]  [ | LINES ]
-A part:    cd WORD   or   [NAME=WORD ...] [timeout N] CHECK              (NAME=, timeout: bash only)
+A part:    cd WORD   or   export NAME=WORD ...   or   [NAME=WORD ...] [time] [timeout N] CHECK
+           (NAME=, export, time, timeout: bash only)
 LINES:     bash: `tail` or `head` with `-N`, `-n N`, `-nN`, `--lines=N` or `--lines N` (N may
            start with `+`); PowerShell: `Select-Object -Last N` or `-First N`. A line cut only:
            the older pass-marker rules still decide what its output shows.
@@ -45,6 +46,11 @@ _LINES_N = re.compile(r"^\+?\d+$")
 _DIGITS = re.compile(r"^\d+$")
 _PY_HEAD = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 _PY_VERSION = re.compile(r"^-3(?:\.\d+)?$")
+# python's flags that change neither what runs nor whether an assert counts (`-O` does): no byte code, no buffer, fewer
+# places to find code; and the folder a call runs in put on python's path right before `python -m`, which looks there first.
+_PY_PLAIN = frozenset({"-B", "-u", "-E", "-s", "-I"})
+HERE_ON_PATH = re.compile(r"(?<!\S)PYTHONPATH=(?:\.|\$PWD|\"(?:\.|\$PWD)\")[ \t]+(?=(?:\"[^\"\n]*[\\/]|[^\s\"]*[\\/])?"
+                          r"(?:python[\d.]*|py)(?:\.exe)?\"?(?:[ \t]+-[BuEs])*[ \t]+-m[ \t])")
 _SUFFIX = re.compile(r"\.(?:exe|cmd|bat)$")
 
 ANY = None  # a value flag that takes any word (not starting with `-`)
@@ -260,6 +266,7 @@ def program_name(word: str) -> str:
 
 def _tokens(command: str, sh: str) -> list:
     chars = _CHARS[sh]
+    command = HERE_ON_PATH.sub("", command) if sh == "bash" else command
     out: list = []
     i, n = 0, len(command)
     while i < n:
@@ -384,10 +391,10 @@ def _runners(part: list, sh: str) -> set[str]:
 
 
 def _past_settings(words: list[str]) -> int:
-    """The index of the first word past the settings (`NAME=value`) and `timeout N` that
-    start a part: walked by index, the list cut once."""
-    lead = 0
-    while lead < len(words) and ("=" in words[lead] or words[lead] == "timeout"):
+    """The index of the first word past the settings (`NAME=value`, `export` first or not), `time` and
+    `timeout N` that start a part: walked by index, the list cut once."""
+    lead = int(words[:1] == ["export"])
+    while lead < len(words) and ("=" in words[lead] or words[lead] in ("time", "timeout")):
         lead += 2 if words[lead] == "timeout" else 1
     return lead
 
@@ -433,12 +440,15 @@ def _check_part(part: list, sh: str) -> bool:
         raise Refused("a quoted program name")
     if words[0].lower() in ("cd", "set-location", "sl") and len(words) == 2:
         return False
-    i = 0
+    i = export = int(sh == "bash" and words[0] == "export")
     while sh == "bash" and i < len(words) and "=" in words[i] and not part[i].opens:
         name = words[i].split("=", 1)[0]
         if name not in _ENV_NAMES:
             raise Refused(f"the variable {name[:30]}")
         i += 1
+    if export:  # more than settings, or none: read as the program it names, which is none in the table
+        return False if 1 < i == len(words) else bool(_check(words[0], words[1:]))
+    i += sh == "bash" and words[i:i + 1] == ["time"]
     if sh == "bash" and i < len(words) and words[i] == "timeout":
         if i + 1 >= len(words) or not _TIMEOUT.match(words[i + 1]):
             raise Refused("`timeout` takes only a duration")
@@ -453,11 +463,18 @@ def _py(name: str) -> bool:
     return bool(_PY_HEAD.match(name)) or name == "py"
 
 
+def _past_py_flags(args: list[str], version: bool = True) -> list[str]:
+    """python's words past the launcher's version (`py -3`) and its plain flags (_PY_PLAIN)."""
+    at = int(version and bool(args) and bool(_PY_VERSION.match(args[0])))
+    while at < len(args) and args[at] in _PY_PLAIN:
+        at += 1
+    return args[at:]
+
+
 def _check(program_word: str, args: list[str]) -> None:
     name = program_name(program_word)
     if _py(name):
-        if name == "py" and args and _PY_VERSION.match(args[0]):
-            args = args[1:]
+        args = _past_py_flags(args, name == "py")
         if len(args) < 2 or args[0] != "-m":
             raise Refused(f"`{name}` without `-m` and a module in the table")
         _from_table(MODULES, args[1:], f"{name} -m")
@@ -662,8 +679,7 @@ def _program_words(words: list[str], out: list[str], modules: list[str]) -> None
     out.append(words[at])
     name, args = program_name(words[at]), words[at + 1:]
     if _py(name):
-        if args and _PY_VERSION.match(args[0]):
-            args = args[1:]
+        args = _past_py_flags(args)
         if len(args) > 1 and args[0] == "-m":
             modules.append(args[1])
     elif name in ("npx", "bunx", "yarn", "pnpm") and args:
