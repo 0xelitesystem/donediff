@@ -6365,12 +6365,18 @@ def _note(finding: Finding, text: str) -> Finding:
     return replace(finding, evidence=f"{finding.evidence}; {text}")
 
 
+# What bash, sh, zsh and PowerShell print of a step into a folder that failed: behind a `;` the check ran all the same,
+# in the folder before it.
+_STEP_FAILED = re.compile(r"sh: (?:line )?(?:\d+: )?cd: |:cd:\d+: |(?:^|m)(?:cd|sl|set-location) ?:\s", re.I | re.M)
+
+
 def _shape_doubt(timeline: Timeline, run: Event) -> str | None:
     """Why a passing check still backs no claim (0.6.0, fail closed): its call is not a
     known check shape (checkshape.py), or a line cut dropped the suites line of jest or
     vitest; or a file it starts, a shell start file or a function of its name was written
     or defined before it."""
-    off = checkshape.refusal(run.command, run.run_shell)
+    off = checkshape.refusal(run.command, run.run_shell) or (
+        ";" in run.command and _STEP_FAILED.search(run.output or "") and "`;` (two statements)")
     if off:
         return f"`{_short(run.command)}` passed, but it is not a recognised check shape: {off}"
     cut = checkshape.cut_summary_doubt(run.command, run.run_shell, run.output or "")

@@ -10,6 +10,7 @@ A part:    cd WORD   or   export NAME=WORD ...   or   [NAME=WORD ...] [time] [ti
 LINES:     bash: `tail` or `head` with `-N`, `-n N`, `-nN`, `--lines=N` or `--lines N` (N may
            start with `+`); PowerShell: `Select-Object -Last N` or `-First N`. A line cut only:
            the older pass-marker rules still decide what its output shows.
+bash also takes a `;` behind `cd WORD` and `export NAME=WORD ...` before the first CHECK.
 PowerShell also takes `$env:NAME = 'WORD';` and `cd WORD;` before the last part, and
 `& "PATH"` as the program when the path's base name is a program in the table.
 
@@ -17,8 +18,8 @@ Words hold only letters, digits and `_ . / : = + -` (bash adds `,`; PowerShell a
 most one pair of quotes at the end of a word. Inside the quotes a blank and `* ? [ ] { } , #`
 are allowed too: quoted, each is one literal word in bash and PowerShell alike, and none is a
 character cmd.exe reads again when a `.cmd` shim passes it on. A quoted first word is the
-program only in bash and only as a path (`"/c/Program Files/x/python.exe" -m pytest`). No `;` (but the PowerShell
-prefixes), new line, `||`, single `&`, other `|`, redirect, `$`, backtick, `%`, `^`, `@`, `!`,
+program only in bash and only as a path (`"/c/Program Files/x/python.exe" -m pytest`). No `;` (but those
+above), new line, `||`, single `&`, other `|`, redirect, `$`, backtick, `%`, `^`, `@`, `!`,
 `(`, `)`, `<` or `>` anywhere, and outside quotes no `#`, `~`, `*`, `?`, brace or bracket (an
 unquoted pattern becomes words the reading cannot see). A call whose shell is not known must
 pass both readings.
@@ -338,8 +339,13 @@ def _parts(tokens: list, sh: str) -> list[list[_Word]]:
                     and st[0].text.lower() in ("cd", "set-location", "sl") and isinstance(st[1], _Word)):
                 raise Refused("`;` (two statements)")
         tokens = statements[-1]
-    elif ";" in tokens:
-        raise Refused("`;` (two statements)")
+    elif ";" in tokens:  # behind steps and settings alone (`cd api; export CI=1; pytest`): each a part, as before `&&`
+        last = len(tokens) - 1 - tokens[::-1].index(";")
+        heads = tokens[:1] + [tokens[k + 1] for k in range(last) if tokens[k] in (";", "&&")]
+        if "|" in tokens[:last] or not all(isinstance(t, _Word) and not t.quoted and t.text in ("cd", "export")
+                                           for t in heads):
+            raise Refused("`;` (two statements)")
+        tokens = ["&&" if t == ";" else t for t in tokens]
     if tokens and tokens[-1] in ("|", "&&"):
         raise Refused(f"`{tokens[-1]}` at the end")
     cut = "|" in tokens
