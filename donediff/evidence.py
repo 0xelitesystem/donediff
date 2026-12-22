@@ -462,8 +462,6 @@ _CLAUSE_ENDS = re.compile(r"[ \t:]+[\w./@-][\w./:@-]*[ \t!]*$|[:;.!]|[ \t]+[-(]"
 _NAMES_A_SUITE = re.compile(r"[ \t]+\S+\.go:\d+: |[ \t]*\u25b6[ \t]")  # go's place of a test's print, node's mark of a suite
 _NOT_ZERO = re.compile(r"(?<![\w.])[1-9]\d*[ \t]+(?:tests?[ \t]+)?(?:fail|error)"
                        r"|\b(?:fail\w*|errors?)[ \t]*[:=][ \t]*[1-9]", re.IGNORECASE)
-_NODE_PARAMETER = re.compile(r"\.py::[^\s\[]{0,200}\[")
-_LAST_STATUS = re.compile(r"\][ \t]+(?:SKIPPED|XFAIL|XPASS|RERUN|PASSED|FAILED|ERROR)\b")
 # Marks before the words (a cross, a dot, an x before a count) and a table's border.
 _MARK = re.compile(r"[ \t]*(?:(?:[^\w\s\"'`(\[{<+\-:|\])}>#\u2502=!*.,;/\\]+|[xX](?=[ \t]+\d))[ \t]+)+|[ \t]*[|\u2502][ \t]+")
 _CROSS = re.compile(r"[\u00d7\u2715\u2716\u2717\u2718\u274cxX]")
@@ -707,17 +705,6 @@ def _passed_test(line: str) -> bool:
     if ends and ("::" in line or " > " in line or ends.group().startswith(".")):
         return True
     return bool(_STARTS_PASSED.match(line))
-
-
-def _without_parameter(line: str) -> str:
-    """pytest's line for one test without the parameter in its name (`test_x[FAILED] SKIPPED`):
-    a name may say anything. What stands before the name and after it is kept."""
-    name = _NODE_PARAMETER.search(line)
-    if not name:
-        return line
-    ends = [found.start() + 1 for found in _LAST_STATUS.finditer(line, name.end())]
-    end = ends[-1] if ends else line.rfind("]", name.end()) + 1 or len(line)
-    return line[:name.end() - 1] + line[end:]
 
 
 def _label(lead: str) -> str | None:
@@ -1361,7 +1348,6 @@ def _reading(call: _Call, i: int, net: re.Match[str] | None) -> _Doubt | None:
         return _Doubt(i, value[0], "", "", 0, value[1], value[2])
     if not text:
         return None  # a value in JSON with no failure outside its titles
-    text = _without_parameter(text)
     whole = next((w for t in [text, *_wrapped(lines, i)] if (w := _failing_total(t))), None)
     found, family = whole or (_failure_block(lines, i), "block")
     label, column, own = _place(found.string[:found.start()], family) if found else (None, 0, False)

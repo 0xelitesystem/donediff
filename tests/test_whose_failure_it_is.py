@@ -354,7 +354,7 @@ NAMES = [
     ("a_quiet_list_of_slow_tests", DOTS + "0.52s call     tests/a_test.py::test_state[FAILED]\n5 passed in 0.62s", V100),
     # the run itself says it
     ("the_test_failed", "tests/a_test.py::test_state[FAILED] FAILED                [100%]\n\n===== 5 passed in 0.12s =====", C0),
-    ("the_test_failed_among_two_workers", "[gw0] [100%] FAILED tests/a_test.py::test_state[SKIPPED] ", C0),
+    ("the_test_failed_among_two_workers", "[gw0] [100%] FAILED tests/a_test.py::test_state[SKIPPED] ", U25),
     ("the_short_summary", "FAILED tests/a_test.py::test_state[PASSED] - assert 1 == 2\n===== 5 passed in 0.12s =====", C0),
     ("the_total", "tests/a_test.py::test_state[FAILED] SKIPPED (no server)  [100%]\n\n===== 1 failed, 4 passed in 0.52s =====", C0),
 ]
