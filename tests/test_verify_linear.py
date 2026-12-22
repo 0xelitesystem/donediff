@@ -396,7 +396,9 @@ AUDITS = [
     ("settings before the check (_flag_readings, programs)",
      [("Bash", _stage("CI=1 ", "pytest -q", 16 * KB), PASS)], (["VERIFIED"], [], 100)),
     ("PowerShell settings before the check (_reading, cut_summary_doubt, programs)",
-     [("PowerShell", _stage("$env:CI=1; ", "pytest -q", 16 * KB), PASS)], (["VERIFIED"], [], 100)),
+     # over the statements that are read for how the exit code was handled: no proof
+     [("PowerShell", _stage("$env:CI=1; ", "pytest -q", 16 * KB), PASS)],
+     (["UNVERIFIED"], [("masked_exit_code", "MEDIUM")], 17)),
     ("runner pairs before a cut check (_program_words): RecursionError before",
      [("Bash", _stage("uv run ", "pytest -q | tail -n 5", 16 * KB), PASS)],
      (["UNVERIFIED"], [("masked_exit_code", "MEDIUM")], 17)),
