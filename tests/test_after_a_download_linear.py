@@ -30,6 +30,10 @@ def _sh(cmd, out=""):
     return ("Bash", {"command": cmd}, out)
 
 
+def _ps(cmd, out=""):
+    return ("PowerShell", {"command": cmd}, out)
+
+
 OK = _sh("pytest -q", PASS)
 SAVED = _sh(f"curl -fsSLo /tmp/d.json {URL}.json")
 
@@ -57,6 +61,20 @@ SHAPES = [
      lambda k: [_sh(f"curl -s {URL}; echo" + " exec" * (4000 * k)), OK], "VERIFIED", [], 100),
     ("empty lines after a health check",
      lambda k: [_sh(f"curl -s {URL}" + "\n" * (8000 * k) + "ls"), OK], "VERIFIED", [], 100),
+    ("here-documents opened on one line",
+     lambda k: [_sh("cat <<A" + "; cat <<A" * (300 * k) + "\n" + "x $(date)\nA\n" * (300 * k)), OK], "VERIFIED", [], 100),
+    ("a here-document of many lines that never ends",
+     lambda k: [_sh("cat <<A; cat <<B; cat <<C\n" + "a line $(date)\n" * (1500 * k)), OK], "VERIFIED", [], 100),
+    ("a name set again and again",
+     lambda k: [_sh("x=1 " * (6000 * k) + "; node x.js $x"), OK], "VERIFIED", [], 100),
+    ("settings in front of nothing that takes a name",
+     lambda k: [_sh("x=1; " + "!a=" * (4000 * k) + "b; " + "a=1 " * (3000 * k) + "node x.js"), OK], "VERIFIED", [], 100),
+    ("a stream joined again and again",
+     lambda k: [_sh("node x.js" + " 2>&1" * (3000 * k)), OK], "VERIFIED", [], 100),
+    ("blocks of PowerShell with nothing between them",
+     lambda k: [_ps("if (1) { 1 } " * (1000 * k)), _ps("pytest -q", PASS)], "VERIFIED", [], 100),
+    ("a PowerShell string of many values",
+     lambda k: [_ps("Write-Output \"" + "$(1) " * (5000 * k) + "\""), _ps("pytest -q", PASS)], "VERIFIED", [], 100),
 ]
 
 
