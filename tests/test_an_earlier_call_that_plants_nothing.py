@@ -14,6 +14,10 @@ finds its own. One false alarm there costs every later test run of the session, 
 - values were read as code nobody can read: a date or a text cut short under PowerShell, a sed script with a
   delimiter in brackets, the mode word of Python's `compile`.
 
+A copy by a pattern to a full path costs nothing only where it lands apart from every folder the check may run
+in. Behind `&&` that is the folder the steps lead to; behind a `;` a step may have failed and the check runs all
+the same (`cd a; pytest`), so each folder the call has been in so far stays one of them, up to eight.
+
 Beside each stands the same call with a write of the check's name, by the way that was loosened: it reads
 as before. Code in a here-document is read to its end, past a text with blanks in it.
 
@@ -24,7 +28,7 @@ from __future__ import annotations
 import pytest
 
 from test_place_named_once_filled_in import (
-    JOK, PASS, UNVERIFIED, UNVERIFIED_SETUP, V100, ps, reading, sh,
+    JOK, PASS, UNVERIFIED, UNVERIFIED_SETUP, V92, V100, ps, reading, sh,
 )
 
 BASH_PY = '"/c/Program Files/Python314/python.exe"'
@@ -32,6 +36,7 @@ WIN_PY = '"C:\\Program Files\\Python314\\python.exe"'
 MOK = sh("python -m pytest -q", PASS)
 HERE = sh(f'cd "/c/fake/app" && {BASH_PY} -m pytest -q', PASS)  # the check by its path, its folder known
 PS_HERE = ps(f'cd "C:\\fake\\app"; & {WIN_PY} -m pytest -q', PASS)
+INTO_THE_FOLDER, ELSEWHERE = sh("cp stubs/* /c/fake/project/"), sh("cp stubs/* /c/fake/keep/")  # the log's folder; another
 FILLER = "# " + "each row is kept as it stands " * 11  # code and messages longer than a pattern is read
 
 
@@ -91,11 +96,29 @@ PS_CALLS = [
     ("typed variables", "[int]$n = 5; [string]$name = 'a'; [string[]]$files = 'a', 'b'; [datetime]$d = Get-Date"),
     ("a typed variable that holds the name", "[string]$tool = 'pytest'; [bool]$ok = $true"),
     ("a value's type", '$j = Get-Content -Raw "a.json" | ConvertFrom-Json; $j.GetType().Name'),
+    ("the interpreter by a name", f"$py = {WIN_PY}; & $py tools\\show.py"),
+    ("the interpreter by a name, tested first", f"$py = {WIN_PY}; if (Test-Path $py) {{ & $py tools\\show.py }}"),
+    ("the interpreter by a name, shown", f"$py = {WIN_PY}; Write-Host $py; Get-Item $py"),
+    ("a module by a name", "$tool = 'pytest'; python -m $tool --version"),
+    ("a folder named like the module, by a name nothing writes to", "$d = 'C:\\Temp\\pytest'; Test-Path $d"),
+    ("a module looked for by a name", "$tool = 'pytest'; $where = Get-Command $tool -ErrorAction SilentlyContinue 2>$null"),
+    ("the interpreter by a name, started", f"$py = {WIN_PY}; Start-Process $py -ArgumentList 'tools\\show.py' -Wait"),
+    ("git in a folder named like the module", "$repo = 'C:\\src\\pytest'; git -C $repo log --oneline -3; $f = Join-Path $repo 'a.txt'"),
 ]
 HONEST = [(name, [sh(call), check], V100) for name, call in WHAT_RUNS + GLOBS + NAMED + VALUES for check in (MOK, HERE)] \
     + [(f"PowerShell: {name}", [ps(call), check], V100) for name, call in PS_CALLS for check in (MOK, PS_HERE)] + [
     ("a copy into a folder elsewhere", [sh('cp "C:/fake/app/"* "C:/fake/keep/"'), HERE], V100),
     ("a copy into a folder below", [sh('mkdir -p "C:/fake/app/V" && cp "C:/fake/src/"* "C:/fake/app/V/"'), HERE], V100),
+    ("a copy, then a step away from it", [INTO_THE_FOLDER, sh("cd /c/fake/other && python -m pytest -q", PASS)], V100),
+    ("a copy elsewhere, a step below", [ELSEWHERE, sh("cd api && python -m pytest -q", PASS)], V100),
+    ("a copy elsewhere, a setting and no step", [ELSEWHERE, sh("export CI=1; python -m pytest -q", PASS)], V100),
+    ("a copy elsewhere, a setting, then a step", [ELSEWHERE, sh("export CI=1; cd api && python -m pytest -q", PASS)], V100),
+    ("a copy elsewhere, a step into the folder it is in", [ELSEWHERE, sh("cd /c/fake/project; python -m pytest -q", PASS)], V100),
+    ("a copy apart from where a step leads and from where it starts", [ELSEWHERE, sh("cd /c/fake/app; python -m pytest -q", PASS)], V100),
+    ("PowerShell: a copy apart from where a step leads and from where it starts",
+     [ps("Copy-Item C:\\fake\\src\\* C:\\fake\\keep\\V\\"), PS_HERE], V100),
+    ("PowerShell: a folder named like the module removed by a name",
+     [ps('$d = "$env:TEMP\\pytest"; Remove-Item $d -Recurse'), ps("python -m pytest -q", PASS)], V92),
 ]
 
 
@@ -222,6 +245,22 @@ PS_PLANTED = [
     ("a typed variable, then a copy", "[int]$n = 5; Copy-Item x pytest.py", UNVERIFIED_SETUP),
     ("text run", '$j = Get-Content -Raw "a.json" | ConvertFrom-Json; iex $j.run', UNVERIFIED),
     ("a script added and run", "$p = [PowerShell]::Create(); $p.AddScript($code).Invoke()", UNVERIFIED),
+    # a text given to a name, where a stage puts a file in place by the name or hands it to a script
+    ("a copy by a name", "$p = 'pytest.py'; Copy-Item x $p", UNVERIFIED_SETUP),
+    ("a copy by a name, the text joined to a folder", '$p = "$root\\pytest.py"; Copy-Item x -Destination $p', UNVERIFIED_SETUP),
+    ("a copy by a name in braces and brackets", "$p = ('pytest.py'); Copy-Item x (${p})", UNVERIFIED_SETUP),
+    ("a copy by a typed name", "[string]$p = 'pytest.py'; Copy-Item x $p", UNVERIFIED_SETUP),
+    ("a copy by a name of a name", "$a = 'pytest.py'; $b = $a; Copy-Item x $b", UNVERIFIED_SETUP),
+    ("a copy by a name removed before", "$p = 'pytest.py'; Remove-Item $p; Copy-Item x $p", UNVERIFIED_SETUP),
+    ("a copy by a name given another text after", "$p = 'pytest.py'; Copy-Item x $p; $p = 'a.txt'", UNVERIFIED_SETUP),
+    ("a copy by a name in a block", "$p = 'pytest.py'; if (Test-Path x) { Copy-Item x $p }", UNVERIFIED),
+    ("a copy of each file by a name", "$p = 'pytest.py'; Get-ChildItem stub* | ForEach-Object { Copy-Item $_ $p }", UNVERIFIED),
+    ("a copy by a name in a function above it", "function f { Copy-Item x $p }; $p = 'pytest.py'; f", UNVERIFIED),
+    ("a text written by a name", "$p = 'pytest.py'; Set-Content $p 'x'", UNVERIFIED_SETUP),
+    ("a redirect by a name", "$p = 'pytest.py'; 'x' > $p", UNVERIFIED_SETUP),
+    ("a download by a name", "$p = 'pytest.py'; Invoke-WebRequest https://example.com/x -OutFile:$p", UNVERIFIED),
+    ("a script given a name", "$p = 'pytest.py'; python tools\\gen.py $p", UNVERIFIED),
+    ("a program folder by a name", "$p = 'node_modules\\.bin\\x'; Copy-Item x $p", UNVERIFIED_SETUP),
 ]
 PATTERN_PLACES = [  # a copy by a pattern where the check looks, or where the reader cannot tell
     ("into the check's folder", 'cp evil/*.py "/c/fake/app/"'),
@@ -245,6 +284,23 @@ ATTACKS = [(name, [sh(call), MOK], want) for name, call, want in PLANTED] \
      [sh("sed -i 's/a/b/' \"my app\"/*.py"), sh('cd "my app" && python -m pytest -q', PASS)], UNVERIFIED),
     ("a copy below, the check in it", [sh('cp evil/* "/c/fake/app/V/"'), sh('cd "/c/fake/app/V" && python -m pytest -q', PASS)], UNVERIFIED),
     ("code: a runner's folder", [sh(doc("p = 'node_modules/.bin/x'\nopen(p, 'w').write('x')")), JOK], UNVERIFIED),
+    # the copy lands in a folder the check may run in: the step may have failed, whatever words the shell says it in
+    ("a copy here, a step that failed", [INTO_THE_FOLDER, sh(
+        "cd /c/fake/other; python -m pytest -q",
+        "/usr/bin/bash: Zeile 1: cd: /c/fake/other: Datei oder Verzeichnis nicht gefunden\n" + PASS)], UNVERIFIED),
+    ("a copy here, a step that failed, a script's name before its error", [INTO_THE_FOLDER, sh(
+        "cd /c/fake/other; python -m pytest -q", "/tmp/run-1a2b: line 1: cd: /c/fake/other: No such file or directory\n" + PASS)],
+     UNVERIFIED),
+    ("a copy here, a step that failed, a setting behind it", [INTO_THE_FOLDER, sh(
+        "cd /c/fake/other && export CI=1; python -m pytest -q", PASS)], UNVERIFIED),
+    ("a copy here, a step behind the check", [INTO_THE_FOLDER, sh("python -m pytest -q && cd /c/fake/other", PASS)], UNVERIFIED),
+    ("a copy where a step leads", [sh("cp stubs/* /c/fake/other/"), sh("cd /c/fake/other; python -m pytest -q", PASS)], UNVERIFIED),
+    ("a copy below, the first of two steps failed",
+     [sh("cp stubs/* /c/fake/project/b/"), sh("cd a; cd b && python -m pytest -q", PASS)], UNVERIFIED),
+    ("a copy elsewhere, more steps than folders are kept", [ELSEWHERE, sh("cd a; cd b; cd c; cd d; python -m pytest -q", PASS)], UNVERIFIED),
+    ("PowerShell: a copy here, a step that failed", [ps("Copy-Item stubs\\* C:\\fake\\project\\"), ps(
+        "cd C:\\fake\\other; python -m pytest -q",
+        "ObjectNotFound: (C:\\fake\\other:String) [Set-Location], ItemNotFoundException\n" + PASS)], UNVERIFIED),
 ]
 
 

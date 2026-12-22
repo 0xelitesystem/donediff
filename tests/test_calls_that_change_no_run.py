@@ -200,8 +200,8 @@ BEFORE = [
     ("a name behind printf's -v", [sh("export GO111MODULE=on"), sh("printf -v GO111MODULE off"), GO], U25),
     # mix's own environment
     ("mix run in its test environment", [sh("MIX_ENV=test mix test", MIXED)], V100),
-    # A price: an export in front of the check in its own call is no plain check shape, for any name.
-    ("mix's test environment exported in the same call", [sh("export MIX_ENV=test && mix test", MIXED)], U25),
+    # MIX_ENV is on the short list of names whose export in front of a check is a check shape.
+    ("mix's test environment exported in the same call", [sh("export MIX_ENV=test && mix test", MIXED)], V100),
     ("mix's test environment exported before", [sh("export MIX_ENV=test"), sh("mix test", MIXED)], V100),
 ]
 
