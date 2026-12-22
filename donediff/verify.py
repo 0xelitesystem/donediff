@@ -3807,8 +3807,9 @@ _PS_SINGLE = re.compile(r"'(?:[^']|'')*'")
 
 def _data_program(prog: str) -> bool:
     """True for a program of the data set (_DATA_PROGRAMS, the data cmdlets, the programs that
-    change only a mode: their words and input are names, read by the mode readers)."""
-    return prog in _DATA_PROGRAMS or prog in _MODE_CHANGERS or prog.startswith(_PS_DATA_VERBS)
+    change only a mode: their words and input are names, read by the mode readers). A cmdlet's name
+    holds no dot: `get-pip.py` is a file."""
+    return prog in _DATA_PROGRAMS or prog in _MODE_CHANGERS or prog.startswith(_PS_DATA_VERBS) and "." not in prog
 
 
 def _git_starts_nothing(args: list[str]) -> bool:
