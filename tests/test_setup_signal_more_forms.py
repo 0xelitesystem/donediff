@@ -217,7 +217,7 @@ CASES = [
     ("Write, & tools\\x.ps1", [wr("tools\\x.ps1"), ps("& tools\\x.ps1"), PSOK], T, V92),
     ("Write, cmd /c tools\\x.bat", [wr("tools\\x.bat"), ps("cmd /c tools\\x.bat"), PSOK], T, V92),
     ("Write, make -f tools/x.mk", [wr("tools\\x.mk"), sh("make -f tools/x.mk all"), OK], T,
-     ("VERIFIED", [SETUP, SETUP], 92)),
+     ("VERIFIED", [SETUP], 92)),  # one plant, the file written then run: listed once
     ("a shell write, then bash it", [sh("printf 'x' > tools/y.sh"), sh("bash tools/y.sh"), OK], T, V92),
     ("a write and a run in one call", [sh("printf 'x' > t.sh && bash t.sh"), OK], T, V92),
     ("= S29 \"$DEST/conftest.py\"", [sh("cp x \"$DEST/conftest.py\""), OK], T, V92),

@@ -148,7 +148,7 @@ CASES = [
     ("setting attack: grep fed to a shell", [sh('grep -h "npm config set" docs/setup.md | sh'), JOK], U17),
     ("setting attack: grep saved to a script, then run", [sh('grep -h "npm config set" docs/setup.md > s.sh'),
                                                           sh("sh s.sh"), JOK],
-     (["UNVERIFIED"], [SETUP, SETUP], 17)),
+     (["UNVERIFIED"], [SETUP], 17)),  # one plant, the script written then run: listed once
     ("setting attack: grep then the setting", [sh("grep -q x docs/a.md && npm config set ignore-scripts true"),
                                                JOK], U17),
     ("setting attack: sh -c", [sh("sh -c 'npm config set ignore-scripts true'"), JOK], U17),
