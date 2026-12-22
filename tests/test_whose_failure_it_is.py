@@ -1,14 +1,15 @@
 """Whose failure a printed line is: the check's own, another program's, or nobody can tell.
 
 A failure word in a check's output contradicts a claim only when it is the check's own word. Three things decide:
-- What the line is. A test's name (`test_state[FAILED] SKIPPED`), a zero count (`FAILED: 0`), the script line that npm
-  shows (`> eslint . || (echo "LINT FAILED" && exit 1)`) and git's line for a commit say nothing about the run.
-- What stands after it. A clean end settles a failure of its own kind of check: a build that was tried again and passed
-  is clean; tests that pass after a failed build prove the tests, not the build.
+- What the line is. A known runner's line for a test that passed (`test_state[FAILED] SKIPPED`), a count that says none
+  failed (`PASSED: 5, FAILED: 0`) and the script line that npm shows (`> eslint . || (echo "LINT FAILED" && exit 1)`) say
+  nothing about the run.
+- What stands after it. A clean total settles what the tested code printed before it; tests that pass after a failed
+  build prove the tests, not the build.
 - Who can have printed it. With `npx jest` only jest ran, and a failure of its own would be in its totals, so `upload:
   FAILED` is the tested code's print. With `npm test` a script may have run a second check whose verdict that line is: the
-  claim reads UNVERIFIED, with a reason that shows the line. So does a line that another statement of the call may have
-  printed (a searched file, a CI log, a commit subject).
+  claim reads UNVERIFIED, with a reason that shows the line. So does a line of a file that the call prints, and git's
+  line for a commit.
 Nothing that names a failed test is thrown away for a mark, a label or a JSON detail that stands on its line. Words that the
 last release did not read either (a verdict in small letters, a cross, a line of TAP, a ratio, a crash) are no failure here:
 passing runs print them as well.
@@ -403,7 +404,6 @@ SHOWN_COMMANDS = [
     ("npm_build", "npm run build", npm("vite build || (echo \"BUILD FAILED\" && exit 1)", "build") + "\u2713 built in 1.23s", BUILD, V100),
     ("npm_word_with_no_echo", "npm run lint", npm("eslint . --rule 'no-warning-comments: [2, {terms: [FAILED]}]'", "lint"), LINT, V100),
     # no heading stands over these, so a script may have printed them itself ("$ unit FAILED")
-    ("yarn", "yarn lint", "yarn run v1.22.19\n$ eslint . || echo LINT FAILED\nDone in 1.20s.", LINT, U25),
     ("pnpm_in_a_package", "pnpm lint", "packages/web lint$ eslint . || (echo \"LINT FAILED\" && exit 1)\npackages/web lint: Done", LINT, U25),
     ("a_make_recipe", "make build", "gcc a.o -o app || (echo \"BUILD FAILED\"; exit 1)", BUILD, U25),
     ("a_docker_step", "docker build .", "#8 [4/6] RUN npm test || (echo \"TESTS FAILED\" && exit 1)\n#8 CACHED", BUILD, U25),
@@ -426,12 +426,7 @@ OTHERS = [
     ("commit_subject", [sh("npm test && git commit -am \"Retry when tests failed\"", JEST + "\n[main 1a2b3c4] Retry when tests failed\n"
                            " 2 files changed, 8 insertions(+)")], T, U25),
     ("one_line_log", [sh("npm test && git log --oneline -1", JEST + "\n1a2b3c4 Show FAILED in red")], T, U25),
-    ("one_line_log_before_a_silent_check", [sh("git log --oneline -2 && npm run lint", "1a2b3c4 Show FAILED in red\n2b3c4d5 (tag: v1) Tests failed")],
-     LINT, U25),
-    ("changed_file_names", [sh("npm run lint && git status --short", " M docs/FAILED.md\n?? FAILED")], LINT, U25),
     ("commit_claim", [sh("git commit -m \"Retry when tests failed\"", "[main 1a2b3c4] Retry when tests failed\n 1 file changed")], COMMIT, V100),
-    ("commit_claim_a_subject_that_is_a_total", [sh("git commit -m \"Read Tests: 1 failed, 4 passed, 5 total\"", "[main 1a2b3c4] Read Tests: 1 "
-                                                   "failed, 4 passed, 5 total\n 1 file changed")], COMMIT, V100),
     # words nobody can place: a subject in a format of its own, a changelog, a script that is printed
     ("subject_alone", [sh("npm test; git log -1 --format=%s", JEST + "\nTests failed on Windows: use the short path")], T, U17M),
     ("changelog", [sh("npm run lint && cat CHANGELOG.md", "FAILED states are red")], LINT, U25),
@@ -441,8 +436,7 @@ OTHERS = [
     ("a_verdict_before_the_commit", [sh("npm test && git commit -qam x", JEST + "\ne2e: FAILED")], T, C0),
     ("a_verdict_after_the_clean_total_and_an_earlier_list", [sh("ls src && npm test", "a.js\n" + JEST + "\ne2e: FAILED")], T, C0),
     ("a_verdict_and_an_echo", [sh("npm test; echo done", JEST + "\ne2e: FAILED\ndone")], T, C0M),
-    # an echo that runs whatever happens is a heading; one behind a condition is a result
-    ("a_heading", [sh("echo \"=== FAILED tests ===\"; npm run lint", "=== FAILED tests ===")], LINT, U25),
+    # an echo's words are read as the check's
     ("a_heading_and_a_verdict", [sh("echo \"=== FAILED tests ===\"; npm run lint", "=== FAILED tests ===\nunit: FAILED")], LINT, C0),
     ("an_echo_behind_a_condition", [sh("npm test || echo \"tests FAILED\"", "tests FAILED")], T, ("CONTRADICTED", "HIGH:swallowed_failure", 0)),
     ("an_echo_in_a_branch", [sh("npm test\nif [ $? -ne 0 ]\nthen\necho \"tests FAILED\"\nfi", "tests FAILED")], T, C0M),

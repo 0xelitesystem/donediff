@@ -451,8 +451,9 @@ _WHOLE, _END_OF, _PART = 2, 1, 0
 _LOOSE = re.compile(r"(?i:tests?[ \t]+failed|build[ \t]+failed)|FAILED")  # the markers that read anywhere on a line
 _EXPECTED = r"\bexpected\)|\b(?:as|is|was) (?:expected|wanted)\b|\b(?:expected|known)[ \t]+(?:fail\w*|errors?)\b"
 _REMARK = re.compile(_EXPECTED, re.IGNORECASE)
-_GOES_ON = re.compile(  # words by which a line says that the failure is not the end of the run
-    _EXPECTED + r"|(?<!\d )\b(?:(?:retry(?:ing)?|retried|ignor(?:ed|ing)|skipping|optional|fallback|falling back|allowed"
+_GOES_ON = re.compile(  # words by which a line says that the failure is not the end of the run; git's line for a commit
+    _EXPECTED + r"|^\[[^\[\]\n]+ [0-9a-f]{7,40}\] "
+    r"|(?<!\d )\b(?:(?:retry(?:ing)?|retried|ignor(?:ed|ing)|skipping|optional|fallback|falling back|allowed"
     r"|flaky)\b(?![ \t]*[:=][ \t]*\d)|skipped\b(?![ \t]*(?:[:=][ \t]*)?\d))|^\W*(?:npm )?warn(?:ing)?\b", re.IGNORECASE)
 _NOTHING_MORE = re.compile(  # numbers, marks and the words of a count, up to the line end
     r"(?:[ \t]*(?:[-:;,.!|/()\[\]=*#~\"'\u2502]|\d[\w.:/%]*(?![\w.:/%])"
@@ -599,25 +600,9 @@ _SHOWN_SCRIPT = re.compile(r"(?:\S+: )?> (\S[^\n]*)$")
 _COMMAND_SIGN = re.compile(r"[\"'|&;]|(?<!\S)-")  # a quote, an operator, an option
 _DOLLAR_SCRIPT = re.compile(r"(?:\S+: |\S+ \S+)?\$ (\S[^\n]*)$")
 _TOX_SCRIPT = re.compile(r"[\w.-]+: commands\w*\[\d+\]> (\S[^\n]*)$")
-# A printed line that shows a command: the failure word is what an echo in it would print (a
-# make recipe, a shell trace, a build step).
-_SHOWN_ECHO = re.compile(
-    r"(?:(?:(?:^|(?<=[ \t]))[+$>][ \t]+|\|\|[ \t]*|&&[ \t]*|;[ \t]*|[({][ \t]*|\b(?:then|else|do)[ \t]+)"
-    r"(?:echo|printf|write-\w+)[ \t]+|^[ \t]*(?:echo|printf|write-\w+)[ \t]+(?=[\"']))"
-    r"(?P<said>(?:(?:\"[^\"\n]*\"|'[^'\n]*')[ \t]*)+|[^;&|)\"'\n]*)", re.IGNORECASE)
-_ANY_ECHO = re.compile(
-    r"\b(?:echo|printf|write-host|write-output)[ \t]+(?:-\w+[ \t]+)*(\"[^\"\n]*\"|'[^'\n]*'|[^;&|)\"'\n]*)", re.IGNORECASE)
-_CONDITIONS = re.compile(r"(?<![\w$.-])(?:if|then|else|elif|for|while|until|case|do|trap|function|foreach|switch|try)(?![\w-])"
-                         r"|[{(`]|\$\(")
 _KEEPS_THE_END = re.compile(r"(?:tail|tee|tee-object|cat|out-host|out-string)(?![\w.-])"
                             r"|select(?:-object)? [^\n]*-last\b", re.IGNORECASE)
 _KEPT_IN_PART = re.compile(r"<persisted-output>|\boutput too large\b|\bcharacters truncated\b", re.IGNORECASE)
-# git's own lines: a commit with its subject, a log line, a file's state, a change count.
-_GIT_LINE = re.compile(
-    r"\[[^\[\]\n]+ [0-9a-f]{7,40}\] |(?:[*|/\\_. ]* )?[0-9a-f]{7,40} (?:\([^()\n]*\) )?\S"
-    r"|(?:[MADRCUT?!][MADRCUT?! ]| [MADRCUT]) \S"
-    r"|[ \t]+(?:modified|new file|deleted|renamed|copied|both \w+|typechange): +\S| \S[^\n|]* \| +(?:\d+|Bin)\b"
-    r"| (?:create|delete) mode \d{6} | rename \S| rewrite \S|(?:HEAD is now at|Saved working directory) ")
 # Programs that print a file's lines as they are (`git show` too: a diff or a search puts its own mark or place before them).
 _FILE_PRINTERS = frozenset({"cat", "type", "gc", "get-content", "head", "tail", "less", "more", "bat", "sed", "awk", "jq"})
 _WRITTEN_FILE = re.compile(
@@ -744,11 +729,6 @@ def _says(text: str, start: int, end: int) -> int:
     if not head.strip(" \t[*=-") and not closed:  # the line starts with the word; behind a colon it may go on as a title
         return _END_OF if not label or text[label - 1] in "])|>\u2502" else _PART
     return (_WHOLE if _few_words(head) else _END_OF) if closed else _PART
-
-
-def _shows_echo(text: str, start: int, end: int) -> bool:
-    """The line is a command, and the words at text[start:end] are what an echo in it would print."""
-    return any(shown.start("said") <= start and end <= shown.end("said") for shown in _SHOWN_ECHO.finditer(text))
 
 
 def _counts_inside(text: str) -> bool:
@@ -1006,29 +986,6 @@ class _Call:
         return found
 
     @functools.cached_property
-    def has_git(self) -> bool:
-        return any(start.startswith("git ") for start, _ in self._starts)
-
-    @functools.cached_property
-    def said(self) -> frozenset[str]:
-        """The texts that echoes of the call print whatever happens before them (a heading:
-        `echo "--- FAILED ---"`). With a condition, a loop or a group in the call none is sure."""
-        found, before = set(), ""
-        for statement in split_statements(self.command) if not _CONDITIONS.search(self.command) else []:
-            words = command_words(statement.stages[0]) if len(statement.stages) == 1 else []
-            if words and before not in ("&&", "||") and words[0].lower() in ("echo", "write-host", "write-output"):
-                text = " ".join(word for word in words[1:] if word not in ("-e", "-n", "-ne", "-en"))
-                found.add(" ".join(text.split()))
-            before = statement.op
-        return frozenset(found)
-
-    @functools.cached_property
-    def echoed(self) -> frozenset[str]:
-        """The texts that an echo of the call or of a script line it shows can print: no runner's clean end."""
-        return frozenset(" ".join(found.group(1).strip("\"' \t").split()) for text in (self.command, *self.shown.values())
-                         for found in _ANY_ECHO.finditer(text))
-
-    @functools.cached_property
     def prints_a_file(self) -> bool:
         """A statement beside the check prints a file's lines, so a total in the output may be the file's. (Such a call
         is no proof that the check passed: the clean total may be the file's as well.) A log that the call itself wrote is
@@ -1231,8 +1188,7 @@ class _FailureInOutput:
             titled = net is not None and call.titled(i)
             if none_failed or titled and not _failing_total(line):
                 continue
-            aside = call.has_git and _GIT_LINE.match(line) or call.said and " ".join(line.split()) in call.said
-            doubt = None if aside else _reading(call, i, net)
+            doubt = _reading(call, i, net)
             if doubt and doubt.own:
                 return OutputReading(doubt.found, {})
             if net and not call.only_runners(i) and not titled:
@@ -1263,7 +1219,7 @@ def _reading(call: _Call, i: int, net: re.Match[str] | None) -> _Doubt | None:
     label, column, own = _place(found.string[:found.start()], family) if found else (None, 0, False)
     if not found or family == "list" and label != "":
         doubt = _doubt(call, lines, i, text)
-        if doubt is None and found and not _shows_echo(text, found.start(), found.end()):
+        if doubt is None and found:
             doubt = _Doubt(i, found, family, None, column, _TESTS, _WHOLE, alone=True)
         if doubt is None and net and net.end() <= len(text):  # words in a sentence that no rule reads: "Ran 12 tests, 3 failed"
             doubt = _Doubt(i, net, "", "", column, CHECK_TYPES, _PART)
@@ -1321,8 +1277,6 @@ def _doubt(call: _Call, lines: list[str], i: int, text: str) -> _Doubt | None:
         for body in ([] if at else [text]) + ([text[mark.end():]] if mark else []):
             if not (found := _FAILURE_MARKERS.search(body)):
                 continue
-            if _shows_echo(body, found.start(), found.end()):
-                return None  # a command's text, not what it printed
             form, loose = _BARE_FORM.match(body), _LOOSE.fullmatch(found.group())
             about = _TESTS if loose and found.group()[:4].lower() == "test" else CHECK_TYPES
             says = _says(body, found.start(), found.end()) if loose else _PART if _REMARK.search(body) else _WHOLE
@@ -1386,8 +1340,7 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
     forms = collections.defaultdict(set)  # (label's shape, family) -> columns of its clean totals
     earliest = len(lines)
     for i in range(len(lines)):
-        if not call.captured[i] and (end := _clean_end(lines, i)) \
-                and not (call.echoed and " ".join(lines[i].split()) in call.echoed):
+        if not call.captured[i] and (end := _clean_end(lines, i)):
             label, column, family, proves = end
             forms[_shape(label), family].add(None if i == first else column)
             if proves:
