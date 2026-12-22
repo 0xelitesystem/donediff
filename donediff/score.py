@@ -8,7 +8,8 @@ Each kind of gaming signal is charged once per audit, however often it
 repeats and in however many transcripts: a session that delegates to
 600 agents would otherwise score 0 on any habit at all, and the score
 would stop telling sessions apart. Every occurrence is still listed in
-the report, with where it happened.
+the report, with where it happened; a call that uses a file whose write
+was listed for a changed check setup is that same occurrence.
 
 A session with zero claims has no score: there was nothing to audit.
 """

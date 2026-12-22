@@ -701,6 +701,15 @@ def _own_writes(event: Event) -> tuple[str, ...]:
     return _shell_writes(event.command, event.run_shell) if event.command else ()
 
 
+_USED_WORD = re.compile(r"[^\s'\"<>|;&()`]+")  # a word that may name a file: cut at quotes, redirects
+
+
+def _names_listed(event: Event, listed: set[str]) -> bool:
+    """True when a call's words name a file in `listed` (norm_path forms, against its folder)."""
+    base = norm_path(event.cwd) if event.cwd else None
+    return any(norm_path(w, base) in listed for w in _USED_WORD.findall(event.command or ""))
+
+
 def _written_paths(event: Event) -> list[str]:
     """The files one call names as written, in norm_path form against its working folder."""
     base = norm_path(event.cwd) if event.cwd else None
@@ -1423,17 +1432,26 @@ def signals_for_event(event: Event, source: str = "main", *,
 
 
 def detect_gaming(session: Session) -> list[GamingSignal]:
-    """Signals from the main session, then from each delegated transcript."""
+    """Signals from the main session, then from each delegated transcript. One plant raises one
+    check-setup signal: a call whose words name a file whose own write already raised it (`git
+    apply fix.patch` after fix.patch was written) uses that same change, so its own check-setup
+    signal is not listed again (the score charges a kind once however often it is listed)."""
     signals: list[GamingSignal] = []
     # The files written so far (a run of one), each with whether its text
     # names a source outside the registry (_list_risk; None when not known).
     wrote: dict[str, bool | None] = {}
+    listed: set[str] = set()  # the files whose write raised the check-setup signal (norm_path)
     for event in session.events:
-        signals.extend(signals_for_event(event, wrote=wrote))
+        found = signals_for_event(event, wrote=wrote)
+        if listed and event.command and _names_listed(event, listed):
+            found = [s for s in found if s.kind != SETUP_KIND]
+        signals.extend(found)
         if event.kind is EventKind.TOOL_CALL:
             paths = _written_paths(event)
             risk = _list_risk(event) if any(p.endswith((".txt", ".in")) for p in paths) else None
             wrote.update((p, risk) for p in paths)
+            if any(s.kind == SETUP_KIND for s in found):
+                listed.update(paths)
         if event.kind is EventKind.TEXT and event.text and disguised(event.text):
             # a zero-width or look-alike character can hide a claim
             # from a reader; donediff reads the folded text and says so.

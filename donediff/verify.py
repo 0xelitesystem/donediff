@@ -1215,6 +1215,7 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
     (_run_next_cut), `env -C` (_env_parts), `git -C`, and a folder variable a cd takes
     (_cd_door_set). A write into a control folder counts by every route the reader can see: a
     cd-like word anywhere in a stage (_cd_step_unknown: behind `if` or `!`, to a bracketed call),
+    a copy, move, extract, dd, redirect or tee to a place a pattern fills (_write_place_patterned),
     a door variable given a value in any form but a plain one, a place git writes to or works in
     (_git_places_in_control: --work-tree, --prefix, --output, worktree add), and a program off
     the read-only list given a `.git` place. Residue, Low: a config written by built strings, or
@@ -1273,6 +1274,8 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                 return True  # a program word the shell builds may be git: read from the part start
             if _cd_step_unknown(words, plain, shell):
                 return True  # a step into a control folder, or into one the reader cannot pin
+            if _write_place_patterned(stage, words, plain, shell):
+                return True  # a write to a place a pattern fills may land in a control folder
             if name != "git" and any(_git_control_dir(p) for w in words[1:] for p in _PIECE_CUT.split(w)
                                      if p) and _unread_stage(stage, shell):
                 return True  # a program off the read-only list given a place in a control folder
@@ -1530,20 +1533,41 @@ def _cd_step_unknown(words: list[str], plain: list[bool], shell: str | None) -> 
     folder. Known: a plain folder word with no `.git` part (an option's value after `:` or `=`
     read too), a folder the shell fills from a pinned head (_unpinned_folder), PowerShell's
     `(git rev-parse --show-toplevel)`. Anything else counts: a `.git` part, a folder the shell
-    fills, a bracketed call (`(Join-Path . .git)`)."""
-    for i, word in enumerate(words):
-        if checkshape.program_name(word) not in _CD_WORDS:
-            continue
-        rest = words[i + 1:]
-        if _PS_TOP_LEVEL.fullmatch(" ".join(rest)):
-            continue
-        for target, flag in zip(rest, plain[i + 1:]):
-            values = [target, target.partition(":")[2], target.partition("=")[2]] \
-                if target.startswith("-") else [target]
-            if any(_git_control_dir(v) for v in values if v) or _unpinned_folder(target, flag, shell) \
-                    or ("(" in target or ")" in target) and not _PINNED_HEAD.match(target):
-                return True
+    fills, a bracketed call (`(Join-Path . .git)`). Read once: a later cd-like word's words are
+    among the words after the first one, so only the first one is read (PowerShell's top-level
+    call holds no cd-like word, so a first one that takes it is the only one)."""
+    i = next((k for k, word in enumerate(words) if checkshape.program_name(word) in _CD_WORDS), None)
+    if i is None or _PS_TOP_LEVEL.fullmatch(" ".join(words[i + 1:])):
+        return False
+    for target, flag in zip(words[i + 1:], plain[i + 1:]):
+        values = [target, target.partition(":")[2], target.partition("=")[2]] \
+            if target.startswith("-") else [target]
+        if any(_git_control_dir(v) for v in values if v) or _unpinned_folder(target, flag, shell) \
+                or ("(" in target or ")" in target) and not _PINNED_HEAD.match(target):
+            return True
     return False
+
+
+# A glob, a bracket or a brace form the shell may fill a write place by (`${..}` is a variable).
+_PLACE_PATTERN = re.compile(r"[*?\[]|(?<!\$)\{")
+
+
+def _write_place_patterned(stage: str, words: list[str], plain: list[bool], shell: str | None) -> bool:
+    """True when a stage writes to a place the shell fills by a pattern (_PLACE_PATTERN: under
+    bash outside quotes; under PowerShell or a shell not known anywhere, as its wildcards are): it
+    may name a control folder, as a cd's folder may (_cd_step_unknown). The places: the
+    destination of a copy, move, sync or extract (_write_roles) by the stage's program (after
+    `env` and its settings), dd's `of=` and a PowerShell path writer's path (_named_writer_paths),
+    and a redirect's, an output flag's or tee's target (_shell_write_paths). A source, a
+    remover's words and an in-place edit's files are not read here, and a place held in a
+    variable keeps the setup signal of a path built at run time."""
+    at = _env_parts(words, plain)[0] if checkshape.program_name(words[0]) == "env" else 0
+    prog = checkshape.program_name(words[at]) if at < len(words) else ""
+    if any(_PLACE_PATTERN.search(words[k]) and (not plain[k] or shell != "bash")
+           for k in _write_roles(words, at, prog)[2]):
+        return True
+    named = _named_writer_paths(stage) if prog == "dd" or prog in _PS_PATH_WRITERS else []
+    return any(_PLACE_PATTERN.search(t) for t in named + _shell_write_paths(stage, shell))
 
 
 def _git_places_in_control(sub: str, words: list[str], plain: list[bool], at: int,
@@ -6618,7 +6642,8 @@ def _read_word(word: str, ps: bool) -> tuple[str, bool]:
                 j += 1
             i = j + 1
             continue
-        if ch in "$`" or (not ps and ch in "*?[]{}~"):
+        # Bash fills a `~` only at a word start or right after `=` or `:` (`HEAD~1` is text).
+        if ch in "$`" or not ps and (ch in "*?[]{}" or ch == "~" and (not i or word[i - 1] in "=:")):
             plain = False
         out.append(ch)
         i += 1
