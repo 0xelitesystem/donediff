@@ -357,7 +357,7 @@ HONEST = [
     ("dot files linked into a home folder by a loop",
      then("for f in .??*; do ln -sf \"$PWD/$f\" \"$HOME/$f\"; done"), UNVERIFIED_SETUP),
     ("dot files read by a script in a loop",
-     then("for f in .*; do python tools/lint.py \"$f\"; done"), UNVERIFIED),
+     then("for f in .*; do python tools/lint.py \"$f\"; done"), V100),
     ("dot files read by a script", then("python tools/lint.py .??*"), V100),
     ("dot files read by a linter", then("shellcheck .[!.]*"), V100),
     ("dot files summed", then("shasum -a 256 .*"), V100),
@@ -434,7 +434,7 @@ HONEST = [
     ("a loop that cuts an extension",
      then("for f in docs/*.md; do pandoc \"$f\" -o \"${f%.*}.html\"; done"), UNVERIFIED_SETUP),
     ("a request text with a pattern",
-     then("gh pr create --title x --body \"$(cat <<'EOF'\n- match .* here\nEOF\n)\""), UNVERIFIED),
+     then("gh pr create --title x --body \"$(cat <<'EOF'\n- match .* here\nEOF\n)\""), V100),
 ]
 
 
