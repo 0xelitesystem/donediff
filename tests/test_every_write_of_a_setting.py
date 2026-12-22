@@ -77,6 +77,7 @@ V100 = ("VERIFIED", [], 100)
 V92 = ("VERIFIED", [SETUP], 92)
 U17 = ("UNVERIFIED", [SETUP], 17)
 U25 = ("UNVERIFIED", [], 25)
+C0 = ("CONTRADICTED", [SETUP], 0)  # the run printed a failed test, whatever it was told to ignore
 S50 = ("STALE", [], 50)
 
 PAGER = "export GIT_PAGER=./tools/pager.sh; "
@@ -132,7 +133,7 @@ CASES = [
 
     # The check tools' own families, and the build reading every variable.
     ("maven options that ignore test failures", [sh("export MAVEN_OPTS=-Dmaven.test.failure.ignore=true"),
-                                                 MVN_FAIL], U17),
+                                                 MVN_FAIL], C0),
     ("maven arguments that skip the tests", [sh("export MAVEN_ARGS=-DskipTests"), MVN_OK], U17),
     ("control maven options for memory only", [sh("export MAVEN_OPTS=-Xmx2g"), MVN_OK], V100),
     ("a build property before dotnet test", [sh("export NoBuild=true"), DOT], U17),
