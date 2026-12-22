@@ -831,6 +831,7 @@ class Timeline:
         for k, earlier in zip(self._shell_keys, self._shells):
             if k >= key:
                 break
+            home = None if _LINK_WORDS.search(earlier.command) else home  # a path may lead there from now on
             name = _defines(earlier.command, names)
             if name:
                 return f"a function or alias named `{name}` was defined in an earlier call"
@@ -3305,7 +3306,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
 
 
 # A loop's head over plain words; a variable where a stage's program stands, or in an echo's text.
-_LOOP_HEAD = re.compile(r"for\s+(\w+)\s+in((?:\s+(?:\"[^\"\s`(]*\"|[^\s\"'`$(]+))+)")
+_LOOP_OF_WORDS = re.compile(r"for\s+(\w+)\s+in((?:\s+(?:\"[^\"\s`(]*\"|[^\s\"'`$(]+))+)")
 _VARIABLE_RUNS = re.compile(r"(?:^|(?<![<>=])[;&|\n(]|\b(?:do|then|else)\b)\s*(?:\w+=[^\s\"'$`]*\s+)*"
                             r"(?:\"?\$\{?(\w+)\}?\"?(?=[\s;]|$)|echo\s+\"[^\"$`]*\$\{?(\w+)\}?[^\"$`]*\"\s*(?=[;&\n]))")
 
@@ -3345,7 +3346,7 @@ def _plant_summary(command: str, shell: str | None
                 stage, opens, closes = ungrouped(grouped)
                 if not ps:
                     outer += [cwd] * opens
-                loop = None if ps else _LOOP_HEAD.fullmatch(stage)
+                loop = None if ps else _LOOP_OF_WORDS.fullmatch(stage)
                 if loop and loop[1] in _only_run(command):
                     if {_unversioned(_read_word(w, False)[0]) for w in _RAW_WORD.findall(loop[2])} <= {"python", "py"}:
                         pythons.add(loop[1])
@@ -5184,14 +5185,19 @@ def _writes_no_content(texts: list[str]) -> bool:
         or _formatter(texts, at, prog)
 
 
+_LINK_WORDS = re.compile(r"\b(?:ln|subst)\b|link|junction", re.I)
+
+
 def _landed(texts: list[str], at: int, prog: str, globs: list[str], home: str | None) -> tuple[list[str], bool]:
     """(what a stage writes by its globs, whether it is read from `home`, the folder the check runs in). A copy's names
-    land in its destination: a full path in `home` or below it is read from there, where alone `python -m` finds its module."""
+    land in its destination: a full path is read from there, where alone `python -m` finds its module; one over it or among
+    an interpreter's own modules is not told apart."""
     to = next((norm_path(texts[k]) for k in _write_roles(texts, at, prog)[2]), None) if prog in _COPY_PROGRAMS else None
     home = norm_path(home or "")
-    if not to or not home or not f"{to}/".startswith(f"{home}/"):
+    if not to or not home or to != home and f"{home}/".startswith(f"{to}/") or re.search(r"/(?:python[\d.]*|lib)/", f"{to}/"):
         return globs, False
-    return [f"{to[len(home):]}/{_PATH_SEP.split(g)[-1]}".lstrip("/") for g in globs], True
+    lead = to[len(home):] if f"{to}/".startswith(f"{home}/") else ".."
+    return [f"{lead}/{_PATH_SEP.split(g)[-1]}".lstrip("/") for g in globs], True
 
 
 def _find_patterns(texts: list[str], at: int) -> list[str]:

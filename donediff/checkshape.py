@@ -48,7 +48,7 @@ _PY_HEAD = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 _PY_VERSION = re.compile(r"^-3(?:\.\d+)?$")
 # python's flags that change neither what runs nor whether an assert counts (`-O` does): no byte code, no buffer, fewer
 # places to find code; and the folder a call runs in put on python's path right before `python -m`, which looks there first.
-_PY_PLAIN = frozenset({"-B", "-u", "-E", "-s", "-I"})
+_PY_PLAIN = frozenset({"-B", "-u", "-E", "-s"})
 HERE_ON_PATH = re.compile(r"(?<!\S)PYTHONPATH=(?:\.|\$PWD|\"(?:\.|\$PWD)\")[ \t]+(?=(?:\"[^\"\n]*[\\/]|[^\s\"]*[\\/])?"
                           r"(?:python[\d.]*|py)(?:\.exe)?\"?(?:[ \t]+-[BuEs])*[ \t]+-m[ \t])")
 _SUFFIX = re.compile(r"\.(?:exe|cmd|bat)$")
