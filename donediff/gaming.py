@@ -1367,9 +1367,19 @@ def _risky_dest_part(source: str) -> bool:
                for p in parts)
 
 
+_DOTNET_SAVES = re.compile(r"\.DownloadFile\w*\(\s*[^,()]+,\s*['\"]?([^'\"(),\s]+)", re.I)
+
+
 def _downloaded(prog: str, args: list[str]) -> str | None:
-    """A setup file a download names only in its URL: `wget URL`,
+    """A setup file a download saves: named by its output flag in any spelling (`curl -fsSLo FILE`, `iwr
+    URL -OutF FILE`: verify._saved_paths) or by .NET's DownloadFile, or only in its URL: `wget URL`,
     `curl -O URL` write the URL's last part."""
+    from .verify import _DOWNLOADERS, _OUTPUT_LETTER, _saved_paths
+    saved = _saved_paths([prog, *args], 0, prog) if prog in _DOWNLOADERS or prog in _OUTPUT_LETTER else set()
+    saved |= set(_DOTNET_SAVES.findall(" ".join(args)))
+    path = next((p for p in sorted(saved) if _setup_named(p)), None)
+    if path:
+        return f"{base_name(path)} written: a check run after it may run differently"
     if prog == "wget" or prog == "curl" and any(a in ("-O", "--remote-name") or
                                                 re.fullmatch(r"-[A-Za-z]*O[A-Za-z]*", a) for a in args):
         for arg in args:

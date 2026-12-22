@@ -3587,10 +3587,16 @@ def _ps_built_code(stages: list[str], k: int, bases: set[str]) -> None:
             _printed_code(body, True, bases)
 
 
+# The short flag a downloader names its file by.
+_OUTPUT_LETTER = {"curl": "o", "wget": "O", "wget2": "O", **dict.fromkeys(
+    ("aria2c", "axel", "http", "https", "xh", "curlie"), "o")}
+
+
 def _saved_paths(texts: list[str], at: int, prog: str) -> set[str]:
     """The files downloader `prog` at word `at` saves: curl's `-o FILE` (in a flag group too,
     `-fsSLo FILE`, or joined, `-oFILE`), `--output=FILE`, `-O` (the url's name); wget's `-O FILE`,
-    `--output-document=FILE`, else the url's name; PowerShell's `-OutFile FILE`."""
+    `--output-document=FILE`, else the url's name; PowerShell's `-OutFile FILE`; a long flag cut short
+    too (`--outp`, `-OutF`); the `-o FILE` of the tools of _OUTPUT_LETTER."""
     words = texts[at + 1:]
     names = {w.split("?")[0].rstrip("/").rsplit("/", 1)[-1] for w in words if "://" in w}
     out: set[str] = set()
@@ -3598,11 +3604,11 @@ def _saved_paths(texts: list[str], at: int, prog: str) -> set[str]:
     for j, word in enumerate(words):
         low, nxt = word.lower(), words[j + 1] if j + 1 < len(words) else ""
         flag, eq, value = word.partition("=")
-        if flag.lower() in ("--output", "--output-document"):
+        if len(flag) > 4 and any(f.startswith(flag.lower()) for f in ("--output", "--output-document")):
             out.add(value if eq else nxt)
             named = True
-        elif prog in ("curl", "wget") and word.startswith("-") and not word.startswith("--"):
-            letter = "o" if prog == "curl" else "O"
+        elif prog in _OUTPUT_LETTER and word.startswith("-") and not word.startswith("--"):
+            letter = _OUTPUT_LETTER[prog]
             if letter in word:
                 rest = word[word.index(letter) + 1:]
                 out.add(rest or nxt)
@@ -3611,7 +3617,7 @@ def _saved_paths(texts: list[str], at: int, prog: str) -> set[str]:
                 out |= names
         elif low == "--remote-name" and prog == "curl":
             out |= names
-        elif low.startswith("-outfile"):
+        elif len(low) > 4 and "-outfile".startswith(low.partition(":")[0]):
             out.add(word.partition(":")[2] or nxt)
     if prog == "wget" and not named:
         out |= names
@@ -4499,6 +4505,8 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
                 if plain and not any(name in given for given in _names_given(known.get(_CALL, ""))):
                     known[name] = text
             return bool(follow) and _names_a_program(sets, "")
+    if follow > 2 and raw and _unversioned(_read_word(raw[0], ps)[0]).lower() == "git":
+        return True  # its settings may be fetched text
     plain = stage.removeprefix("& ") if ps else stage  # as split: the readers of checks know no `&`
     if not raw or follow and (stage_types(plain) & _READ_CHECKS and checkshape.accepts(plain, sh)
                               or _stage_read_only(plain, ps, sh)):
@@ -4742,6 +4750,8 @@ _PS_PLAIN_BLOCK = re.compile(r"\s*\$_(?:\.\w+)*(?:\s+-\w+\s+[^{}()$;|&`]*)?\s*")
 # git's hooks. Named by a fetch, or by a later stage that may write there, they may be fetched text.
 _RUN_FOLDER = re.compile(r"(?:^|[\s'\"=/\\])(?:\.?venv[\w.-]*|env|\.husky|\.?git-?hooks|\.git[/\\]hooks)"
                          r"(?:[\s'\"/\\;&|)]|$)", re.I)
+# The repository's own git settings: they name programs a read-only git call runs too (a pager, fsmonitor).
+_GIT_SETTINGS = re.compile(r"(?<![\w.-])\.git[/\\]config(?![\w.-])", re.I)
 _VENV_FOLDER = re.compile(r"(?:\.[\\/])?(?:\.?venv[\w.-]*|env)(?:[\\/]|$)", re.I)
 _LOOKS_ONLY = frozenset({"ls", "dir", "stat", "du", "file", "test", "[", "[[", "cd", "echo", "printf", "rm", "rmdir",
                          "get-childitem", "gci", "test-path", "set-location", "remove-item"})
@@ -4755,7 +4765,8 @@ def after_fetch(command: str, shell: str | None, held: int = 0) -> tuple[int, bo
     whether a check of the same call ran after that program). Text is held once a download, a clone
     or an unpacked archive left it on disk, in a variable or in a program (_stage_brings_in), in an
     earlier call (`held`) or in this one; 2 when it may stand in a folder whose files a followed
-    program runs (_RUN_FOLDER). The safe set is _unread_text's with `follow`."""
+    program runs (_RUN_FOLDER), 3 when in git's own settings (_GIT_SETTINGS). The safe set is
+    _unread_text's with `follow`."""
     if not held and not _may_bring_in(command):
         return 0, False, False
     now, ran, checked = held, False, False
@@ -4772,8 +4783,9 @@ def after_fetch(command: str, shell: str | None, held: int = 0) -> tuple[int, bo
             live = live or int(brought)
             for _, grouped, stage, piped, heredoc in stages:
                 stage = _ps_whole(grouped, stage, ps)
-                if live and _RUN_FOLDER.search(stage) and not _runs_venv(stage, ps):
-                    live = 2
+                level = 3 if _GIT_SETTINGS.search(stage) else 2 if _RUN_FOLDER.search(stage) else 0
+                if live < level and live and not _runs_venv(stage, ps):
+                    live = level
                 if late and stage_types(stage.removeprefix("& ") if ps else stage) & CHECK_TYPES:
                     checked = True
                 if _stage_hands_unread(stage, ps, sh, piped, heredoc, 0, True, known, live or 1) \
@@ -4934,7 +4946,7 @@ def _stage_brings_in(stages: list[tuple], k: int, ps: bool, sh: str | None, give
         raw = _past_case(raw)
         lead = next((i for i, w in enumerate(raw) if not _LEADING_ASSIGNMENT.fullmatch(w)), len(raw))
         sets, raw = raw[:lead], raw[lead:]
-        cut =_input_redirects([_read_word(w, False)[0] for w in raw]) if "<" in stage else ()
+        cut = _input_redirects([_read_word(w, False)[0] for w in raw]) if "<" in stage else ()
         raw = [w for i, w in enumerate(raw) if i not in cut]
     if not raw:
         return False
