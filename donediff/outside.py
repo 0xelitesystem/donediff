@@ -284,7 +284,10 @@ def _sed_script(args: list[str]) -> str | None:
 def _sed_runs_nothing(script: str, writes: bool) -> bool:
     """True when every command of a sed script is known and none starts a program: GNU sed does so by
     its `e` command and by the `e` flag of `s`. A letter not known, a part left open or a delimiter
-    inside brackets fails it; with `writes` False, so does a command that writes a file."""
+    inside brackets fails it; with `writes` False, so does a command that writes a file. A script with
+    no `e`, no `w` and no shell variable does neither, however its parts are cut."""
+    if not re.search(r"[ewW`]|\$[\w{(]", script):
+        return True
     i, n = 0, len(script)
     while i < n:
         ch = script[i]
