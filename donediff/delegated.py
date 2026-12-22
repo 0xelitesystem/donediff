@@ -37,7 +37,7 @@ import re
 from pathlib import Path
 
 from .evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, passed_counts
-from .gaming import signals_for_event
+from .gaming import SETUP_KIND, AfterFetch, after_fetch_signal, signals_for_event
 from .models import CLAUDE_CODE_ACTIONS, FILE_ACTIONS, SHELL, Event, EventKind, Session, Source
 from .parser import (
     MAX_FILE, MAX_LINE, background_done, background_id, complete_background, epoch,
@@ -186,6 +186,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
     pending: dict[str, Event] = {}
     background: dict[str, Event] = {}  # tool id / task id -> launch awaiting its notice
     where = None
+    after = AfterFetch(wait=False)
     last_line = b""
     latest: float | None = None
     seen_raw: set[bytes] = set()
@@ -248,6 +249,10 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                     if where is None:
                         where = source.describe()
                     source.gaming.extend(signals_for_event(event, where))
+                    late = after.read(event)
+                    source.fetched = bool(after.held)
+                    if late is not None and not any(s.kind == SETUP_KIND for s in source.gaming):
+                        source.gaming.append(after_fetch_signal(late, where))
                     command = event.command
                     if command:
                         event.check_types = check_types(command)

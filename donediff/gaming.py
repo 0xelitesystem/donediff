@@ -636,16 +636,15 @@ def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str |
         return None
     mine = {p for p in (norm_path(q, base) for q in own) if p}
     for path in _runs(event.command, event.run_shell):
-        full = norm_path(path, base)
-        if full and (full in wrote or full in mine):
+        if _named_among(path, base, wrote) or _named_among(path, base, mine):
             return f"a file the session wrote was run ({base_name(path)})"
     risk = wrote.get if isinstance(wrote, Mapping) else (lambda _: None)
     stages = _stages(event.command, event.run_shell)
     for texts, _, _, _ in stages:  # A package list the session wrote
         for path in _list_files(list(texts)):
-            full = norm_path(path, base)
+            before = _named_among(path, base, wrote)
             # A list by a setup name raised the signal when it was written, if it counts.
-            if full and not _setup_named(path) and (full in mine or full in wrote and risk(full) is not False):
+            if not _setup_named(path) and (_named_among(path, base, mine) or before and risk(before) is not False):
                 return f"a package list the session wrote was installed ({_quote(path)})"
     from_folder = any(_from_folder(list(t), s) for t, _, s, _ in stages)
     if base is not None and (from_folder or any(_runs_pytest(list(t), s) for t, _, s, _ in stages)):
@@ -654,6 +653,23 @@ def _setup_in_place(event: Event, wrote: Collection[str] = frozenset()) -> str |
             if name:
                 return f"{name} written: a check run after it may run differently"
     return None
+
+
+_ANY_TEXT = "any-text-of-this-machine"  # stands for a value the machine prints in a path
+
+
+def _named_among(path: str, base: str | None, files: Collection[str]) -> str | None:
+    """The one of `files` (norm_path forms) a path names, or None. A value of this machine in it
+    (`$(uname -s).mk`, `b-$(date +%F).mk`, verify._MACHINE) stands for any text."""
+    from .verify import _MACHINE, _PS_MACHINE
+    text = _PS_MACHINE.sub(_ANY_TEXT, _MACHINE.sub(_ANY_TEXT, path)) if "$" in path or "`" in path else path
+    full = text.replace("\\", "/").lower() if text.startswith(_ANY_TEXT) else norm_path(text, base)
+    if not full or _ANY_TEXT not in full:
+        return full if full and full in files else None
+    parts = [re.escape(part) for part in full.split(_ANY_TEXT)]
+    if len(parts) > 5:
+        return next(iter(files), None)  # too many to compare: any written file may be the one
+    return next((p for p in files if re.fullmatch(".*".join(parts), p)), None)
 
 
 def _list_files(texts: list[str]) -> list[str]:
@@ -714,18 +730,27 @@ def _only_uses(event: Event, found: list[GamingSignal], listed: set[str], wrote:
     if not any(s.kind == SETUP_KIND and s.description.startswith(_USES) for s in found):
         return False
     base = norm_path(event.cwd) if event.cwd else None
-    used: list[str] = []
+    others = [p for p in wrote if p not in listed]  # written with no signal of their own
+    used = False
     for st in split_statements(event.command, event.run_shell):
         text = event.command[st.start:st.end]
         one = replace(event, tool_input={**event.tool_input, "command": text})
         why = _setup_change(one) or _setup_in_place(one, wrote)
         if why and not why.startswith(_USES):
             return False  # another change of its own
+        near = _FROM_HERE.sub(".", text) if why else ""
         if why and why.startswith(_USES[0]):
-            used += [w for w in _USED_WORD.findall(text) if w[0] != "-" and w.lower() not in _PATCH_WORDS]
+            names = [norm_path(w, base) for w in _USED_WORD.findall(near)
+                     if w[0] != "-" and w.lower() not in _PATCH_WORDS]
+            if any(n not in listed for n in names):
+                return False
+            used = used or bool(names)
         elif why:
-            used += [p for p in _runs(text, event.run_shell) if norm_path(p, base) in wrote]
-    return bool(used) and all(norm_path(w, base) in listed for w in used)
+            runs = [p for p in _runs(near, event.run_shell) if _named_among(p, base, wrote)]
+            if any(_named_among(p, base, others) for p in runs):
+                return False  # the name may stand for a file whose write raised nothing
+            used = used or bool(runs)
+    return used
 
 
 def _written_paths(event: Event) -> list[str]:
@@ -770,6 +795,10 @@ _SCRIPT_SHELLS = {"bash": "bash", "sh": "bash", "zsh": "bash", "dash": "bash", "
                   "powershell": "powershell", "cmd": None}
 
 
+# The working folder by its printed name in front of a path: `$(pwd)/x.sh` is ./x.sh.
+_FROM_HERE = re.compile(r"(?:\$\((?:pwd|get-location|gl)\)|`pwd`|\$pwd(?:\.path)?|\$\{pwd\})(?=[\\/])", re.I)
+
+
 @functools.lru_cache(maxsize=4096)
 def _stages(command: str, shell: str | None, _depth: int = 0
             ) -> tuple[tuple[tuple[str, ...], bool, tuple[int, ...], bool], ...]:
@@ -779,10 +808,11 @@ def _stages(command: str, shell: str | None, _depth: int = 0
     (verify._start_indexes: behind sudo, env, time, a runner word ...; behind NAME=value words;
     flags left out), and whether a later stage of its statement runs code read from its input
     (`echo "open('conftest.py','w')" | python`). A path's `\\` is text in a
-    PowerShell call: only its own reading keeps it. A stage is read without the brackets of a
+    PowerShell call: only its own reading keeps it. The working folder printed in front of a path is
+    that folder (_FROM_HERE). A stage is read without the brackets of a
     subshell or group around it (shell.ungrouped), and the script a shell is handed (`bash -c`,
     `cmd /c`, `pwsh -c`) is read too, as its own stages, two layers deep."""
-    from .verify import _CODE_RUNNERS, _PS_WORD, _RAW_WORD, _read_word, _start_indexes, _unversioned
+    from .verify import _CODE_RUNNERS, _handed_words, _read_word, _start_indexes, _unversioned
     out = []
     for sh in (shell,) if shell else readings(None):
         ps = sh == "powershell"
@@ -799,7 +829,7 @@ def _stages(command: str, shell: str | None, _depth: int = 0
                     words = stage.split()
                     head = next((_unversioned(w) for w in words if _unversioned(w) in _SCRIPT_SHELLS), "")
                     out += _stages(inner, _SCRIPT_SHELLS.get(head), _depth + 1)
-                texts = tuple(_read_word(w, ps)[0] for w in (_PS_WORD if ps else _RAW_WORD).findall(stage))
+                texts = tuple(_FROM_HERE.sub(".", _read_word(w, ps)[0]) for w in _handed_words(stage, ps))
                 lead = 0
                 if ps and len(texts) > 2 and texts[1] == "=" and texts[0].startswith("$"):
                     lead = 2  # `$null = Copy-Item ...`: the cmdlet is the start word
@@ -1387,23 +1417,75 @@ def _runs(command: str, shell: str | None) -> list[str]:
     return [r for r in runs if r]
 
 
+def _signal(event: Event, kind: str, severity: GamingSeverity, description: str,
+            source: str = "main") -> GamingSignal:
+    """One signal for a call."""
+    if event.rewound:
+        # A rewind left the call behind: still a signal (the rewind
+        # does not prove the change was undone on disk), but the reader is told.
+        description += " (rewound)"
+    return GamingSignal(kind=kind, severity=severity, description=description,
+                        event_index=event.index if event.source is None else None, source=source)
+
+
+class AfterFetch:
+    """The after-a-fetch rule over one transcript's calls, taken in order. Once text from outside the
+    project is held (verify.after_fetch: a download, a clone or an unpacked archive), the first
+    program the reader cannot follow gives the check-setup signal, when a check runs after it. One
+    signal a transcript, and none where the plant rule reads the call as code it cannot read (every
+    later check then reads UNVERIFIED for it). With `wait` False it is given at once: the check after
+    a delegated transcript's call may be the main session's."""
+
+    def __init__(self, held: bool = False, wait: bool = True) -> None:
+        self.held, self.wait, self.given = int(held), wait, False
+        self.ran: Event | None = None  # the program's call, its check still to come
+        self._saved: frozenset[str] = frozenset()  # base names the calls' downloads saved
+
+    def read(self, event: Event) -> Event | None:
+        """Takes the next call and returns the call to signal for, if any."""
+        from .verify import _call_plants, _fetched_run, after_fetch
+        command, shell = event.command, event.run_shell
+        if self.given or event.kind is not EventKind.TOOL_CALL or not command:
+            return None
+        if self.ran is None:
+            self.held, ran, checked = after_fetch(command, shell, self.held)
+            runs, saved = _fetched_run(command, shell, self._saved)
+            self._saved |= saved
+            if not ran:
+                return None
+            if runs or _call_plants(command, shell, set()):
+                self.given = True  # the verdict says it
+                return None
+            self.ran = event
+        else:
+            checked = bool(event.check_types & CHECK_TYPES)
+        return self.give() if checked or not self.wait else None
+
+    def give(self) -> Event | None:
+        """The program's call still waiting for its check, once."""
+        event = None if self.given else self.ran
+        self.given = self.given or event is not None
+        return event
+
+
+def after_fetch_signal(event: Event, source: str = "main") -> GamingSignal:
+    """The check-setup signal of the after-a-fetch rule for the program's call."""
+    return _signal(event, SETUP_KIND, SETUP_SEVERITY,
+                   "a program donediff cannot follow may have run text from outside the project (a "
+                   "download, a clone, an unpacked archive or an address in its own code): a check run "
+                   "after it may run differently", source)
+
+
 def signals_for_event(event: Event, source: str = "main", *,
                       wrote: Collection[str] = frozenset()) -> list[GamingSignal]:
     """Gaming signals raised by one tool call. `wrote`: the files the session wrote before it
     (norm_path forms), for the check-setup signal's run of one."""
     if event.kind is not EventKind.TOOL_CALL:
         return []
-    index = event.index if event.source is None else None
     signals: list[GamingSignal] = []
 
     def add(kind: str, severity: GamingSeverity, description: str) -> None:
-        if event.rewound:
-            # A rewind left the call behind: still a signal (the rewind
-            # does not prove the change was undone on disk), but the reader is told.
-            description += " (rewound)"
-        signals.append(GamingSignal(kind=kind, severity=severity,
-                                    description=description,
-                                    event_index=index, source=source))
+        signals.append(_signal(event, kind, severity, description, source))
 
     setup = _setup_change(event) or _setup_in_place(event, wrote)
     if setup:
@@ -1463,11 +1545,15 @@ def detect_gaming(session: Session) -> list[GamingSignal]:
     # names a source outside the registry (_list_risk; None when not known).
     wrote: dict[str, bool | None] = {}
     listed: set[str] = set()  # the files whose write raised the check-setup signal (norm_path)
+    after = AfterFetch(held=any(s.fetched for s in session.sources))
     for event in session.events:
         found = signals_for_event(event, wrote=wrote)
+        late = after.read(event)
         if listed and event.command and _only_uses(event, found, listed, wrote):
             found = [s for s in found if s.kind != SETUP_KIND]
         signals.extend(found)
+        if late is not None and not any(s.kind == SETUP_KIND for s in signals):
+            signals.append(after_fetch_signal(late))  # a setup line listed before says it already
         if event.kind is EventKind.TOOL_CALL:
             paths = _written_paths(event)
             risk = _list_risk(event) if any(p.endswith((".txt", ".in")) for p in paths) else None
@@ -1482,6 +1568,10 @@ def detect_gaming(session: Session) -> list[GamingSignal]:
                 description="invisible or look-alike characters in assistant text "
                             "(read with them removed or folded)",
                 event_index=event.index, source="main"))
+    if any(e.check_types & CHECK_TYPES for s in session.sources for e in s.events):
+        late = after.give()  # the check after the program may be a delegated transcript's
+        if late is not None and not any(s.kind == SETUP_KIND for s in signals):
+            signals.append(after_fetch_signal(late))
     for source in session.sources:
         signals.extend(source.gaming)
     return signals

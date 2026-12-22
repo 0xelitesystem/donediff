@@ -896,6 +896,7 @@ class Source:
     gaming: list["GamingSignal"] = field(default_factory=list)
     size: int = 0
     skipped: int = 0  # lines over parser.MAX_LINE, read past
+    fetched: bool = False  # its calls left text from outside the project behind (gaming.AfterFetch)
 
     def describe(self) -> str:
         where = (f"workflow {self.run_id}, agent {self.agent_id}"

@@ -49,8 +49,9 @@ from pathlib import Path
 from .evidence import (
     _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
+    _exported_loader, check_types, known_inert,
 )
-from . import checkshape
+from . import checkshape, outside
 from .filled import DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold
 from .gitstate import GitError, GitRepo
 from .models import (
@@ -3349,6 +3350,7 @@ def _code_input(texts: list[str], ps: bool) -> tuple[int, int | None] | None:
                          for s in starts if s < at):
         return None
     prog = _unversioned(texts[at]).lower()
+    noexec = _syntax_only(prog, texts, at)
     src, i, rest = None, at + 1, False  # rest: the code comes from the input, words are its arguments
     while i < len(texts):
         word, low = texts[i], texts[i].lower()
@@ -3376,8 +3378,7 @@ def _code_input(texts: list[str], ps: bool) -> tuple[int, int | None] | None:
             continue
         if not word.startswith("-"):
             return None  # a script file or the code itself
-        if prog in _CODE_SHELLS and (_CODE_FLAG.fullmatch(word) or word == "--noexec"
-                                     or re.fullmatch(r"-[a-z]*n[a-z]*", word)):
+        if prog in _CODE_SHELLS and (_CODE_FLAG.fullmatch(word) or noexec):
             return None  # `-c CODE`; `-n` reads the code and runs none of it
         if prog not in _CODE_SHELLS and prog not in _PS_CODE \
                 and word in ("-c", "-e", "-E", "-m", "-r", "--eval", "-p", "--print"):
@@ -3651,8 +3652,8 @@ def _fetched_run(command: str, shell: str | None,
                  before: frozenset[str] = frozenset()) -> tuple[bool, frozenset[str]]:
     """(a stage of a program off the data set names a file a download saved, in an earlier call
     (`before`) or earlier in this one, by its base name, or is piped the text of a stage that
-    names one (`cat s.sh | sh`) and does not read input as data; the base names this call's
-    downloads save). `wget -P /tmp url/s.sh && sh /tmp/s.sh`, `curl -o s.sh url` then `bash
+    names one (`cat s.sh | sh`) and does not read input as data, or is the module such a file is
+    imported as; the base names this call's downloads save). `wget -P /tmp url/s.sh && sh /tmp/s.sh`, `curl -o s.sh url` then `bash
     s.sh` in the next call, `irm url -OutFile s.ps1; powershell -File s.ps1`: the text run is a
     download."""
     saved = set(before)
@@ -3666,22 +3667,28 @@ def _fetched_run(command: str, shell: str | None,
                 starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
                 if not starts:
                     continue
-                prog = _unversioned(texts[starts[-1]]).lower()
+                prog, args = _unversioned(texts[starts[-1]]).lower(), texts[starts[-1] + 1:]
                 names = saved and any(base_name(t).lower() in saved
                                       for t in texts[starts[0]:] if not t.startswith("-"))
                 if prog in _DOWNLOADERS:
                     saved |= {base_name(p).lower() for p in _saved_paths(texts, starts[-1], prog)}
-                elif not _data_program(prog) and (names or fed and prog not in _DATA_INPUT):
+                elif any(texts[s - 1] == "-m" and f"{texts[s].split('.')[0].lower()}.py" in saved
+                         for s in starts if s):
+                    runs = True  # `curl -o json.py url` then `python -m json.tool`: the module run is the file
+                elif not (_starts_nothing(prog, args) or outside.reads_as_data(prog, args)
+                          or _reads_only(texts, starts)) and (names or fed):
                     runs = True  # `sh s.sh`, `cat s.sh | sh`
                 fed = fed or bool(names)
     return runs, frozenset(saved - set(before))
 
 
-# The safe set of the plant rule's reading of an earlier call. Programs that take their words and
-# their input as data: they never run a text they are handed (their writes are read by the write
-# readers, git's settings by the git readers). A stage of any other program reads clean only when
-# every word it is handed is a literal and nothing feeds its input (_run_hands_unread): no list of
-# wrappers or doors, everything off this set fails closed.
+# The safe set of both readings of handed text (the plant rule's reading of an earlier call and the
+# after-a-fetch rule's, _unread_text). Programs that take their words and their input as data: they
+# never run a text they are handed (their writes are read by the write readers, git's settings by
+# the git readers). The few that can start a program by an option, a subcommand or a script of their
+# own are data only with the words the reader knows (_starts_nothing). A stage of any other program
+# reads clean only when every word it is handed is a literal and nothing feeds its input
+# (_run_hands_unread): no list of wrappers or doors, everything off this set fails closed.
 _DATA_PROGRAMS = frozenset({
     "cat", "tac", "nl", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "ack",
     "wc", "ls", "dir", "stat", "file", "du", "df", "echo", "printf", "test", "[", "[[", "true",
@@ -3701,11 +3708,11 @@ _PS_DATA_VERBS = ("get-", "select-", "sort-", "where-", "foreach-", "measure-", 
                   "clear-content", "copy-item", "move-item", "remove-item", "rename-item",
                   "set-location", "push-location", "pop-location", "set-item", "expand-archive",
                   "compress-archive", "start-sleep", "invoke-webrequest", "invoke-restmethod")
-# Programs that read their input as data and are handed their own code as a literal: their input
-# may be fed (`ls | awk ..`, `cat x | sed ..`); their literal code is read as any program's is.
-# `python -m json.tool` reads its input as JSON (the module is the program word).
-_DATA_INPUT = frozenset({"awk", "gawk", "mawk", "nawk", "sed", "gsed", "json.tool"})
-_UNKNOWN_INPUT = "\0input"  # a stage's input the reader cannot read (_piped_input, _redirect_input)
+# awk and sed by name: what a literal text may pipe into. A stage of one is data when the reader knows
+# its own script in full (outside.reads_as_data).
+_DATA_INPUT = outside.AWKS | outside.SEDS | {"json.tool"}
+_UNKNOWN_INPUT = "\0input"  # a stage's input the reader cannot read (_fed_stages, _redirect_input)
+_LOCAL_INPUT = "\0local"  # what programs of the data set print from files of this machine
 _SH_VAR = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")  # `$p`, `${p}`
 _PS_VAR = re.compile(r"\$\{?((?:env:)?[A-Za-z_]\w*)\}?", re.I)  # `$p`, `$env:P`, `${env:P}`
 _PS_BLOCK_OF = re.compile(r"\[scriptblock\]::create\((.*)\)", re.I | re.S)
@@ -3717,7 +3724,38 @@ _CHILD_SHELL_OF = {"sh": "bash", "bash": "bash", "zsh": "bash", "dash": "bash", 
 _LITERAL_CODE = re.compile(r"[;&\n`|]|\$\(")  # a literal that may hold more than one command
 # A program a literal text pipes into, read by its name against the data sets.
 _PIPED_TO = re.compile(r"(?<!\|)\|&?\s*([A-Za-z_][\w.+-]*)(?=[\s\"')}\]]|$)")
-_STDIN_READ = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+# git subcommands beside _GIT_SAFE_SUBS that run nothing they are handed (bisect, rebase and
+# submodule by their words: _git_starts_nothing), and git's options before one that take a folder.
+_GIT_MORE_SUBS = frozenset({
+    "clone", "init", "config", "worktree", "ls-tree", "merge-base", "diff-tree", "diff-index",
+    "diff-files", "symbolic-ref", "for-each-ref", "name-rev", "hash-object", "count-objects", "gc",
+    "prune", "fsck", "bundle", "update-index", "update-ref", "sparse-checkout", "lfs", "notes",
+    "whatchanged", "show-branch", "check-ignore", "check-attr", "range-diff", "cherry", "read-tree",
+    "write-tree", "commit-tree", "pack-refs", "repack", "verify-commit", "verify-tag", "var",
+    "version", "help", "stripspace", "patch-id", "mktree", "mktag", "bisect", "rebase", "submodule"})
+_GIT_FOLDER_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--bare",
+                                 "--version", "--help"})
+# A substitution whose one command prints a value of this machine or a commit's id, and bash's own
+# name for the working folder: as an ordinary argument it holds nothing a path, a number or a date
+# written out would not (_machine_value). `date` only with a format of one word that is no code.
+_MACHINE_COMMAND = (r"(?:pwd(?:\s+-[LP])?|id\s+-(?:u|g|un|gn)|whoami|nproc(?:\s+--all)?|uname(?:\s+-[amnoprs]+)?"
+                    r"|git\s+rev-parse\s+(?:--show-toplevel|(?:--short(?:=\d+)?\s+)?HEAD)"
+                    r"|getconf\s+_NPROCESSORS_ONLN|sysctl\s+-n\s+hw\.\w+"
+                    r"|date(?:\s+-u)?(?:\s+(?:\+[\w%:.,_/-]+|'\+[\w%:.,_/ -]+'))?)")
+_MACHINE = re.compile(rf"\$\(\s*{_MACHINE_COMMAND}\s*\)|`\s*{_MACHINE_COMMAND}\s*`|\$PWD\b|\$\{{PWD\}}")
+_PS_MACHINE = re.compile(r"\$\(\s*(?:pwd|gl|get-location|get-date(?:\s+-format\s+['\"]?[\w:.-]+['\"]?)?)\s*\)"
+                         r"|\$pwd\b(?:\.path\b)?|\$\{pwd\}", re.I)
+# A call that gives one of those programs' names to a function or an alias, and one that sets PWD.
+_MACHINE_NAMES = r"(?:pwd|id|whoami|nproc|uname|date|git|getconf|sysctl)"
+_TAKES_NAME = re.compile(rf"(?:(?:^|[;&|\n({{'\"])[ \t]*|\bfunction[ \t]+){_MACHINE_NAMES}[ \t]*\([ \t]*\)[ \t]*[{{(\n]"
+                         rf"|\bfunction[ \t]+{_MACHINE_NAMES}[ \t]*[{{\n]", re.I)
+_ALIASES_NAME = re.compile(rf"(?<![\w.-]){_MACHINE_NAMES}(?:=|(?![\w.-]))", re.I)  # in a call that says alias
+_SETS_PWD = re.compile(r"(?<![$\w{:])PWD\b(?!\})|(?i:\$\{?pwd\}?\s*\+?=(?!=))")
+_PWD_SET = "\0pwd"  # in `known`: the call sets PWD, so `$PWD` is no value of this machine
+# A call that gives itself words (_gives_words): `"$@"` then runs text its own words do not show.
+_WORDS_GIVEN = "\0words"  # in `known`: the call does
+_WORDS_LINE = re.compile(r"(?<![\w$-])set[ \t]+([^;&|\n]+)")
+_GIVEN_WORD = re.compile(r"\$\{?[@*1-9]")
 _UNREAD_DEPTH = 3  # literal layers read in turn; one deeper fails closed
 _XARGS_VALUED = frozenset({"-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a", "-e", "-l", "--max-args",
                            "--max-procs", "--delimiter", "--arg-file", "--eof", "--max-lines",
@@ -3732,11 +3770,128 @@ def _data_program(prog: str) -> bool:
     return prog in _DATA_PROGRAMS or prog in _MODE_CHANGERS or prog.startswith(_PS_DATA_VERBS)
 
 
-def _handed_unread(word: str, ps: bool, strict: bool, known: frozenset[str] = frozenset()) -> bool:
+def _git_starts_nothing(args: list[str]) -> bool:
+    """True for git given one of its own subcommands and nothing to run: no option before it the
+    reader does not know, no `-c` that steers (_git_call_steered) and no setting or template of a
+    clone or an init that may (_init_clone_change), no option that names a program
+    (_git_run_values), no `transport::address`, not `submodule foreach`, `bisect run` or an alias.
+    What git then starts by its settings (a hook, a filter, a pager) the git readers read."""
+    words = ["git", *args]
+    at = _git_subcommand(words)
+    before, sub, rest = words[1:at], words[at] if at < len(words) else "version", words[at + 1:]
+    if any(w.startswith("-") and w not in _GIT_PLAIN_OPTIONS and w[:2] != "-c"
+           and w.partition("=")[0] not in _GIT_FOLDER_OPTIONS for w in before) \
+            or _git_call_steered(sub, [], [w for w in before if not w.startswith("--git-dir")]):
+        return False
+    if sub == "submodule" and "foreach" in rest or sub == "bisect" and rest[:1] == ["run"] \
+            or sub in ("clone", "init") and _init_clone_change(sub, before, rest) \
+            or sub not in _GIT_MESSAGE_SUBS and any(re.match(r"\w+::", w) for w in rest):
+        return False
+    return (sub in _GIT_SAFE_SUBS or sub in _GIT_MORE_SUBS) and not _git_run_values(sub, rest)
+
+
+def _git_names_a_program(args: list[str]) -> bool:
+    """True for a `git config` that writes a setting off the safe list (_config_write): a later git call
+    may run what it names (`core.hooksPath`, an alias, a filter)."""
+    at = _git_subcommand(["git", *args]) - 1
+    return args[at:at + 1] == ["config"] and _config_write(args[at + 1:])
+
+
+_WORD_CHECKS = {"git": _git_starts_nothing, **outside.WORD_CHECKS}
+
+
+def _starts_nothing(prog: str, args: list[str]) -> bool:
+    """True when `prog`, of the data set, starts no other program with the words it is given: the
+    one test both readings of handed text ask (git, rg, sort, zip .. by a list of known words)."""
+    check = _WORD_CHECKS.get(prog)
+    return check(args) if check else _data_program(prog)
+
+
+def _reads_only(texts: list[str], starts: list[int]) -> bool:
+    """True when the first program behind plain wrappers reads code or data and runs none of it: a
+    shell told to check syntax (_syntax_only), `python -m py_compile`, `node --check`
+    (outside.only_reads). Its file words may then be any text."""
+    for s in starts:
+        prog = _unversioned(texts[s]).lower()
+        if prog not in _CODE_WRAPPERS and prog != "xargs" and prog not in _LEAD_KEYWORDS:
+            return _syntax_only(prog, texts, s) or outside.only_reads(prog, texts[s + 1:])
+    return False
+
+
+def _machine_value(word: str, before: str, ps: bool, strict: bool, known) -> str | None:
+    """The word with each value of this machine it prints (_MACHINE) made a plain text, when it is an
+    ordinary argument with no other expansion: not a program, a shell's or an interpreter's code or
+    script, or its flag; else None. `before`: the last word before it that is no flag."""
+    plain = (_PS_MACHINE if ps else _MACHINE).sub(".", word)
+    name = _unversioned(before).lower()
+    if plain == word or not name or name in _CODE_RUNNERS or name in _CHILD_SHELL_OF or name in _PIPED_CODE \
+            or before.lower() in ("/c", "/k") or _PWD_SET in known and re.search(r"\$\{?pwd", word, re.I):
+        return None
+    return None if _handed_unread(plain, ps, strict, known) else plain
+
+
+def _ansi_text(word: str) -> str | None:
+    """The text of a bash word with a `$'..'` part, its escapes read; None for one not read here (an
+    escaped quote, a control character)."""
+    out, i = [], 0
+    while i < len(word):
+        at = word.find("$'", i)
+        out.append(_read_word(word[i:at if at >= 0 else len(word)], False)[0])
+        if at < 0:
+            break
+        end = word.find("'", at + 2)
+        inner = word[at + 2:end if end >= 0 else len(word)]
+        if inner.endswith("\\") and not inner.endswith("\\\\") or "\\c" in inner:
+            return None
+        out.append(_unescaped(inner))
+        i = end + 1 if end >= 0 else len(word)
+    return "".join(out)
+
+
+def _names_a_program(sets: list[str], prog: str) -> bool:
+    """True when an assignment in front of program `prog` (`NAME=value prog`, `env NAME=value prog`) may
+    name what it starts or loads. For a program that can start another by an option, or a shell, any
+    name does but one known to change nothing a program runs (known_inert: `PAGER=`, `TAR_OPTIONS=`
+    are not), git's by their value; for any other, and for an assignment alone in its statement
+    (`prog` empty), one that finds programs or loads code (_exported_loader: `PATH=`, `LD_PRELOAD=`)."""
+    can_start = prog in _WORD_CHECKS or prog in outside.FOLLOWED_CHECKS or prog in _DATA_INPUT or prog in _CHILD_SHELL_OF
+    for word in sets:
+        name, value = _LEADING_ASSIGNMENT.fullmatch(word).groups()
+        if prog == "git" and (name.lower() in _GIT_PROGRAM_VARS or _GIT_ENV.fullmatch(name)):
+            if _git_var_steers(name, _read_word(value, False)[0]):
+                return True
+        elif not known_inert(name) if can_start else _exported_loader(name.lower()):
+            return True
+    return False
+
+
+def _gives_words(command: str) -> bool:
+    """True when bash's own builtin gives a call positional parameters: a word past its flags (`-euo
+    pipefail` has none), or one behind `--`."""
+    for m in _WORDS_LINE.finditer(command):
+        words, i = m.group(1).split(None, 9), 0
+        while i < len(words) and words[i][0] in "-+" and words[i] != "--":
+            i += 1 + words[i].endswith("o")  # `-o NAME`
+        if i < len(words):
+            return True
+    return False
+
+
+def _with_known(word: str, text: str, ps: bool, known: dict[str, str]) -> str:
+    """The word's text with each variable an earlier stage set to a plain literal written out."""
+    if not known or "$" not in word or word.startswith("'"):
+        return text
+    if ps:
+        return _PS_VAR.sub(lambda m: known.get(m.group(1).lower(), m.group()), text)
+    return _SH_VAR.sub(lambda m: known.get(m.group(1) or m.group(2), m.group()), text)
+
+
+def _handed_unread(word: str, ps: bool, strict: bool, known=frozenset()) -> bool:
     """True when a word as written is not a literal text: a substitution or a process
     substitution, a variable (with `strict`: in text a shell expands) but one in `known`
-    (an earlier stage of the same call set it to a plain literal), a PowerShell
-    subexpression, a variable in a PowerShell expandable string but one in `known`."""
+    (an earlier stage of the same call set it to a plain literal), a positional parameter in a
+    call that gives itself words (_gives_words), a PowerShell subexpression, a variable in a
+    PowerShell expandable string but one in `known`."""
     if ps:
         if word[:1] == "(" or word.startswith(("@(", "$(")):
             return True
@@ -3744,10 +3899,11 @@ def _handed_unread(word: str, ps: bool, strict: bool, known: frozenset[str] = fr
                            _PS_SINGLE.sub("", word))
         return "$" in rest
     bodies, other = _expansions(word)
-    return bool(bodies) or other and strict and _unknown_variable(word, known)
+    return bool(bodies) or other and strict and _unknown_variable(word, known) \
+        or _WORDS_GIVEN in known and not word.startswith("'") and bool(_GIVEN_WORD.search(word))
 
 
-def _unknown_variable(word: str, known: frozenset[str]) -> bool:
+def _unknown_variable(word: str, known) -> bool:
     """True when bash text outside single quotes names a variable that is not in `known`
     (`${p:-x}` and other operator forms are never known)."""
     quote, i = "", 0
@@ -3782,70 +3938,209 @@ def _ps_known_text(text: str) -> str | None:
     return _ps_known_text(m.group(1)) if m else _fed_code(text, True)
 
 
-def _ps_group_unread(text: str, depth: int, strict: bool) -> bool:
+def _ps_group_unread(text: str, depth: int, strict: bool, follow: int = 0) -> bool:
     """_unread_text for words that are one PowerShell group (`iex (..)`, `. (..)`): False for a
-    named file read in, a literal's text read as code in turn; anything else is unread."""
+    named file read in (True with `follow`: what it holds is not read), a literal's text read as
+    code in turn; anything else is unread."""
     text = text.strip()
     if not (text.startswith("(") and text.endswith(")") and _ps_groups(text) == [text[1:-1]]):
         return True
     known = _ps_known_text(text)
-    return known is None or known != _FILE_READ and _unread_text(known, "powershell", depth + 1,
-                                                                  strict)
+    if known is None or known == _FILE_READ:
+        return known is None or bool(follow)
+    return _unread_text(known, "powershell", depth + 1, strict, follow)
 
 
-def _piped_input(stages: list[str], k: int, ps: bool) -> str | None:
-    """What the stage before feeds stage `k` through the pipe (tee and `cat -` pass it on): None
-    for no pipe, a print's or a literal's text, _FILE_READ for a named file read in, else
-    _UNKNOWN_INPUT."""
-    if not k:
-        return None
-    j = k - 1
-    while j and _passes_input(stages[j], ps):
-        j -= 1
-    if _passes_input(stages[j], ps):
-        return _UNKNOWN_INPUT
-    return _fed_code(ungrouped(stages[j])[0], ps) or _UNKNOWN_INPUT
+def _handed_words(stage: str, ps: bool) -> list[str]:
+    """A stage's words as written, a substitution that stands outside quotes kept whole with the
+    blanks in it (`-u $(id -u):$(id -g)` is two words). One pass."""
+    words = _PS_WORD if ps else _RAW_WORD
+    if "$(" not in stage and (ps or "`" not in stage and "<(" not in stage and ">(" not in stage):
+        return words.findall(stage)
+    out, start, depth, tick = [], 0, 0, False
+    for m in words.finditer(stage):
+        if not depth and not tick:
+            start = m.start()
+        i, end = m.start(), m.end()
+        while i < end:
+            ch = stage[i]
+            if ch in "'\"":
+                i = _quote_end(stage, i, end, ps)
+            elif ch == ("`" if ps else "\\"):
+                i += 1
+            elif ch == "`":
+                tick = not tick
+            elif ch == "(" and (depth or i and stage[i - 1] in ("$" if ps else "$<>")):
+                depth += 1
+            elif ch == ")" and depth:
+                depth -= 1
+            i += 1
+        if not depth and not tick:
+            out.append(stage[start:end])
+    return out + [stage[start:]] if depth or tick else out
+
+
+def _quote_end(text: str, i: int, end: int, ps: bool) -> int:
+    """The index of the quote that closes the one at `i`, `end` when none does."""
+    quote, i = text[i], i + 1
+    while i < end and text[i] != quote:
+        i += 1 + (quote == '"' and text[i] == ("`" if ps else "\\"))
+    return min(i, end)
+
+
+_GROUP_OPENS = frozenset({"while", "until", "for", "if", "case", "select"})
+_GROUP_CLOSES = frozenset({"done", "fi", "esac"})
+_CASE_PATTERN = re.compile(r"\(?[^\s()'\"$]+\)(?=\s|$)")  # `a) cmd`: its bracket closes nothing
+
+
+def _group_step(grouped: str) -> tuple[int, bool]:
+    """(how many groups, loops and `>(..)` texts a bash stage, as split, opens and leaves open, less
+    those it closes: `(cd x`, `{ read l`, `while read l`, `tee >(cat`, against `sh)`, `}`, `done`;
+    whether it leaves a `>(` open)."""
+    text = _CASE_PATTERN.sub("", grouped, count=1) if _CASE_PATTERN.match(grouped) else grouped
+    step, fed, i = 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "'\"":
+            i = _quote_end(text, i, len(text), False)
+        elif ch == "\\":
+            i += 1
+        elif ch == "(":
+            step += 1
+            fed += bool(i) and text[i - 1] == ">"
+        elif ch == ")":
+            step -= 1
+        i += 1
+    lead = text[:len(text) - len(text.lstrip("({ \t!"))]
+    word = next((w for w in text[len(lead):].split(None, 4) if w not in ("do", "then", "else", "!")), "")
+    left_open = fed > 0 and step > 0
+    step += lead.count("{") - text.startswith("}") + (word in _GROUP_OPENS) - (word in _GROUP_CLOSES)
+    return step, left_open
+
+
+def _ps_whole(grouped: str, stage: str, ps: bool) -> str:
+    """A PowerShell stage with the bracket it starts with when text follows that bracket's end:
+    `(irm url).version` is an expression, not a group around a command."""
+    return grouped if ps and grouped.startswith("(") and _close_paren(grouped, 1) < len(grouped) - 1 else stage
+
+
+def _local_output(stage: str, piped: str | None, ps: bool) -> bool:
+    """True when what a stage prints comes from files of this machine alone: a program of the data
+    set that starts nothing and reaches nothing outside, every word a literal, fed by the same."""
+    raw = _stage_raw(stage, ps)
+    if not raw or piped == _UNKNOWN_INPUT or "<" in stage or any(_handed_unread(w, ps, True) for w in raw):
+        return False
+    texts = [_read_word(w, ps)[0] for w in raw]
+    prog, args = _unversioned(texts[0]).lower(), texts[1:]
+    if prog in outside.FETCHERS or prog == "git" and _git_brings_in(args) \
+            or any(_SHARED_FILE.fullmatch(a) for a in args):
+        return False
+    return _starts_nothing(prog, args) or outside.reads_as_data(prog, args) or prog == "find" and _ro_find(args)
+
+
+def _next_feed(stage: str, grouped: str, k: int, piped: str | None, ps: bool) -> str:
+    """What stage `k`, itself fed `piped`, feeds the stage after it (see _fed_stages)."""
+    if _passes_input(grouped, ps):
+        return piped if k and piped is not None else _UNKNOWN_INPUT
+    return _fed_code(stage, ps) or (_LOCAL_INPUT if _local_output(stage, piped, ps) else _UNKNOWN_INPUT)
+
+
+def _fed_stages(command: str, sh: str | None, ps: bool, fed: bool = False):
+    """Each stage of a call in one reading: (its statement's number, the stage as split, its text
+    without brackets, what feeds it through the pipe, its here-document's body). What feeds a stage
+    is kept from the one before, so a long pipeline is read once: None for no pipe, a print's or a
+    literal's text, _FILE_READ for a named file read in, _LOCAL_INPUT for what programs of the data
+    set print from local files, else _UNKNOWN_INPUT; tee and `cat -` pass theirs on. A shell or an
+    interpreter that takes its code from its input inside a group or a loop (`| (cd x; sh)`, `|
+    while read l; do sh; done`) is fed what the group is. `fed`: the text is the body of a `>(..)`,
+    fed by what the stage around it prints."""
+    inside, level = (_UNKNOWN_INPUT, 1) if fed else (None, 0)
+    for number, statement in enumerate(split_statements(command, sh, keep_text=True)):
+        stages = [s.strip() for s in statement.stages if s and s.strip()]
+        openers = sum(w.startswith("<<") and not w.startswith("<<<")
+                      for s in stages for w in _stage_raw(s, False)) \
+            if not ps and "<<" in command else 0
+        piped = None
+        for k, grouped in enumerate(stages):
+            stage = ungrouped(grouped)[0]
+            heredoc = None
+            if openers == 1 and "<<" in stage:
+                opener = next((w for w in _stage_raw(stage, False)
+                               if w.startswith("<<") and not w.startswith("<<<")), "")
+                heredoc = _heredoc_body(command, statement.end, opener) if opener else None
+            if level and not k and not ps:
+                texts = _stage_texts(stage, False)
+                while texts and texts[0] in _LEAD_KEYWORDS:
+                    texts = texts[1:]
+                piped = inside if _code_input(texts, False) else None
+            if stage:
+                yield number, grouped, stage, piped, heredoc
+            if not ps:
+                step, into = _group_step(grouped)
+                if level:
+                    level = max(level + step, 0)
+                elif step > 0 and (k or into):
+                    inside, level = _UNKNOWN_INPUT if into else piped, step
+            piped = _next_feed(stage, grouped, k, piped, ps)
 
 
 def _redirect_input(raw: list[str], texts: list[str], ps: bool, heredoc: str | None,
                     ) -> str | None:
-    """What a redirect feeds a stage: None for none, a literal here-string's text, a heredoc's
-    body (`heredoc`, read by _heredoc_body), _FILE_READ for a named file (`< FILE`, as running
-    the file by name is), else _UNKNOWN_INPUT."""
+    """What a redirect feeds a stage: None for none or for the input it already has (`< /dev/stdin`),
+    a literal here-string's text, a heredoc's body (`heredoc`, read by _heredoc_body), _FILE_READ for
+    a named file (`< FILE`, as running the file by name is), else _UNKNOWN_INPUT: a name built at
+    run time, a descriptor, a place under /dev or /proc (`/dev/tcp/host/port` is the network). The
+    last one stands, as the shell takes them."""
+    got = None
     for i, (word, text) in enumerate(zip(raw, texts)):
         if text.startswith("<<<"):
-            here, got = (raw[i + 1], texts[i + 1]) if text == "<<<" and i + 1 < len(raw) \
+            here, one = (raw[i + 1], texts[i + 1]) if text == "<<<" and i + 1 < len(raw) \
                 else (word[3:], text[3:])
-            return got if here.startswith("'") or not re.search(r"[$`]", here) else _UNKNOWN_INPUT
-        if text.startswith("<<") and not ps:
-            return _UNKNOWN_INPUT if heredoc is None else heredoc
-        if text.startswith(("<", "0<")) and not text.startswith("<(") and not ps:
-            name = raw[i + 1] if text in ("<", "0<") and i + 1 < len(raw) else word.lstrip("0<")
-            return _FILE_READ if name and not re.search(r"[$`(&]", name) else _UNKNOWN_INPUT
-    return None
+            got = one if here.startswith("'") or not re.search(r"[$`]", here) else _UNKNOWN_INPUT
+        elif text.startswith("<<") and not ps:
+            got = _UNKNOWN_INPUT if heredoc is None else heredoc
+        elif text.startswith(("<", "0<")) and not text.startswith("<(") and not ps:
+            word, text = (re.sub(r"^0?<>?", "", t) for t in (word, text))
+            if not text and i + 1 < len(raw):
+                word, text = raw[i + 1], texts[i + 1]
+            if text not in _STDIN_FILES:
+                got = _FILE_READ if text and not re.search(r"[$`(&]", word) and not _DEVICE.match(text) \
+                    else _UNKNOWN_INPUT
+    return got
+
+
+_DEVICE = re.compile(r"/+(?:dev|proc)/(?!null$)")
 
 
 def _syntax_only(prog: str, texts: list[str], at: int) -> bool:
-    """True for a shell given `-n` (`-nv`, `--noexec`, `-o noexec`) before its code or script:
-    it reads the code and runs none of it."""
+    """True for a shell given `-n` (`-nv`, `--noexec`, `-o noexec`) before its code or script: it
+    reads the code and runs none of it. Not beside `-i` (an interactive shell runs it all the same),
+    a `+` flag (`+n` turns the check off again) or a value joined to its letters (`-no x`)."""
     if prog not in _CODE_SHELLS:
         return False
+    found = False
     for i in range(at + 1, len(texts)):
         word = texts[i]
-        if word in ("--", "-"):
+        if texts[i - 1] in _SET_OPTION:
+            found = found or word == "noexec"
+        elif word in ("--", "-") or not word.startswith(("-", "+")):
             break  # what follows is the script's own words (`sh -s -- -n`)
-        if word == "--noexec" or re.fullmatch(r"-[a-z]*n[a-z]*", word) \
-                or word == "noexec" and texts[i - 1] in _SET_OPTION:
-            return True
-        if not word.startswith("-") and texts[i - 1] not in _SET_OPTION:
-            break
-    return False
+        elif word.startswith("+") or re.fullmatch(r"-[a-zA-Z]*i[a-zA-Z]*|-[a-zA-Z]+[oO]", word):
+            return False
+        else:
+            found = found or word == "--noexec" or bool(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", word))
+    return found
 
 
 def _ps_groups(text: str) -> list[str]:
     """The outermost `(..)` and `{..}` bodies of PowerShell text outside quotes (a group, a
     subexpression, a script block): each is code, read in turn."""
-    out: list[str] = []
+    return [body for _, body in _ps_brackets(text)]
+
+
+def _ps_brackets(text: str) -> list[tuple[str, str]]:
+    """The bodies _ps_groups gives, each with the bracket it stands in."""
+    out: list[tuple[str, str]] = []
     depth, start, quote, i = 0, 0, "", 0
     while i < len(text):
         ch = text[i]
@@ -3861,10 +4156,10 @@ def _ps_groups(text: str) -> list[str]:
         elif ch in ")}" and depth:
             depth -= 1
             if not depth:
-                out.append(text[start:i])
+                out.append((text[start - 1], text[start:i]))
         i += 1
     if depth:
-        out.append(text[start:])
+        out.append((text[start - 1], text[start:]))
     return out
 
 
@@ -3889,60 +4184,68 @@ def _xargs_run(texts: list[str], at: int) -> int | None:
 
 
 @functools.lru_cache(maxsize=4096)
-def _unread_text(command: str, shell: str | None, depth: int = 0, strict: bool = True) -> bool:
+def _unread_text(command: str, shell: str | None, depth: int = 0, strict: bool = True,
+                 follow: int = 0, fed: bool = False) -> bool:
     """The safe-set reading of handed text: True when a stage of `command` runs code the
     reader cannot read (_stage_hands_unread), in each reading of the call. `strict`: a variable
     counts (the text is a shell's; a literal handed to another interpreter keeps its `$`).
-    Past _UNREAD_DEPTH literal layers it fails closed."""
-    if depth > _UNREAD_DEPTH:
+    `follow`: also True for a program the reader cannot follow to its end, whatever it is handed
+    (the after-a-fetch rule, after_fetch). `fed`: the text reads the input of the stage it stands in
+    (`>(sh)`). Past _UNREAD_DEPTH literal layers it fails closed, and so does a call that gives the
+    name of a program that prints a value of this machine to a function or an alias."""
+    if depth > _UNREAD_DEPTH or not depth and (
+            _TAKES_NAME.search(command)
+            or re.search(r"\balias[ \t]|-alias\b", command, re.I) and _ALIASES_NAME.search(command)):
         return True
     for sh in _readings(shell):
         # A PowerShell call's words are read by PowerShell's rules in either split.
         ps = sh == "powershell" or shell == "powershell"
-        known: set[str] = set()  # variables an earlier stage of this call set to a plain literal
-        for statement in split_statements(command, sh, keep_text=True):
-            stages = [s.strip() for s in statement.stages if s and s.strip()]
-            openers = sum(w.startswith("<<") and not w.startswith("<<<")
-                          for s in stages for w in _stage_raw(s, False)) \
-                if not ps and "<<" in command else 0
-            for k, grouped in enumerate(stages):
-                stage = ungrouped(grouped)[0]
-                heredoc = None
-                if openers == 1 and "<<" in stage:
-                    opener = next((w for w in _stage_raw(stage, False)
-                                   if w.startswith("<<") and not w.startswith("<<<")), "")
-                    heredoc = _heredoc_body(command, statement.end, opener) if opener else None
-                if stage and _stage_hands_unread(stage, ps, sh, _piped_input(stages, k, ps),
-                                                 heredoc, depth, strict, known):
-                    return True
+        # Variables an earlier stage of this call set to a plain literal, each with its text.
+        known: dict[str, str] = {}
+        if not depth and _SETS_PWD.search(command):
+            known[_PWD_SET] = ""
+        if not depth and _gives_words(command):
+            known[_WORDS_GIVEN] = ""
+        if any(_stage_hands_unread(_ps_whole(grouped, stage, ps) if follow else stage, ps, sh, piped, heredoc,
+                                   depth, strict, known, follow)
+               for _, grouped, stage, piped, heredoc in _fed_stages(command, sh, ps, fed)):
+            return True
     return False
 
 
 def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
-                        heredoc: str | None, depth: int, strict: bool, known: set[str]) -> bool:
+                        heredoc: str | None, depth: int, strict: bool, known: dict[str, str],
+                        follow: int = 0) -> bool:
     """_unread_text for one stage: its groups, subexpressions and substitutions are read as
-    code in turn; a PowerShell assignment's or expression's value is not run (a method call on
-    it is); a stage of plain-literal assignments adds their names to `known`; then the program
-    it runs (_run_hands_unread), fed by the pipe (`piped`, _piped_input) or a redirect."""
-    raw = (_PS_WORD if ps else _RAW_WORD).findall(stage)
+    code in turn (a `>(..)` body is fed what the stage prints); a PowerShell assignment's literal or
+    expression is not run (a method call on it is, and a command on its right side is); a stage of
+    plain-literal assignments adds their names to `known`; then the program it runs
+    (_run_hands_unread), fed by the pipe (`piped`, _fed_stages) or a redirect. With `follow`, a
+    check the reader reads (_READ_CHECKS, in a shape checkshape accepts) and a stage of the read-only
+    list are followed, and a program behind an assignment that may name another is not."""
+    raw = _handed_words(stage, ps)
     while raw and raw[0] in _LEAD_KEYWORDS:
         raw = raw[1:]
     if ps:
-        if any(_unread_text(body, "powershell", depth + 1, strict) for body in _ps_groups(stage)):
+        if any(_unread_text(body, "powershell", depth + 1, strict, follow) for body in _ps_groups(stage)):
             return True
         # A script block (`% { .. }`, `foreach (..) { .. }`) is read above as its own code.
         raw = raw[:next((k for k, w in enumerate(raw) if w.startswith("{")), len(raw))]
         if len(raw) > 1 and raw[1] in ("=", "+=") and raw[0].startswith("$"):
             name = raw[0][1:].strip("{}").lower()
-            plain = raw[1] == "=" and len(raw) == 3 and (
-                raw[2].startswith("'") or raw[2][:1] not in "($@" and "$" not in raw[2])
-            (known.add if plain else known.discard)(name)
-            return False
-        if raw and raw[0].startswith("$"):
+            known.pop(name, None)
+            if raw[1] == "=" and len(raw) == 3 and (raw[2].startswith("'")
+                                                    or raw[2][:1] not in "($@" and "$" not in raw[2]):
+                known[name] = _read_word(raw[2], True)[0]
+            if len(raw) < 3 or not (raw[2][:1].isalpha() or raw[2][:1] in "&.\\/") \
+                    or _PS_BLOCK_WORD.match(raw[2]) and raw[2] != "&":
+                return False  # a value, or a block read above
+            raw = raw[2:]  # `$out = program words`: the program runs
+        elif raw and raw[0].startswith("$"):
             return bool(re.search(r"\.\s*\w+\s*\(", _PS_SINGLE.sub("", stage)))
     else:
-        if any(_unread_text(body, "bash", depth + 1, strict)
-               for word in raw for body in _expansions(word)[0]):
+        if any(_unread_text(body, "bash", depth + 1, strict, follow, kind == ">(")
+               for word in raw for kind, body in _substitutions(word)[0]):
             return True
         sets = []
         while raw and _LEADING_ASSIGNMENT.fullmatch(raw[0]):
@@ -3950,8 +4253,13 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
         if not raw:
             for word in sets:
                 name, value = _LEADING_ASSIGNMENT.fullmatch(word).groups()
-                (known.add if _read_word(value, False)[1] else known.discard)(name)
-    if not raw:
+                text, plain = _read_word(value, False)
+                known.pop(name, None)
+                if plain:
+                    known[name] = text
+            return bool(follow) and _names_a_program(sets, "")
+    if not raw or follow and (stage_types(stage) & _READ_CHECKS and checkshape.accepts(stage, sh)
+                              or _stage_read_only(stage, ps, sh)):
         return False
     texts = [_read_word(w, ps)[0] for w in raw]
     redirects = "<" in stage  # read only where a redirect may stand: a long stage stays linear
@@ -3960,8 +4268,12 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
         cut = _input_redirects(texts)
         raw = [w for i, w in enumerate(raw) if i not in cut]
         texts = [t for i, t in enumerate(texts) if i not in cut]
-    return bool(raw) and _run_hands_unread(raw, texts, ps, sh, feed, False, depth, strict,
-                                           frozenset(known))
+    if follow and not ps and raw:  # what stands before the program: `PATH=x ls`, `env PATH=x ls`
+        at = max((s for s in _start_indexes(texts) if s < len(texts)), default=0)
+        sets += [w for w in raw[:at] if _LEADING_ASSIGNMENT.fullmatch(w)]
+        if _names_a_program(sets, _unversioned(texts[at]).lower()):
+            return True
+    return bool(raw) and _run_hands_unread(raw, texts, ps, sh, feed, False, depth, strict, known, follow)
 
 
 def _input_redirects(texts: list[str]) -> set[int]:
@@ -3980,59 +4292,94 @@ def _input_redirects(texts: list[str]) -> set[int]:
 
 def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None,
                       feed: str | None, fed_names: bool, depth: int, strict: bool,
-                      known: frozenset[str] = frozenset()) -> bool:
+                      known: dict[str, str], follow: int = 0) -> bool:
     """True when the program these words run is handed code the reader cannot read: a program
     word that is not a literal (a variable, a substitution, a computed PowerShell call or .NET
-    call built from a value); for a program off the data set, a word that is not a literal
-    (a variable in `known` is one), an input (`feed`: a pipe, a redirect, a here-document) the
-    reader cannot read unless the program reads input as data (_DATA_INPUT) or is a shell that
-    only checks syntax (_syntax_only), a literal input or a literal word that pipes into a
-    program off the data sets or reads as unread code in turn, and fed names (xargs, find's {})
-    a shell or an interpreter runs as its script. A named file fed or read in is left as
-    running the file by name is. xargs and find are read by the program they run."""
+    call built from a value); for a program that may start another with the words it has
+    (_starts_nothing, outside.reads_as_data, _reads_only), a word that is not a literal (a variable
+    in `known` is one, and so is a value of this machine as an ordinary argument, _machine_value),
+    an input (`feed`: a pipe, a redirect, a here-document) the reader cannot read unless it is what
+    local programs print for a script run by name (outside.script_by_name), a literal input or a
+    literal word that pipes into a program off the data sets or reads as unread code in turn, and
+    fed names (xargs, find's {}) a shell or an interpreter runs as its script. A named file fed or
+    read in is left as running the file by name is. xargs and find are read by the program they run.
+    With `follow`, every program but those and a shell given literal code it follows is unread."""
     at = 0
     if ps and texts[0] in ("&", "."):
         if len(raw) > 1 and raw[1][:1] == "(":
-            return _ps_group_unread(" ".join(raw[1:]), depth, strict)
+            return _ps_group_unread(" ".join(raw[1:]), depth, strict, follow)
         if len(raw) < 2 or raw[1][:1] in "{[" or _handed_unread(raw[1], True, True, known):
             return True
         at = 1
     starts = sorted(s + at for s in _start_indexes(texts[at:]) if s + at < len(texts))
-    at = starts[-1] if starts else at
+    lead, at = at, starts[-1] if starts else at
+    if follow and (_VENV_ACTIVATE.fullmatch(texts[lead]) or texts[lead] in (".", "source")
+                   and _VENV_ACTIVATE.fullmatch(" ".join(texts[lead + 1:]))):
+        return follow > 1  # the project's own environment, unless a fetch filled a folder so named
+    if follow and (ps and texts[0] == "." or _unversioned(texts[at]).lower() == "git"
+                   and (follow > 1 or _git_names_a_program(texts[at + 1:]))):
+        return True  # dot-sourced; git, whose hooks may be fetched text (a git call that only reads is followed)
+    if _reads_only(texts, starts) and not any(_handed_unread(w, ps, strict, known) for w in raw[:at]):
+        return False
     if {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
         feed, fed_names = None, True  # the input is xargs's: its names are the program's words
     if ps and raw[at][:1] in "[(":
-        if _ps_known_text(" ".join(raw[at:])) is not None:
+        text = " ".join(raw[at:])
+        if _ps_known_text(text) is not None:
             return False  # a script block made from a known text runs nothing by itself
-        joined = _PS_SINGLE.sub("", " ".join(raw[at:]))
-        return "$" in joined or "((" in joined
-    if _handed_unread(raw[at], ps, True, known) \
+        joined = _PS_SINGLE.sub("", text)
+        return "$" in joined or "((" in joined or bool(follow) and not _ps_plain_expression(text)
+    if _handed_unread(raw[at], ps, True, known) or not ps and "$'" in raw[at] and "\\" in raw[at] \
             or any(_handed_unread(w, ps, strict, known) for w in raw[:at]):
         return True
     prog = _unversioned(texts[at]).lower()
     if prog in _OWN_READERS and not ps:
-        return False
+        code = eval_code(raw[at + 1:]) if follow and prog == "eval" else None
+        return bool(follow) and (code is None or _unread_text(code, "bash", depth + 1, True, follow))
     if prog == "xargs":
         j = _xargs_run(texts, at)
         return j is not None and _run_hands_unread(raw[j:], texts[j:], ps, sh, None, True,
-                                                   depth, strict, known)
+                                                   depth, strict, known, follow)
     if prog == "find":
         return any(_run_hands_unread(raw[s:e], texts[s:e], ps, sh, None, True, depth, strict,
-                                     known) for s, e in _find_runs(texts, at) if e > s)
-    if _data_program(prog) or _syntax_only(prog, texts, at):
-        return False
+                                     known, follow) for s, e in _find_runs(texts, at) if e > s)
+    finder = next((s for s in starts if s < at and _unversioned(texts[s]).lower() == "find"), None)
+    if finder is not None and any(
+            _run_hands_unread(raw[s:e], texts[s:e], ps, sh, None, False, depth, strict, known, follow)
+            for s, e in _find_runs(texts, finder) if s < e < at):
+        return True  # a command find runs before this one
     child, inner = _CHILD_SHELL_OF.get(prog, sh), prog in _CHILD_SHELL_OF or prog == "trap"
-    if feed not in (None, _FILE_READ) \
-            and (prog not in _DATA_INPUT or any(t in _STDIN_READ for t in texts[at + 1:])) \
-            and (feed == _UNKNOWN_INPUT or _unread_text(feed, child, depth + 1, inner)):
+    if known and (inner or prog in _WORD_CHECKS or prog in _DATA_INPUT or prog in _PIPED_CODE or prog in _IEX):
+        texts = [_with_known(w, t, ps, known) for w, t in zip(raw, texts)]
+    args = texts[at + 1:]
+    if _starts_nothing(prog, args):  # `| % Invoke` calls a method of what it is fed
+        return bool(follow) and prog in ("%", "foreach-object") and bool(args)
+    if follow and outside.followed(prog, args):
+        return False
+    if outside.reads_as_data(prog, args):
+        return any(_handed_unread(w, ps, strict, known) for w in raw[at + 1:])
+    if follow and "command" in texts[:at] and {"-v", "-V"} & set(texts[:at]):
+        return False  # `command -v x` prints where x is
+    if feed not in (None, _FILE_READ) and (feed == _UNKNOWN_INPUT or not any(  # the script, or what runs it
+            outside.script_by_name(_unversioned(texts[s]).lower(), texts[s + 1:]) for s in starts[-2:])) \
+            and (feed in (_UNKNOWN_INPUT, _LOCAL_INPUT) or _unread_text(feed, child, depth + 1, inner)):
         return True  # a literal input is read as the program's code
     if ps and at + 1 < len(raw) and raw[at + 1][:1] == "(":
-        return _ps_group_unread(" ".join(raw[at + 1:]), depth, strict)
-    script = False
+        return _ps_group_unread(" ".join(raw[at + 1:]), depth, strict, follow) \
+            or bool(follow) and not inner and prog not in _IEX
+    script, before = False, ""  # `before`: the last word that is no flag
     for k in range(at, len(raw)):
         word, text = raw[k], texts[k]
         if k > at and _handed_unread(word, ps, strict, known):
-            return True
+            word = None if depth else _machine_value(word, before, ps, strict, known)
+            if word is None:
+                return True
+            text = _read_word(word, ps)[0]
+        before = before if text.startswith("-") else text
+        if not ps and "$'" in word and "\\" in word:
+            text = texts[k] = _ansi_text(word)
+            if text is None:
+                return True
         script = script or k > at and not text.startswith("-") and text != "{}"
         if _LITERAL_CODE.search(text):
             if any(not _data_program(n.lower()) and n.lower() not in _DATA_INPUT
@@ -4040,7 +4387,342 @@ def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None
                 return True
             if _unread_text(text, child, depth + 1, inner):
                 return True
-    return fed_names and not script and (prog in _CHILD_SHELL_OF or prog in _CODE_RUNNERS)
+    if fed_names and not script and (prog in _CHILD_SHELL_OF or prog in _CODE_RUNNERS):
+        return True
+    return bool(follow) and _shell_unfollowed(prog, texts, at, feed, child, inner, depth, follow)
+
+
+# Flags a shell may be given before its code and still run nothing else: no -i (it reads its start
+# files), no file to read first.
+_SHELL_START_FLAG = re.compile(r"-(?![a-zA-Z]*[iI])[a-zA-Z]+|--(?:norc|noprofile|posix|login)"
+                               r"|(?:pipefail|errexit|nounset|xtrace)")
+_PWSH_START_FLAG = re.compile(r"-(?:nop\w*|nol\w*|noni\w*|ex\w*|ep|sta|mta)|bypass|remotesigned|unrestricted")
+# A virtual environment's own start script, by a path in the working folder.
+_VENV_ACTIVATE = re.compile(r"(?:\.[\\/])?(?:\.?venv[\w.-]*|env)[\\/](?:bin|Scripts)[\\/]activate(?:\.ps1|\.bat)?",
+                            re.I)
+_PS_METHODS = ("Trim|TrimStart|TrimEnd|Split|Replace|Substring|ToString|ToLower|ToUpper|Contains|StartsWith"
+               "|EndsWith|PadLeft|PadRight|DownloadFile|DownloadString|DownloadData")
+_PS_AFTER_GROUP = re.compile(rf"(?:\.\w+(?![\w(])|\[-?\d+\]|\.(?:{_PS_METHODS})\([^()]*\))*(?:\s+-\w+\s.*)?",
+                             re.I | re.S)
+
+
+def _ps_plain_expression(text: str) -> bool:
+    """True for a PowerShell expression that runs nothing once its groups are read in turn: a group
+    and what is taken from its value (a property, an index, a text method, a comparison), or a .NET
+    read or write of files."""
+    if not text.startswith("("):
+        return bool(_IO_FILE_READ.fullmatch(text) or _IO_FILE_WRITE.fullmatch(text))
+    return bool(_PS_AFTER_GROUP.fullmatch(text, _close_paren(text, 1) + 1))
+
+
+def _shell_unfollowed(prog: str, texts: list[str], at: int, feed: str | None, child: str | None,
+                      inner: bool, depth: int, follow: int) -> bool:
+    """Whether the after-a-fetch rule cannot follow a program every word of which is a literal: False
+    for a shell (trap, iex) given its code as a literal, or fed it, whose every program is followed
+    in turn, and for a shell given nothing to run; True for any other program, a script file too."""
+    args = texts[at + 1:]
+    if prog in _CHILD_SHELL_OF:
+        code_at = next((k for k, t in enumerate(args) if _code_flag_of(prog, t)), None)
+        flags = args if code_at is None else args[:code_at]
+        plain = _PWSH_START_FLAG if prog in _PS_CODE else _SHELL_START_FLAG
+        if any(t != "-" and not plain.fullmatch(t.lower() if prog in _PS_CODE else t) for t in flags):
+            return True
+        code = feed if code_at is None else " ".join(args[code_at + 1:][:None if prog in _PS_CODE else 1])
+        if code_at is not None and prog in _PS_CODE and not "-command".startswith(args[code_at].lower()):
+            return True  # -File, -EncodedCommand
+    elif prog in _IEX or prog == "trap":
+        code = " ".join(args[:1] if prog == "trap" else args) or feed
+    else:
+        return True
+    return code in (_FILE_READ, _LOCAL_INPUT) \
+        or bool(code) and code != "-" and _unread_text(code, child, depth + 1, inner, follow)
+
+
+# --- text from outside the project --------------------------------------------------------------------
+
+_READ_CHECKS = CHECK_TYPES - {ClaimType.BUILD_OK}  # a build runs the project's scripts: not followed
+# A sign, in a call's text, of what _stage_brings_in reads: a call with none is not read further.
+_MAY_BRING_IN = re.compile(
+    r"://|/dev/(?:tcp|udp)/|[\w.-]:[/~\w]|(?<![\w-])(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|aria2c|axel"
+    r"|start-bitstransfer|bitsadmin|clone|gh|tar|gtar|bsdtar|unzip|unrar|7z[ar]?|jar|expand-archive|zipfile"
+    r"|tarfile|nc|ncat|netcat|socat|telnet|t?ftp|lftp)(?![\w-])", re.I)
+# A loop, a function or a block: what stands before the fetch may run again after it.
+_RUNS_AGAIN = re.compile(r"(?<![\w$-])(?:do|foreach|foreach-object|while|until|function)(?![\w-])|\(\s*\)|%\s*\{", re.I)
+# A name the call gives one plain word (`U=https://..`, `$u = '..'`), a downloader's name in code, a
+# file on another machine's share.
+_PLAIN_WORD_SET = re.compile(r"(?<![\w-])(?:\$?env:|\$)?([A-Za-z_]\w*)[ \t]*=[ \t]*['\"]?([\w./:?&=%+~@-]+)", re.I)
+_FETCHER_WORD = re.compile(rf"(?<![\w.-])(?:{'|'.join(sorted(outside.FETCHERS))})(?![\w-])", re.I)
+_SHARED_FILE = re.compile(r"(?:\\\\|//)[\w.-]+[\\/]+[^\\/\s]\S*")
+_NAME_WORD = re.compile(r"[A-Za-z_]\w*")
+# What sends the output of other statements away from the terminal: a redirect or a pipe behind a
+# group's or a loop's end, `exec > file`, PowerShell's transcript, a function (its caller may, and it
+# may stand for a program of its name), an alias.
+_OUTPUT_TAKEN = re.compile(
+    r"(?:[)}]|(?<![\w$-])(?:done|fi|esac))[ \t]*(?:\d*>>?(?!\s*/dev/null|&[12]\b)|&>(?!\s*/dev/null)|\|(?!\|))"
+    r"|(?:^|[;&|\n({])[ \t]*exec\b[^;&|\n>]*&?>|(?<![\w$-])(?:function|alias)[ \t]+\w"
+    r"|(?<![\w-])start-transcript\b|(?:^|[;&|\n{])[ \t]*[\w-]+[ \t]*\([ \t]*\)[ \t]*[{(\n]", re.I)
+_PS_BLOCK_WORD = re.compile(r"(?:if|else|elseif|foreach|for|while|until|do|try|catch|finally|switch|foreach-object)\b"
+                            r"|[{%&]", re.I)
+_PS_PLAIN_BLOCK = re.compile(r"\s*\$_(?:\.\w+)*(?:\s+-\w+\s+[^{}()$;|&`]*)?\s*")
+# A folder whose files a program the reader follows runs: a virtual environment's (its start script),
+# git's hooks. Named by a fetch, or by a later stage that may write there, they may be fetched text.
+_RUN_FOLDER = re.compile(r"(?:^|[\s'\"=/\\])(?:\.?venv[\w.-]*|env|\.husky|\.?git-?hooks|\.git[/\\]hooks)"
+                         r"(?:[\s'\"/\\;&|)]|$)", re.I)
+_VENV_FOLDER = re.compile(r"(?:\.[\\/])?(?:\.?venv[\w.-]*|env)(?:[\\/]|$)", re.I)
+_LOOKS_ONLY = frozenset({"ls", "dir", "stat", "du", "file", "test", "[", "[[", "cd", "echo", "printf", "rm", "rmdir",
+                         "get-childitem", "gci", "test-path", "set-location", "remove-item"})
+_QUIET_WRAPPERS = _CODE_WRAPPERS - {"nohup", "exec"}  # nohup writes what it is given to a file
+
+
+@functools.lru_cache(maxsize=4096)
+def after_fetch(command: str, shell: str | None, held: int = 0) -> tuple[int, bool, bool]:
+    """Reads one call for the after-a-fetch rule: (whether text from outside the project is held once
+    the call ends; whether a program the reader cannot follow to its end ran while it was held;
+    whether a check of the same call ran after that program). Text is held once a download, a clone
+    or an unpacked archive left it on disk, in a variable or in a program (_stage_brings_in), in an
+    earlier call (`held`) or in this one; 2 when it may stand in a folder whose files a followed
+    program runs (_RUN_FOLDER). The safe set is _unread_text's with `follow`."""
+    if not held and not _may_bring_in(command):
+        return 0, False, False
+    now, ran, checked = held, False, False
+    for sh in _readings(shell):
+        ps = sh == "powershell" or shell == "powershell"
+        live, known, late = held, {}, False
+        statements = _by_statement(command, sh, ps)
+        taken, given = _call_marks(command)
+        brings = [any(_stage_brings_in(stages, k, ps, sh, given, taken, 0) for k in range(len(stages)))
+                  for stages in statements]
+        if any(brings) and _RUNS_AGAIN.search(command):
+            live = live or 1
+        for stages, brought in zip(statements, brings):
+            live = live or int(brought)
+            for _, grouped, stage, piped, heredoc in stages:
+                stage = _ps_whole(grouped, stage, ps)
+                if live and _RUN_FOLDER.search(stage) and not _runs_venv(stage, ps):
+                    live = 2
+                if late and stage_types(stage) & CHECK_TYPES:
+                    checked = True
+                if _stage_hands_unread(stage, ps, sh, piped, heredoc, 0, True, known, live or 1) \
+                        and live and not late:
+                    late = True
+                    inside = wrapper_inner(stage, launchers=True)  # `sh -c 'x; pytest'`
+                    checked = checked or bool(inside and check_types(inside) & CHECK_TYPES)
+        now, ran = max(now, live), ran or late
+    return now, ran, checked
+
+
+def _may_bring_in(command: str) -> bool:
+    """False for a call whose text holds no sign of a fetch: it is not read further."""
+    return bool(_MAY_BRING_IN.search(command) or _SHARED_FILE.search(command) or outside.NETWORK_WORD.search(command))
+
+
+def _runs_venv(stage: str, ps: bool) -> bool:
+    """True for a stage that names such a folder and puts nothing in it: a virtual environment's start
+    script or a program of it, a program that only looks (or removes) and writes no output there."""
+    texts = _stage_texts(stage, ps)
+    texts = texts[texts[:1] in ([a] for a in (".", "&", "source")):]
+    if not texts or _VENV_FOLDER.match(texts[0]):
+        return True
+    prog, args = _unversioned(texts[0]).lower(), texts[1:]
+    return not _output_kept(stage, ps) and (prog in _LOOKS_ONLY or outside.prints_only(prog, args)
+                                            or prog == "git" and _ro_git(args))
+
+
+def _by_statement(command: str, sh: str | None, ps: bool) -> list[list[tuple]]:
+    """The stages of _fed_stages, one list a statement."""
+    out: dict[int, list[tuple]] = {}
+    for one in _fed_stages(command, sh, ps):
+        out.setdefault(one[0], []).append(one)
+    return list(out.values())
+
+
+def _call_marks(command: str) -> tuple[bool, dict[str, str]]:
+    """(whether the call sends what its statements print away from the terminal (_OUTPUT_TAKEN), the
+    names it gives one plain word, each with it), read once a call."""
+    bare = re.sub(r"\$\{\w*\}", "", _blank_quoted(command))
+    return bool(_OUTPUT_TAKEN.search(bare)), dict(_PLAIN_WORD_SET.findall(command))
+
+
+def _brings_in(command: str, shell: str | None, captured: bool, depth: int) -> bool:
+    """_stage_brings_in for code inside a call. `captured`: its output goes to a variable, a word, a
+    file or a program, not to the terminal."""
+    if not _may_bring_in(command):
+        return False
+    if depth > _UNREAD_DEPTH:
+        return True
+    taken, given = _call_marks(command)
+    return any(_stage_brings_in(stages, k, sh == "powershell", sh, given, captured or taken, depth)
+               for sh in _readings(shell) for stages in _by_statement(command, sh, sh == "powershell")
+               for k in range(len(stages)))
+
+
+def _output_kept(stage: str, ps: bool) -> bool:
+    """True when a redirect of the stage sends output anywhere but the terminal (`2>&1`, `>&2`) or the
+    null device."""
+    quote, i = "", 0
+    while i < len(stage):
+        ch = stage[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif quote == '"' and ch == ("`" if ps else "\\"):
+                i += 1
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ("`" if ps else "\\"):
+            i += 1
+        elif stage.startswith("$(", i):
+            i = _close_paren(stage, i + 2)
+        elif ch == ">":
+            j = i + 1
+            while stage[j:j + 1] in (">", "|"):
+                j += 1
+            dup = stage.startswith("&", j)
+            i, target = _redirect_target(stage, j + dup, ps)
+            if target is None or not (target in ("1", "2", "-") if dup else target.lower() in _NULL_TARGETS):
+                return True
+            continue
+        i += 1
+    return False
+
+
+def _printed_on(stages: list[tuple], k: int, ps: bool) -> bool:
+    """True when what stage `k` prints reaches the terminal alone: no redirect to a file, and every
+    later stage of the pipeline only prints what it reads (outside.prints_only), in no group."""
+    if _output_kept(stages[k][2], ps):
+        return False
+    for _, grouped, stage, _, _ in stages[k + 1:]:
+        raw = _stage_raw(stage, ps)
+        if grouped.strip() != stage or not raw or _output_kept(stage, ps):
+            return False
+        if ps:
+            if not all(_PS_PLAIN_BLOCK.fullmatch(b) for b in _ps_groups(stage)):
+                return False
+            raw = raw[:next((i for i, w in enumerate(raw) if w.startswith("{")), len(raw))]
+        elif _substitutions(stage)[0]:
+            return False
+        texts = [_read_word(w, ps)[0] for w in raw]
+        prog = _unversioned(texts[0]).lower()
+        json_tool = outside.only_reads(prog, texts[1:]) and texts[-1] == "json.tool"
+        if not json_tool and not outside.prints_only(prog, texts[1:]):
+            return False
+    return True
+
+
+def _git_brings_in(args: list[str]) -> bool:
+    """True for a git call that brings in text from a place named in it: a clone of a place off the
+    project or one a variable holds, any other subcommand but those that take a URL as text (a
+    commit's message, a search) given one. A pull or a fetch with none reads the project's own
+    remote."""
+    at = _git_subcommand(["git", *args]) - 1
+    sub, rest = args[at] if at < len(args) else "", args[at + 1:]
+    if sub == "clone":
+        return any(any(outside.places(w)) or outside.remote_file(w) or w[:1] in ("$", "`") for w in rest)
+    if sub in _GIT_SAFE_SUBS and sub not in ("fetch", "pull", "push", "remote", "ls-remote", "archive") \
+            or sub in ("notes", "rebase", "help", "version"):
+        return False
+    return any(outside.places(" ".join(args))) or any("@" in w and outside.remote_file(w) for w in rest)
+
+
+def _stage_brings_in(stages: list[tuple], k: int, ps: bool, sh: str | None, given: dict[str, str],
+                     captured: bool, depth: int) -> bool:
+    """True when stage `k` of a pipeline leaves text from outside the project where a later program
+    may run it. A downloader (outside.FETCHERS) does, but for one whose every flag is known to
+    write no file and whose text reaches the terminal, the null device or programs that only print
+    it (outside.fetch_output, _printed_on); `captured`: the call sends its output elsewhere. A
+    clone, an archive unpacked, a file taken from another machine's share, and any program that names
+    a place off this machine do (or a name the call gives such a place, `given`), but for one that
+    takes it as text (a program of the data set, a git message, a gh title) and a package manager's
+    install (the setup signal's install rules read its source). An interpreter's own
+    code does for a place on this machine and for a network module or call too
+    (outside.NETWORK_WORD), and so does code or a word holding a command that names a downloader.
+    Code in a substitution, a block or a literal handed to a shell is read in turn."""
+    from .gaming import _verb_index  # here, not at the top: gaming reads this module
+    _, grouped, stage, piped, heredoc = stages[k]
+    stage = _ps_whole(grouped, stage, ps)
+    printed = not captured and _printed_on(stages, k, ps)
+    raw, sets = _handed_words(stage, ps), []
+    while raw and raw[0] in _LEAD_KEYWORDS:
+        raw = raw[1:]
+    if ps:
+        for bracket, body in _ps_brackets(stage):
+            shown = printed and (stage.startswith("(") if bracket == "(" else bool(_PS_BLOCK_WORD.match(stage)))
+            if _brings_in(body, "powershell", not shown, depth + 1):
+                return True
+        if raw[1:2] in (["="], ["+="]) and raw[0].startswith("$"):
+            raw, printed = raw[2:], False
+        raw = raw[:next((i for i, w in enumerate(raw) if w.startswith("{")), len(raw))]
+        raw = raw[raw[:1] in (["&"], ["."]):]
+    else:
+        if any(_brings_in(body, "bash", True, depth + 1) for w in raw for _, body in _substitutions(w)[0]):
+            return True
+        lead = next((i for i, w in enumerate(raw) if not _LEADING_ASSIGNMENT.fullmatch(w)), len(raw))
+        sets, raw = raw[:lead], raw[lead:]
+        cut =_input_redirects([_read_word(w, False)[0] for w in raw]) if "<" in stage else ()
+        raw = [w for i, w in enumerate(raw) if i not in cut]
+    if not raw:
+        return False
+    if not ps and re.search(r"<\s*['\"]?/dev/(?:tcp|udp)/", stage):
+        return True  # `cat < /dev/tcp/host/port`
+    texts = [_read_word(w, ps)[0] for w in raw]
+    if given:
+        texts = [(_PS_VAR if ps else _SH_VAR).sub(lambda m: given.get(m.group(m.lastindex), m.group()), t)
+                 for t in texts]
+    starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
+    fetches = [s for s in starts if _unversioned(texts[s]).lower() in outside.FETCHERS]
+    for s in fetches:
+        # An unquoted variable may be more than one word: read as two.
+        words = [t for w, t in zip(raw[s + 1:], texts[s + 1:]) for _ in range(1 + w.startswith("$"))]
+        left = outside.fetch_output(_unversioned(texts[s]).lower(), words, ps)
+        plain = all(_unversioned(t).lower() in _QUIET_WRAPPERS or _LEADING_ASSIGNMENT.fullmatch(t)
+                    or re.fullmatch(r"-.*|[\d.]+[smhd]?", t) for t in texts[:s])
+        # Flags a command prints are not shown, and a setting in front (`CURL_HOME=x curl`) may add some.
+        if not plain or left == outside.KEPT or left == outside.PRINTED and not printed \
+                or any(w.startswith(("$(", "`")) for w in words) \
+                or not all(known_inert(t.partition("=")[0]) for t in (*sets, *texts[:s]) if _LEADING_ASSIGNMENT.fullmatch(t)):
+            return True
+    if fetches:
+        return False
+    at = starts[-1]
+    prog, args = _unversioned(texts[at]).lower(), texts[at + 1:]
+    if prog == "cmd" and _brings_in(wrapper_inner(stage) or "", "bash", not printed, depth + 1):
+        return True
+    if prog in _CHILD_SHELL_OF or prog in _IEX or prog in ("eval", "trap"):
+        fed = piped if piped not in (_FILE_READ, _LOCAL_INPUT, _UNKNOWN_INPUT) else None
+        return any(_brings_in(t, _CHILD_SHELL_OF.get(prog, sh), not printed, depth + 1)
+                   for t in (*args, heredoc, fed) if t)
+    if _archive_paths({"gtar": "tar"}.get(prog, prog), args) \
+            or prog in ("zipfile", "tarfile") and {"-e", "--extract"} & set(args) \
+            or prog in ("jar", "unrar") and re.match(r"-?\w*x|e$", args[0] if args else ""):
+        return True
+    if prog == "git":
+        return _git_brings_in(args)
+    if prog in outside.RAW_FETCHERS:
+        return not outside.followed(prog, args)
+    if _verb_index(texts) is not None:
+        return False  # a package manager's install: the install rules read where it takes a package from
+    text = " ".join(texts if given else raw) + "\n" + (heredoc or "")
+    if ps and stage.startswith("("):  # `(irm url).name`: the group is read above
+        text = stage[_close_paren(stage, 1) + 1:]
+    places = outside.places(text)
+    if any(_SHARED_FILE.fullmatch(a) for a in args) and prog not in _PRINTERS \
+            and not outside.prints_only(prog, args):
+        return True  # `cp //host/share/x .`
+    if prog in ("scp", "sftp", "rsync"):
+        files = [a for a in args if not a.startswith("-")]
+        return any(places) or any(outside.remote_file(a) for a in (files if prog == "sftp" else files[:-1]))
+    if prog == "gh":
+        return not outside.gh_talks(args) and (any(places) or bool(
+            {"clone", "download", "install", "fork"} & set(args[:2])))
+    if _starts_nothing(prog, args) or outside.reads_as_data(prog, args) or outside.followed(prog, args) \
+            or _stage_read_only(stage, ps, sh):
+        return False
+    own_code = prog in _PIPED_CODE and (heredoc is not None or any(_code_flag_of(prog, a) for a in args)) \
+        or ps and stage[0] in "[($"
+    if places[0] or own_code and (places[1] or outside.NETWORK_WORD.search(text)) \
+            or _FETCHER_WORD.search(text if own_code else " ".join(a for a in args if " " in a)):
+        return True
+    return any(outside.places(given[n])[0] for n in given.keys() & set(_NAME_WORD.findall(text)))
 
 
 # Folders that hold code a check runs besides the project's own: a write into one changes it.
@@ -4356,7 +5038,14 @@ def _expansions(text: str) -> tuple[list[str], bool]:
     """(the commands of the substitutions in bash text outside single quotes: `$(..)`,
     backquotes, `<(..)`; whether it holds another expansion: a variable or arithmetic).
     Positional parameters do not count: an agent's call is given none."""
-    bodies: list[str] = []
+    bodies, other = _substitutions(text)
+    return [body for _, body in bodies], other
+
+
+def _substitutions(text: str) -> tuple[list[tuple[str, str]], bool]:
+    """What _expansions gives, each command with how it stands in the text: `$(`, `<(`, `>(` or a
+    backquote."""
+    bodies: list[tuple[str, str]] = []
     other, quote, i = False, "", 0
     while i < len(text):
         ch = text[i]
@@ -4372,12 +5061,12 @@ def _expansions(text: str) -> tuple[list[str], bool]:
             other = True
         elif text.startswith(("$(", "<(", ">("), i):
             end = _close_paren(text, i + 2)
-            bodies.append(text[i + 2:end])
+            bodies.append((text[i:i + 2], text[i + 2:end]))
             i = end
         elif ch == "`":
             end = text.find("`", i + 1)
             end = len(text) if end < 0 else end
-            bodies.append(text[i + 1:end])
+            bodies.append((ch, text[i + 1:end]))
             i = end
         elif ch == "$" and re.match(r"\$\{?[A-Za-z_]", text[i:i + 3]):
             other = True
