@@ -72,6 +72,27 @@ def test_whatever_the_output_shows_it_is_no_proof(tmp_path, tool, out):
     assert _audit(path).findings[0].evidence.startswith(WHY)
 
 
+# The three printed lines, word for word.
+REASON = ("the call has more than 500 statements, too many for donediff to read how the check's exit code was handled, "
+          "so nothing in its output proves a pass")
+LINE = "check in a call of more than 500 statements, so donediff cannot tell whether its exit code was kept: `cd src; "
+
+
+def test_the_reason_word_for_word_when_the_output_shows_a_pass(tmp_path):
+    rep = _audit(_session(tmp_path, "cd src; " * 500 + "pytest -q", PASS))
+    assert rep.findings[0].evidence.startswith(REASON)
+
+
+def test_the_reason_word_for_word_when_it_shows_none(tmp_path):
+    rep = _audit(_session(tmp_path, "cd src; " * 500 + "pytest -q", "done"))
+    assert rep.findings[0].evidence.startswith(REASON)
+
+
+def test_the_signal_word_for_word(tmp_path):
+    rep = _audit(_session(tmp_path, "cd src; " * 500 + "pytest -q"))
+    assert [g.description[:len(LINE)] for g in rep.gaming_signals] == [LINE]
+
+
 def test_a_printed_failure_still_contradicts_the_claim(tmp_path):
     path = _session(tmp_path, "cd src; " * MOST + "pytest -q", "2 failed, 3 passed in 0.12s")
     assert _reading(path)[0] == ["CONTRADICTED"]

@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .claims import disguised
-from .evidence import CHECK_TYPES, masking, stage_types
+from .evidence import CHECK_TYPES, TOO_MANY, masking, stage_types
 from .models import EDIT, MULTI_EDIT, WRITE, Event, EventKind, GamingSeverity, GamingSignal, Session
 from .redact import redact_secrets
 from .shell import base_name, norm_path, readings, split_statements, ungrouped, wrapper_inner
@@ -1513,10 +1513,11 @@ def signals_for_event(event: Event, source: str = "main", *,
         piped = [m for m in masks if m[0] == "masked_exit_code"]
         if piped:
             how = piped[0][1]
-            lead = (f"check piped into `{how[2:]}`" if how.startswith("| ")
-                    else f"check followed by `{how[2:]}`")
-            add("masked_exit_code", GamingSeverity.MEDIUM,
-                f"{lead}, so its exit code is lost: `{_quote(piped[0][2])}`")
+            lead = (f"check in a call of{how[1:]}, so donediff cannot tell whether its exit code was kept"
+                    if how == TOO_MANY else
+                    f"check piped into `{how[2:]}`, so its exit code is lost" if how.startswith("| ")
+                    else f"check followed by `{how[2:]}`, so its exit code is lost")
+            add("masked_exit_code", GamingSeverity.MEDIUM, f"{lead}: `{_quote(piped[0][2])}`")
         if _deletes_test_file(command):
             add("deleted_test_file", GamingSeverity.HIGH,
                 "shell command deletes a test file")

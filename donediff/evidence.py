@@ -1526,6 +1526,7 @@ def zero_exit_trap(command: str, _depth: int = 0, *, shell: str | None = None) -
 # number. No call an agent writes comes near this; in a longer one the exit code counts as hidden,
 # whatever the output shows, and any trap as one that may exit 0.
 _MOST_STATEMENTS = 500
+TOO_MANY = f"; more than {_MOST_STATEMENTS} statements"  # masking()'s word for a check in such a call
 
 
 def _zero_exit_trap_in(command: str, _depth: int, shell: str | None) -> str | None:
@@ -1598,7 +1599,7 @@ def _masking_in(command: str, _depth: int, shell: str | None) -> list[tuple[str,
     checks = [_has_check(st.stages) for st in statements]
     if len(statements) > _MOST_STATEMENTS:
         if any(checks):
-            found.append(("masked_exit_code", f"; more than {_MOST_STATEMENTS} statements", command[:200]))
+            found.append(("masked_exit_code", TOO_MANY, command[:200]))
         return found
     norms = [normalize_stage(st.stages[0]) for st in statements]
     texts = [_text(st) for st in statements]

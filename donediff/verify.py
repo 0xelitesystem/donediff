@@ -49,7 +49,7 @@ from pathlib import Path
 from .evidence import (
     _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
-    _exported_loader, check_types, known_inert,
+    _exported_loader, check_types, known_inert, TOO_MANY,
 )
 from . import checkshape, outside
 from .filled import DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold
@@ -212,6 +212,9 @@ def _inconclusive(event: Event) -> str | None:
     found = masking(event.command, shell=event.run_shell) if event.command else []
     if not found:
         return None
+    if any(how == TOO_MANY for _, how, _ in found):
+        return (f"the call has{TOO_MANY[1:]}, too many for donediff to read how the check's exit code was "
+                f"handled, so nothing in its output proves a pass")
     if event.pass_hint:
         blockers = [_marker_blocker(how, snippet, event.command, event.run_shell) for _, how, snippet in found]
         blocker = next((b for b in blockers if b is not None), None)
