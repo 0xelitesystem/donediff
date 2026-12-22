@@ -618,37 +618,8 @@ _GIT_LINE = re.compile(
     r"|(?:[MADRCUT?!][MADRCUT?! ]| [MADRCUT]) \S"
     r"|[ \t]+(?:modified|new file|deleted|renamed|copied|both \w+|typechange): +\S| \S[^\n|]* \| +(?:\d+|Bin)\b"
     r"| (?:create|delete) mode \d{6} | rename \S| rewrite \S|(?:HEAD is now at|Saved working directory) ")
-# Programs that print somebody else's lines as they are: a file's ("file"), a search's, a diff's,
-# a page's or a log's ("log"). Such a line may stand behind a mark, a file's name or a stamp, so
-# a label does not tell it apart. Others print subjects and names ("words").
-_FILE_PRINTERS = frozenset({"cat", "type", "gc", "get-content", "head", "tail", "less", "more", "bat", "sed", "awk",
-                            "jq", "nl", "tac", "zcat", "strings", "column"})
-_LINE_SEARCHERS = frozenset({"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "findstr", "select-string", "sls"})
-_NO_LINES = re.compile(r"-[a-zA-Z]{0,3}[cqlL][a-zA-Z]{0,3}|-quiet"
-                       r"|--(?:count|quiet|silent|files|files-with(?:out)?-match(?:es)?)")
-_LOG_PRINTERS = frozenset({"journalctl", "systemctl", "dmesg", "get-winevent", "get-eventlog", "curl", "wget",
-                           "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "diff", "gh", "glab"})
-_LOG_OWNERS = frozenset({"docker", "docker-compose", "podman", "nerdctl", "kubectl", "oc", "stern", "heroku", "vercel",
-                         "fly", "flyctl", "pm2", "railway", "gcloud", "aws", "az", "netlify", "wrangler"})
-_GIT_TEXT = frozenset({"show", "diff", "blame", "annotate", "grep", "cat-file", "whatchanged", "range-diff"})
-_GIT_WORDS = frozenset({"log", "reflog", "shortlog", "notes", "tag", "branch", "stash", "format-patch"})
-_GIT_NAMES_ONLY = re.compile(
-    r"--(?:stat|name-only|name-status|numstat|shortstat|summary|quiet|exit-code|check)(?![\w-])")
-_LISTERS = frozenset({"ls", "dir", "get-childitem", "gci", "find", "tree"})
-_INLINE_CODE = frozenset({"node", "python", "ruby", "perl", "php", "deno", "bun"})
-_READS_A_FILE = re.compile(r"\bread(?:File|_text|lines?|Text)?(?:Sync)?\(|\bopen\(|\bFile\.read|\bfile_get_contents\b",
-                           re.IGNORECASE)
-_PRINTS = re.compile(r"\bprint(?:f|ln)?\b|\bconsole\.\w+\(|\bstdout\b|\bputs\b|\becho\b", re.IGNORECASE)
-# In a search pattern: a run of plain characters (the last one of them dropped when it may be left
-# out), what makes a group optional, and the options with which a search prints other lines too.
-_PLAIN_RUN = re.compile(r"(?:[\w :,/@#%&=~'\"-](?!\\?[*?{]))+")
-_NOT_A_RUN = re.compile(r"\\[A-Za-z]|\[[^\]]*\]")  # \b, \s, [a-z]
-_MAY_BE_LEFT_OUT = re.compile(r"\\?\)\\?[*?{]")
-_OTHER_LINES_TOO = re.compile(r"-\d+|-[a-zA-Z]{0,4}[ABCvf]\d*|-(?:notmatch|context)"
-                              r"|--(?:context|after-context|before-context|invert-match|file|passthru)(?:=.*)?", re.IGNORECASE)
-_TAKES_A_VALUE = frozenset({"-m", "-g", "-t", "-T", "-d", "-D", "--max-count", "--glob", "--type"})
-_TAKES_THE_TEXT = re.compile(r"(?:out-null|wc|sponge|clip|pbcopy|measure-object)(?![\w.-])")  # and prints none of it
-_STDOUT_AWAY = re.compile(r"(?<![0-9&>])>{1,2}(?!&)|(?<!\d)1>{1,2}(?!&)|&>")  # not `2>/dev/null`
+# Programs that print a file's lines as they are (`git show` too: a diff or a search puts its own mark or place before them).
+_FILE_PRINTERS = frozenset({"cat", "type", "gc", "get-content", "head", "tail", "less", "more", "bat", "sed", "awk", "jq"})
 _WRITTEN_FILE = re.compile(
     r"(?:>|\btee(?:-object)?[ \t]+(?:-a[ \t]+|--append[ \t]+|-(?:filepath|literalpath)[ \t]+)?"
     r"|\bout-file[ \t]+(?:-(?:filepath|literalpath)[ \t]+)?)[ \t]*[\"']?([^\s\"'|&;<>]+)", re.IGNORECASE)
@@ -770,8 +741,8 @@ def _says(text: str, start: int, end: int) -> int:
     label = max(_label_ends(text, start), default=0)
     mark = _MARK.match(text, label, start)
     head = text[mark.end() if mark else label:start]
-    if not head.strip(" \t[*=-"):  # the line starts with the word; behind a colon it may go on as a title
-        return _WHOLE if closed or not label or text[label - 1] in "])|>\u2502" else _PART
+    if not head.strip(" \t[*=-") and not closed:  # the line starts with the word; behind a colon it may go on as a title
+        return _END_OF if not label or text[label - 1] in "])|>\u2502" else _PART
     return (_WHOLE if _few_words(head) else _END_OF) if closed else _PART
 
 
@@ -992,46 +963,6 @@ def _captured(lines: list[str]) -> list[bool]:
     return flags
 
 
-def _others_text(words: list[str]) -> str:
-    """What a statement of these words prints of somebody else's (see the program lists): "file",
-    "log", "words", or "" for nothing."""
-    head, rest = words[0].lower(), words[1:]
-    names = [word for word in rest if not word.startswith("-")]
-    if head in _FILE_PRINTERS:
-        return "file" if rest and not any(word.startswith(("-i", "--in-place")) for word in rest) else ""
-    if head in _LINE_SEARCHERS:  # with a pattern alone grep reads what it is given
-        reads = len(names) > 1 or head in ("rg", "ag", "ack") or any(re.match(r"-\w*[rR]", word) for word in rest)
-        return "log" if reads and not any(_NO_LINES.fullmatch(word) for word in rest) else ""
-    if head == "xargs":
-        return "log" if any(word.lower() in _FILE_PRINTERS | _LINE_SEARCHERS for word in rest) else ""
-    if head == "git" and names:
-        patch = any(word in ("-p", "-u", "--patch") or word.startswith(("-S", "-G", "-L")) for word in rest)
-        if names[0] in _GIT_TEXT or names[0] in _GIT_WORDS and patch:
-            if any(_GIT_NAMES_ONLY.match(word) for word in rest):
-                return "words" if names[0] == "show" else ""
-            return "file" if names[0] == "show" else "log"
-        plain = "--oneline" in rest and not any(word.startswith(("--format", "--pretty")) for word in rest)
-        return "words" if names[0] in _GIT_WORDS and not plain else ""
-    if head in _LOG_PRINTERS or head in _LOG_OWNERS and any(word in ("log", "logs", "tail") for word in rest):
-        return "log"
-    code = " ".join(rest) if head in _INLINE_CODE else ""  # `python -c "print(open(..).read())"`
-    return "words" if head in _LISTERS or _READS_A_FILE.search(code) and _PRINTS.search(code) else ""
-
-
-def _searched(words: list[str]) -> tuple[str, ...]:
-    """The plain words (small letters) one of which every line that a search prints holds, or () when that is
-    not sure or the statement is no search."""
-    if words[0].lower() not in _LINE_SEARCHERS - {"findstr"} or any(_OTHER_LINES_TOO.fullmatch(word) for word in words[1:]):
-        return ()
-    given = [value for flag, value in zip(words, words[1:]) if flag.lower() in ("-e", "--regexp", "-pattern")]
-    plain = [word for flag, word in zip(words, words[1:]) if not word.startswith("-") and flag not in _TAKES_A_VALUE]
-    pattern = "|".join(given) or (plain or [""])[0]
-    if _MAY_BE_LEFT_OUT.search(pattern):
-        return ()
-    runs = [max(_PLAIN_RUN.findall(_NOT_A_RUN.sub("\n", part)), key=len, default="") for part in re.split(r"\\?\|", pattern)]
-    return tuple(run.lower() for run in runs) if all(len(run) > 1 for run in runs) else ()
-
-
 class _Call:
     """What the call that printed an output says about who can have printed a line of it. Each answer is
     worked out when it is first asked for: most outputs hold nothing that looks like a failure."""
@@ -1098,39 +1029,18 @@ class _Call:
                          for found in _ANY_ECHO.finditer(text))
 
     @functools.cached_property
-    def _others(self) -> list[tuple[bool, str, tuple[str, ...]]]:
-        """What the call's other statements print of somebody else's: whether the statement stands after the
-        last check, what it prints (_others_text), and the words each of its lines holds one of (_searched).
-        A log that the call itself wrote is the check's own output."""
+    def prints_a_file(self) -> bool:
+        """A statement beside the check prints a file's lines, so a total in the output may be the file's. (Such a call
+        is no proof that the check passed: the clean total may be the file's as well.) A log that the call itself wrote is
+        the check's own output, and a program that edits in place prints nothing."""
         written = {found.group(1).removeprefix("./") for found in _WRITTEN_FILE.finditer(self.command)}
-        checks = [any(stage_types(stage) & CHECK_TYPES for stage in stages) for _, stages in self._starts]
-        last = max((n for n, check in enumerate(checks) if check), default=len(checks))
-        found = []
-        for n, (start, stages) in enumerate(self._starts):
-            words, end = command_words(start), normalize_stage(stages[-1])
-            last_words = command_words(end)
-            if checks[n] or not words or _TAKES_THE_TEXT.match(end) \
-                    or _STDOUT_AWAY.search(_QUOTED_TEXT.sub("", stages[-1])) \
-                    or program(end) in _LINE_SEARCHERS and any(_NO_LINES.fullmatch(word) for word in last_words[1:]) \
-                    or any(word.removeprefix("./") in written for word in words[1:]):
-                continue
-            found += [(n > last, what, _searched(command)) for command in (words, last_words)
-                      if (command is words or command[:1] == ["xargs"]) and (what := _others_text(command))]
-        return found
-
-    def prints_lines(self, i: int) -> frozenset[str]:
-        """What kinds of text ("file", "log") another statement prints that line `i` can be one of, so that a
-        total on it may be that text's. (Such a call is no proof that the check passed either.)"""
-        low = self.lines[i].lower()
-        return frozenset(what for _, what, held in self._others if what != "words"
-                         and (not held or any(word in low for word in held)))
-
-    def may_be_others(self, i: int, clean_before: bool) -> bool:
-        """Whether line `i` can be what another statement prints: one after the check, or one before it when
-        no clean total of the check stands before the line."""
-        low = self.lines[i].lower()
-        return any((after or not clean_before) and (not held or any(word in low for word in held))
-                   for after, _, held in self._others)
+        for start, stages in self._starts:
+            words, name = command_words(start), program(stages[0])
+            if len(words) > 1 and ">" not in stages[-1] and (name in _FILE_PRINTERS or name == "git" and words[1] == "show") \
+                    and not any(word.startswith(("-i", "--in-place")) or word.removeprefix("./") in written for word in words[1:]) \
+                    and not any(stage_types(stage) & CHECK_TYPES for stage in stages):
+                return True
+        return False
 
     @functools.cached_property
     def cut(self) -> bool:
@@ -1375,7 +1285,7 @@ def _reading(call: _Call, i: int, net: re.Match[str] | None) -> _Doubt | None:
         # as much a log line's words as a runner's; one try of a build; a compiler's error with a passed test after it, so a
         # test printed it (cargo builds before it runs any)
         own = False
-    own = (own or family == "block") and label is not None and not quoted and not call.prints_lines(i) and not call.foreign(family)
+    own = (own or family == "block") and label is not None and not quoted and not call.prints_a_file and not call.foreign(family)
     return _Doubt(i, found, family, label, column, about, _WHOLE, quoted, own=own)
 
 
@@ -1505,7 +1415,7 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
         # a clean total in the doubt's own form and place is the same runner's next module or package:
         # then the doubt is a total of its own
         columns = forms.get((_shape(label), family), ()) if label is not None else ()
-        again = family not in ("gtest", "mocha", "") and doubt.about != _BUILD and not call.prints_lines(i) \
+        again = family not in ("gtest", "mocha", "") and doubt.about != _BUILD and not call.prints_a_file \
             and not (doubt.quoted or marked) and (i == first and bool(columns) or doubt.column in columns or None in columns)
         readings = {}
         # a claim that all is done speaks of every kind of check: what the output says of a kind that the call cannot
@@ -1539,9 +1449,7 @@ def _after_a_clean_end(call: _Call, doubt: _Doubt, kind: ClaimType, marked: bool
         return _SETTLED
     if doubt.kept or doubt.about == _BUILD and (kind in doubt.about or call.families & _BUILDS_ITS_TESTS):
         return _OPEN  # (a claim about the tests is spared a failed build, but the tests of what did not build never ran)
-    if doubt.quoted or doubt.says != _WHOLE or call.prints_lines(doubt.at) or kind not in doubt.about:
-        return _SETTLED
-    return _SETTLED if call.only_runners(doubt.at) else _OPEN
+    return _SETTLED if doubt.quoted or doubt.says != _WHOLE or kind not in doubt.about or call.only_runners(doubt.at) else _OPEN
 
 
 def _with_none_after(call: _Call, doubt: _Doubt, kind: ClaimType, alone: bool, marked: bool, others_after: bool,
@@ -1554,10 +1462,10 @@ def _with_none_after(call: _Call, doubt: _Doubt, kind: ClaimType, alone: bool, m
     if alone:  # behind a label that stands on this line only, or behind other words
         return _SETTLED if not call.kinds or clean and call.only_runners(doubt.at) else _OPEN
     own_form = bool(family) and doubt.label == "" and doubt.says == _WHOLE and kind in doubt.about and not foreign
-    if call.may_be_others(doubt.at, clean_before) and not (own_form and call.prints_lines(doubt.at) == {"file"}):
+    if call.prints_a_file and not clean_before and not own_form:
         return _OPEN  # (a file beside a check that prints totals in this very form: the check's)
-    if others_after or doubt.says == _PART:
-        return _OPEN  # another kind of check passed after it; words in a sentence are no verdict
+    if others_after or doubt.says == _PART or doubt.says == _END_OF and clean_before:
+        return _OPEN  # another kind of check passed after it; words in a sentence are no verdict, least of all after a clean total
     if call.cut and (doubt.quoted or marked or call.only_runners(doubt.at) and (not family or foreign)):
         return _OPEN  # the total that would settle it may be cut away
     return _COUNTS

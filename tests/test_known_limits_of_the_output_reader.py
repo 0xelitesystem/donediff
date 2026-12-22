@@ -12,7 +12,7 @@ tool has words of its own, and passing runs print most of them too: a warning, a
 
 Each case of FALSE_ALARMS is a passing run that reads CONTRADICTED: the tested code prints a line in capitals that says
 nothing but a failure, a script nobody shows ran the tests, and the runner ends in a form the reader does not know as clean;
-or a build that failed was tried again.
+a build that failed was tried again; or a search beside the check prints the total of another run.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
@@ -77,6 +77,7 @@ PRINT = "[upload] row 7: FAILED\n"
 C0 = ("CONTRADICTED", "none", 0)
 FALSE_ALARMS = [
     ("a_build_that_was_tried_again", "npm run build", "Build failed in 1.2s\nRetrying (2/3)\n\u2713 built in 1.0s", BUILD, C0),
+    ("a_log_searched_before_the_tests", "grep Tests: ci.log && pytest -q", "Tests:       1 failed, 4 passed, 5 total\n5 passed in 0.12s", T, C0),
     ("julia", "npm test", PRINT + "Test Summary: | Pass  Total  Time\nmath          |    5      5  0.1s", T, C0),
     ("lit", "npm test", PRINT + "Testing Time: 0.12s\n  Passed: 5", T, C0),
     ("pants", "npm test", PRINT + "\u2713 tests/test_a.py:tests succeeded in 0.51s.", T, C0),

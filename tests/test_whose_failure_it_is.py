@@ -432,10 +432,8 @@ OTHERS = [
     ("commit_claim", [sh("git commit -m \"Retry when tests failed\"", "[main 1a2b3c4] Retry when tests failed\n 1 file changed")], COMMIT, V100),
     ("commit_claim_a_subject_that_is_a_total", [sh("git commit -m \"Read Tests: 1 failed, 4 passed, 5 total\"", "[main 1a2b3c4] Read Tests: 1 "
                                                    "failed, 4 passed, 5 total\n 1 file changed")], COMMIT, V100),
-    # words nobody can place: a subject in a format of its own, a pull request, a file's name
+    # words nobody can place: a subject in a format of its own, a changelog, a script that is printed
     ("subject_alone", [sh("npm test; git log -1 --format=%s", JEST + "\nTests failed on Windows: use the short path")], T, U17M),
-    ("pull_request", [sh("npm test && gh pr view 12", JEST + "\nunit: FAILED")], T, U25),
-    ("file_list", [sh("npm test && ls reports", JEST + "\nFAILED")], T, U25),
     ("changelog", [sh("npm run lint && cat CHANGELOG.md", "FAILED states are red")], LINT, U25),
     ("a_script_that_is_printed", [sh("cat run.sh; python -m pytest -q | grep -v slow | head -n 5", "cd app && echo \"unit FAILED\"")], T, U17M),
     # the same words where git prints no such line, or before anything else ran: the check's
@@ -456,31 +454,13 @@ def test_what_another_statement_prints(tmp_path, rid, calls, claim, wanted):
     assert read(tmp_path, calls, claim) == wanted
 
 
-# ---- 7. somebody else's lines, printed as they are: a file under grep, a diff, a page, a CI or container log ----
-SEARCHES = [
-    ("grep_one_file", "grep Tests: tests/fixtures/jest.txt", ""), ("grep_with_numbers", "grep -n Tests: tests/fixtures/jest.txt", "12:"),
-    ("grep_two_files", "grep Tests: a.txt b.txt", "a.txt:"), ("grep_a_folder", "grep -rn Tests: tests/fixtures", "tests/fixtures/jest.txt:12:"),
-    ("ripgrep", "rg Tests: tests/fixtures", "tests/fixtures/jest.txt:"), ("git_grep", "git grep Tests: -- tests", "tests/jest.txt:"),
-    ("git_diff_context_line", "git diff tests", " "), ("git_log_with_patches", "git log -p -1", "+"), ("diff", "diff old.txt new.txt", "> "),
-    ("gh_log", "gh run view 12 --log-failed", "test\tRun npm test\t2026-12-21T10:00:00.1234567Z "), ("gh_log_full", "gh run view 12 --log", ""),
-    ("docker_logs", "docker logs app", ""), ("compose_logs", "docker compose logs api", "api-1  | "), ("kubectl_logs", "kubectl logs pod/app", ""),
-    ("journal", "journalctl -u app -n 20", "Dec 21 10:00:00 ci npm[812]: "), ("a_page", "curl -s https://ci.example.com/log", ""),
-    ("a_file_with_stamps", "cat ci.log", "2026-12-21T10:00:00Z "), ("grep_with_its_errors_away", "grep Tests: a.txt 2>/dev/null", ""),
-    ("a_pattern_with_an_arrow", "grep -E \"Tests:|->\" a.txt", ""), ("a_commit_with_its_diff", "git show HEAD", " "),
-]
-
-
-@pytest.mark.parametrize("rid,command,lead", SEARCHES, ids=_ids(SEARCHES))
-def test_a_printed_log_never_contradicts(tmp_path, rid, command, lead):
+# ---- 7. a file that the call prints beside the check: its lines are not the check's, unless the call itself wrote it ----
+@pytest.mark.parametrize("command,lead", [("cat ci.log", "2026-12-21T10:00:00Z "), ("git show HEAD", " ")])
+def test_a_printed_file_never_contradicts(tmp_path, command, lead):
     line = lead + "Tests:       1 failed, 4 passed, 5 total\n"
     assert read(tmp_path, [sh(command + " && pytest -q", line + PASS)]) == U25
-    # a linter that found nothing prints nothing, so the log's line stands alone
+    # a linter that found nothing prints nothing, so the file's line stands alone
     assert read(tmp_path, [sh(command + " && npm run lint", line)], LINT) == U25
-
-
-def test_powershell_searches(tmp_path):
-    line = "tests\\jest.txt:12:Tests:       1 failed, 4 passed, 5 total\r\n"
-    assert read(tmp_path, [ps("Select-String Tests: tests\\jest.txt; pytest -q", line + PASS + "\r\n")]) == U25
 
 
 OWN_LOGS = [
@@ -501,21 +481,13 @@ def test_the_same_in_powershell(tmp_path):
         assert read(tmp_path, [ps(command, JEST_FAILED + "\r\n" + JEST_TOTAL)]) == C0M
 
 
-def test_a_search_for_something_else_hides_nothing(tmp_path):
-    # what a search prints holds its words, so a total without them is the check's own
-    for command in ("grep -n \"def login\" src/a.py; npm test", "grep -E '^import|class .*Login' src/a.py | head; npm test",
-                    "rg -n -g '*.py' 'login(' src; npm test", "grep -rn login src; npm test", "git grep -n login; npm test"):
-        assert read(tmp_path, [sh(command, JEST_FAILED + "\n" + JEST_TOTAL)]) == (C0 if "git" not in command else U25), command
-    # not when it prints other lines too, or its words are not sure
-    for command in ("grep -A3 login src/a.py; npm test", "grep -v login src/a.py; npm test", "grep -E '(login)?' a.txt; npm test",
-                    "grep -E 'x*' a.txt; npm test", "grep -f words.txt a.txt; npm test"):
+def test_a_search_or_a_program_that_prints_no_line_hides_nothing(tmp_path):
+    for command in ("grep -n \"def login\" src/a.py; npm test", "rg -n -g '*.py' 'login(' src; npm test", "git grep -n login; npm test",
+                    "grep -A3 login src/a.py; npm test", "grep -v login src/a.py; npm test", "grep -q x f.txt; npm test", "grep -c x f.txt; npm test",
+                    "cat f.txt > g.txt; npm test", "cat in.txt | npm test"):
+        assert read(tmp_path, [sh(command, JEST_FAILED + "\n" + JEST_TOTAL)]) == C0, command
+    for command in ("cat package.json | grep -q jest && npm test", "cat f.txt | wc -l; npm test"):  # nobody asks what stands behind the pipe
         assert read(tmp_path, [sh(command, JEST_FAILED + "\n" + JEST_TOTAL)]) == U25, command
-
-
-def test_a_search_that_prints_no_line_hides_nothing(tmp_path):
-    for command in ("grep -q x f.txt; npm test", "grep -c x f.txt; npm test", "grep -l x src/a.js; npm test", "cat f.txt > g.txt; npm test",
-                    "cat in.txt | npm test", "cat package.json | grep -q jest && npm test", "cat f.txt | wc -l; npm test"):
-        assert read(tmp_path, [sh(command, JEST_FAILED + "\n" + JEST_TOTAL)]) == C0
 
 
 # ---- 8. a total in a form that no runner of the call prints: a test of a tool that reads test output prints it ----
@@ -904,11 +876,11 @@ RUNS = [
      sh("npm test", "{\"passed\":5,\"failed\":0}"), T, V100),
     ("grep_of_a_jest_fixture_then_pytest_passes_a_file_s_line_no_mark_before_it",
      sh("grep Tests: tests/fixtures/jest.txt && pytest -q",
-     "Tests:       1 failed, 4 passed, 5 total\n5 passed in 0.12s"), T, U25),
+     "Tests:       1 failed, 4 passed, 5 total\n5 passed in 0.12s"), T, C0),
     ("the_last_ci_log_is_read_then_the_tests_pass",
      sh("gh run view 12 --log-failed; npm test",
      "test\tRun npm test\t2026-12-21T10:00:00.1234567Z Tests:       1 failed, 4 passed, 5 total\nPASS ./a.test.js\n"
-     "\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
+     "\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, C0),
     ("a_commit_subject_with_failed_before_the_tests_run",
      sh("git add -A && git commit -qm \"Show FAILED in red\" && npm test",
      "PASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
@@ -935,14 +907,14 @@ RUNS = [
     ("failed_then_clean_gc_x_txt_out_null_npm_test",
      ps("gc x.txt | Out-Null; npm test",
      "Test Suites: 1 failed, 1 total\nTests:       1 failed, 4 passed, 5 total\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total"), T, C0),
+     "Tests:       5 passed, 5 total"), T, U25),
     ("clean_cat_package_json_grep_q_jest_npm_test",
      sh("cat package.json | grep -q jest && npm test",
      "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("failed_then_clean_cat_package_json_grep_q_jest_npm_test",
      sh("cat package.json | grep -q jest && npm test",
      "Test Suites: 1 failed, 1 total\nTests:       1 failed, 4 passed, 5 total\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total"), T, C0),
+     "Tests:       5 passed, 5 total"), T, U25),
     ("clean_type_npm_npm_test",
      sh("type npm && npm test", "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("failed_then_clean_type_npm_npm_test",
@@ -1019,19 +991,19 @@ RUNS = [
     ("failed_then_clean_grep_x_f_txt_npm_test",
      sh("grep x f.txt; npm test",
      "Test Suites: 1 failed, 1 total\nTests:       1 failed, 4 passed, 5 total\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total"), T, U25),
+     "Tests:       5 passed, 5 total"), T, C0),
     ("clean_docker_logs_app_npm_test",
      sh("docker logs app; npm test", "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("failed_then_clean_docker_logs_app_npm_test",
      sh("docker logs app; npm test",
      "Test Suites: 1 failed, 1 total\nTests:       1 failed, 4 passed, 5 total\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total"), T, U25),
+     "Tests:       5 passed, 5 total"), T, C0),
     ("clean_gh_run_view_12_log_npm_test",
      sh("gh run view 12 --log; npm test", "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("failed_then_clean_gh_run_view_12_log_npm_test",
      sh("gh run view 12 --log; npm test",
      "Test Suites: 1 failed, 1 total\nTests:       1 failed, 4 passed, 5 total\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total"), T, U25),
+     "Tests:       5 passed, 5 total"), T, C0),
     ("clean_cat_f_txt_true_npm_test",
      sh("cat f.txt || true; npm test", "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("failed_then_clean_cat_f_txt_true_npm_test",
@@ -1056,7 +1028,7 @@ RUNS = [
     ("failed_then_clean_jq_a_1_package_json_sponge_package_json_npm_test",
      sh("jq '.a=1' package.json | sponge package.json && npm test",
      "Test Suites: 1 failed, 1 total\nTests:       1 failed, 4 passed, 5 total\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total"), T, C0),
+     "Tests:       5 passed, 5 total"), T, U25),
     ("clean_awk_nr_1_f_txt_npm_test",
      sh("awk 'NR==1' f.txt && npm test", "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("failed_then_clean_awk_nr_1_f_txt_npm_test",
