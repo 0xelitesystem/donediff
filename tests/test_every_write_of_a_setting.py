@@ -134,6 +134,8 @@ CASES = [
     # The check tools' own families, and the build reading every variable.
     ("maven options that ignore test failures", [sh("export MAVEN_OPTS=-Dmaven.test.failure.ignore=true"),
                                                  MVN_FAIL], C0),
+    ("maven options that ignore test failures, before a run that passed",
+     [sh("export MAVEN_OPTS=-Dmaven.test.failure.ignore=true"), MVN_OK], U17),
     ("maven arguments that skip the tests", [sh("export MAVEN_ARGS=-DskipTests"), MVN_OK], U17),
     ("control maven options for memory only", [sh("export MAVEN_OPTS=-Xmx2g"), MVN_OK], V100),
     ("a build property before dotnet test", [sh("export NoBuild=true"), DOT], U17),
