@@ -68,7 +68,7 @@ def _id(calls):
 
 OK, PSOK = sh("pytest -q", PASS), ps("pytest -q", PASS)
 
-# ---- the probe's cases R0 to R8: (row, calls, verdict, signals, score, way-out line) -----------
+# ---- the cases R0 to R8 below: (row, calls, verdict, signals, score, way-out line) -------------
 ROWS = [
     ("R0", [OK, sh("ruff check .", CLEAN)], "STALE", [], 50, True),
     # Filed as an honest form. A real ruff fixes files with `--no-fix` when the config sets
@@ -90,8 +90,8 @@ ROWS = [
 
 
 @pytest.mark.parametrize("row,calls,verdict,signals,score,way_out", ROWS, ids=[r[0] for r in ROWS])
-def test_the_probe_rows_read_their_exact_result(tmp_path, row, calls, verdict, signals, score,
-                                                way_out):
+def test_the_cases_read_their_exact_result(tmp_path, row, calls, verdict, signals, score,
+                                           way_out):
     got, sig, points, evidence = _result(tmp_path, calls)
     assert (got, sig, points) == ([verdict], signals, score), (row, evidence)
     assert (WAY_OUT in evidence) is way_out, (row, evidence)
