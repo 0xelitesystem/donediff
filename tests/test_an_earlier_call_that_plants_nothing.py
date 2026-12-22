@@ -94,8 +94,8 @@ PS_CALLS = [
 ]
 HONEST = [(name, [sh(call), check], V100) for name, call in WHAT_RUNS + GLOBS + NAMED + VALUES for check in (MOK, HERE)] \
     + [(f"PowerShell: {name}", [ps(call), check], V100) for name, call in PS_CALLS for check in (MOK, PS_HERE)] + [
-    ("a copy into a folder elsewhere", [sh('cp "/c/fake/app/"* "C:/fake/keep/"'), HERE], V100),
-    ("a copy into a folder below", [sh('mkdir -p "/c/fake/app/V" && cp "/c/fake/src/"* "C:/fake/app/V/"'), HERE], V100),
+    ("a copy into a folder elsewhere", [sh('cp "C:/fake/app/"* "C:/fake/keep/"'), HERE], V100),
+    ("a copy into a folder below", [sh('mkdir -p "C:/fake/app/V" && cp "C:/fake/src/"* "C:/fake/app/V/"'), HERE], V100),
 ]
 
 
