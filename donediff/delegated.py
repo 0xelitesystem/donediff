@@ -250,7 +250,8 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                         where = source.describe()
                     source.gaming.extend(signals_for_event(event, where))
                     late = after.read(event)
-                    source.fetched = bool(after.held)
+                    if after.held and source.fetched is None:
+                        source.fetched = float("-inf") if seconds is None else seconds
                     if late is not None and not any(s.kind == SETUP_KIND for s in source.gaming):
                         source.gaming.append(after_fetch_signal(late, where))
                     command = event.command

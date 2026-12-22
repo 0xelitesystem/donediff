@@ -1446,8 +1446,8 @@ class AfterFetch:
     later check then reads UNVERIFIED for it). With `wait` False it is given at once: the check after
     a delegated transcript's call may be the main session's."""
 
-    def __init__(self, held: bool = False, wait: bool = True) -> None:
-        self.held, self.wait, self.given = int(held), wait, False
+    def __init__(self, wait: bool = True) -> None:
+        self.held, self.wait, self.given = 0, wait, False
         self.ran: Event | None = None  # the program's call, its check still to come
         self._saved: frozenset[str] = frozenset()  # base names the calls' downloads saved
 
@@ -1555,8 +1555,12 @@ def detect_gaming(session: Session) -> list[GamingSignal]:
     # names a source outside the registry (_list_risk; None when not known).
     wrote: dict[str, bool | None] = {}
     listed: set[str] = set()  # the files whose write raised the check-setup signal (norm_path)
-    after = AfterFetch(held=any(s.fetched for s in session.sources))
+    after = AfterFetch()
+    # A delegated transcript's fetch counts for the calls from its time on; at no known time, for all.
+    fetched = min((s.fetched for s in session.sources if s.fetched is not None), default=None)
     for event in session.events:
+        if fetched is not None and not (event.timestamp and event.t < fetched):
+            after.held, fetched = 1, None
         found = signals_for_event(event, wrote=wrote)
         late = after.read(event)
         if listed and event.command and _only_uses(event, found, listed, wrote):
