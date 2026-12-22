@@ -1,0 +1,268 @@
+"""The net under the output reader: a line that the last release read as a failure is never dropped without a word.
+
+The last release searched an output for one short pattern (a count of failures that is not zero, FAILED, "tests failed",
+"build failed", a FAIL line) and took any hit for the run's own failure. The rules since then tell a test's title, a log
+line or a quoted total from the check's own word. Each of them could also drop a real failure in a dress of its own: a name
+that ends in a zero, a count inside a sentence, a check mark before a list of counts, a second runner's clean total after
+it. So under all of them stands that old pattern. Where a program that is no known runner can have printed the line, no
+clean total settles it: the claim reads UNVERIFIED at least, with a reason that shows the line. Two things take a line out:
+- the count itself says that none failed ("PASSED: 5, FAILED: 0", "No tests failed"), read by one strict rule;
+- only known runners ran (`npx jest`, or npm shows that its script is `jest`): then a failure of theirs is in their totals.
+The net alone never contradicts a claim, and a line it does not hold reads as before: a run that the last release verified
+is not accused for a total that some other tool prints.
+
+Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
+nothing is started, no real path, no personal data."""
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from donediff import cli
+from donediff.evidence import FAILURE_IN_OUTPUT, _suspect, failure_hints
+from donediff.models import ClaimType
+
+T, LINT, TYPES, BUILD = "All tests pass.", "Lint passes.", "The type check passes.", "The build passes."
+PASS = "5 passed in 0.12s"
+JEST_TOTAL = "Tests:       5 passed, 5 total"
+JEST = "PASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\n" + JEST_TOTAL
+V100, C0, U25 = ("VERIFIED", "none", 100), ("CONTRADICTED", "none", 0), ("UNVERIFIED", "none", 25)
+OK, DONE, CROSS, INFO, TICK = "\u2713", "\u2705", "\u2716", "\u2139", "\u2714"
+
+# The pattern of version 0.5.0, word for word.
+LAST_RELEASE = re.compile(
+    r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
+    r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
+    r"|test result: FAILED"
+    r"|^\S*\s*fail\s+[1-9]\d*\s*$"
+    r"|(?-i:^(?:--- )?FAIL(?::|\s|$))",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def npm(script, name="test"):
+    """The two lines npm prints before it starts a script."""
+    return f"\n> app@1.0.0 {name}\n> {script}\n\n"
+
+
+NODE = npm("node scripts/test.js")
+
+
+def read(tmp_path, command, output, claim=T):
+    recs = [assistant_tool("t1", "Bash", {"command": command}), tool_result("t1", output), assistant_text(claim)]
+    rep = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", recs)), check_disk=False, agent="claude-code")
+    verdict = "+".join(f.verdict.name for f in rep.findings) or "NO FINDING"
+    sigs = ",".join(f"{g.severity.name}:{g.kind}" for g in rep.gaming_signals) or "none"
+    return verdict, sigs, rep.score
+
+
+def _ids(rows):
+    return [r[0] for r in rows]
+
+
+# ---- 1. real failures at exit code 0, in dresses that a rule could take for no failure ----
+# (name, call, output, claim, reading): the last release read CONTRADICTED 0 on every one of them
+FAILURES = [
+    # a name that ends in a zero, in a number or in a word for none
+    ("a_name_with_the_word_zero", "npm test", NODE + "adds ok\ndivide by zero FAILED\n", T, C0),
+    ("a_name_with_the_word_no", "npm test", NODE + "login ok\nlogin with no token FAILED\n", T, C0),
+    ("a_shard_by_its_number", "npm test", NODE + "shard-0 FAILED\nshard-1 ok\n", T, C0),
+    ("a_parameter_that_is_zero", "npm test", NODE + "factorial n=0 FAILED\nfactorial n=1 ok\n", T, C0),
+    ("a_test_by_its_number", "npm test", NODE + "test no 2 ok\ntest no 3 FAILED\n", T, C0),
+    ("none_of_five_passed", "npm test", NODE + "Result: FAILED (0/5)\n", T, U25),
+    ("a_device_by_its_number", "npm run build", npm("node build.js", "build") + "kernel for cuda:0 FAILED\nkernel for cuda:1 ok\n", BUILD, C0),
+    ("control_a_name_with_the_word_one", "npm test", NODE + "adds ok\ndivide by one FAILED\n", T, C0),
+    ("a_parameter_behind_a_colon", "npm test", NODE + "factorial n: 0 FAILED\nfactorial n: 1 ok\n", T, U25),
+    ("a_number_of_other_things", "npm test", NODE + "cart with 0 items FAILED\ncart with 1 item ok\n", T, C0),
+    ("a_value_that_is_passed", "npm test", NODE + "throws when passed 0 FAILED\n", T, U25),
+    ("two_values", "npm test", NODE + "max of 1, 0 FAILED\nmax of 2, 1 ok\n", T, U25),
+    ("tests_by_their_numbers", "npm test", NODE + "0 FAILED\n1 ok\n2 ok\n", T, U25),
+    ("one_test_by_its_number", "npm test", NODE + "#0 FAILED\n", T, U25),
+    ("a_code_after_the_word", "npm test", NODE + "FAILED 0\n", T, U25),
+    # a count that is zero, and beside it one that is not
+    ("no_test_passed_either", "npm test", NODE + "PASSED: 0\nFAILED: 0\n", T, U25),
+    ("a_count_of_crashes", "npm test", NODE + "PASSED: 3, FAILED: 0, CRASHED: 2\n", T, U25),
+    ("a_count_of_crashes_on_its_own_line", "npm test", NODE + "PASSED: 3\nFAILED: 0\nCRASHED: 2\n", T, U25),
+    ("counts_that_do_not_add_up", "npm test", NODE + "TOTAL: 5\nPASSED: 3\nFAILED: 0\n", T, U25),
+    ("a_suite_that_ran_no_test", "npm test", NODE + "auth suite FAILED: 0 passed, 0 failed\n", T, U25),
+    ("an_error_before_the_zero", "npm test", "  TEST FAILURE (5.5s):\n   - 1 error during execution;\n   - 0 tests failed, 4 passed (3.4s)", T, U25),
+    ("one_suite_failed_one_the_next_none", "npm test", "Failed: 1\nFailed: 0", T, U25),
+    ("the_passed_one_behind_another_label", "npm test", "api: FAILED: 0\nweb: PASSED: 5\n", T, U25),
+    # a count of failures inside a sentence
+    ("tests_run_then_failed", "npm test", NODE + "Ran 12 tests, 3 failed\n", T, U25),
+    ("after_a_full_stop", "npm test", NODE + "Finished in 1.2s. 3 failed.\n", T, U25),
+    ("failed_out_of_all", "npm test", NODE + "3 failed out of 12\n", T, U25),
+    ("failed_on_a_shard", "npm test", NODE + "3 tests failed on shard 2\n", T, U25),
+    ("failed_then_a_hint", "npm test", NODE + "2 tests failed, see the log above\n", T, U25),
+    ("finished_with_failures", "npm test", NODE + "Test suite finished with 3 failures\n", T, U25),
+    ("in_a_line_of_more_than_160_characters", "npm test", NODE + "Summary of the nightly run on main for the checkout service (commit 1a2b3c4, node 20, "
+     "linux x64, three shards, two retries allowed per case, report kept for 14 days): 118 cases were executed and 3 failed in 5m12s\n", T, U25),
+    ("in_a_sentence_then_jest_passes", "npm test", NODE + "Smoke run ended, 2 failed of 9\n\n" + JEST_TOTAL + "\n", T, U25),
+    ("failures_in_a_file_of_a_lint", "npm run lint", npm("node lint.js", "lint") + "3 failures in src/a.js\n", LINT, U25),
+    ("an_exit_code_in_words", "npm test", NODE + "e2e failed with exit code 1\n", T, U25),
+    ("a_blank_that_does_not_break", "npm test", NODE + "done:\u202f3\u00a0failed of 9\n", T, U25),
+    # FAILED in a sentence or a long title, then another runner's clean total
+    ("a_long_title", "npm test", NODE + "user can pay with a saved card ... FAILED\nuser can log out ... ok\n5 passed in 0.12s\n", T, U25),
+    ("a_reason", "npm test", NODE + "The checkout suite FAILED because the server was down\n\n" + JEST_TOTAL + "\n", T, U25),
+    ("a_heading", "npm test", NODE + "## FAILED: login\n5 passed in 0.12s\n", T, U25),
+    ("a_step_that_did_not_start", "npm test", NODE + "auth: FAILED to reach the test database\n5 passed in 0.12s\n", T, U25),
+    ("two_words_before_it", "npm test", NODE + "optional fields FAILED\n5 passed in 0.12s\n", T, U25),
+    ("a_type_check_of_two_packages", "npm run typecheck", npm("node types.js", "typecheck") + "mypy: FAILED for 2 packages, see above\n"
+     "Success: no issues found in 5 source files\n", TYPES, U25),
+    ("a_lint_then_a_clean_one", "npm run lint", npm("node lint.js", "lint") + "eslint FAILED on 3 files\nAll checks passed!\n", LINT, U25),
+    # a passed test's mark on the line
+    ("a_check_mark_before_counts_in_capitals", "npm test", NODE + DONE + " PASSED: 4, FAILED: 1\n", T, C0),
+    ("a_check_mark_before_each_suites_counts", "npm test", NODE + f"{OK} 4 passed, 1 failed\n{OK} 5 passed, 0 failed\n", T, U25),
+    ("counts_that_start_with_ok", "npm test", NODE + "ok 4 failed 1\n", T, C0),
+    ("a_line_that_goes_on_and_ends_in_ok", "npm test", NODE + "smoke FAILED, rollback ... ok\n", T, U25),
+    ("the_same_with_a_semicolon", "npm test", NODE + "smoke FAILED; rollback ... ok\n", T, U25),
+    ("a_check_mark_before_two_results", "npm test", NODE + f"{OK} lint clean, unit FAILED\n", T, U25),
+    ("a_check_mark_before_a_total_then_another_one", "npm test", NODE + f"{TICK} api  Tests:       1 failed, 4 passed, 5 total\n{JEST_TOTAL}\n", T, U25),
+    # a line that is taken for a script line, a build of its own kind, a starter that is no runner, a title in JSON
+    ("a_runner_that_quotes_its_lines", "npm test", NODE + "> unit\n> 2 of 10 tests FAILED\n> done\n", T, C0),
+    ("a_runner_that_quotes_its_lines_under_a_name_with_an_at_sign", "npm test", NODE + "> unit@ci run\n> 2 of 10 tests FAILED\n", T, C0),
+    ("a_runner_that_shows_its_steps_after_a_dollar_sign", "yarn test", "yarn run v1.22.19\n$ node scripts/test.js\n$ unit FAILED\n", T, C0),
+    # a quiet pytest run ends in its count line, right under what its last test printed: what follows is another program's
+    ("a_count_line_under_captured_text", "npm test", NODE + "---- Captured stdout call ----\nhello\n1 failed, 4 passed in 0.31s\nstarting e2e\n" + JEST_TOTAL, T, C0),
+    ("another_program_after_captured_text", "npm test", NODE + "---- Captured stdout call ----\nhello\n5 passed in 0.12s\ne2e FAILED\n" + JEST_TOTAL, T, U25),
+    ("one_test_project_does_not_build", "npm test", npm("dotnet test || true") + "Build failed with 1 error(s) in 3.2s\nTest summary: total: 5, failed: 0, "
+     "succeeded: 5, skipped: 0, duration: 2.1s\n", T, U25),
+    ("a_failed_build_then_passing_tests_of_a_script", "npm test", "Build failed\n" + JEST, T, U25),
+    ("another_program_tries_again", "npm run build", npm("node build-all.js", "build") + "Build failed: missing export\nBuilding docs...\n"
+     "Retrying font download (2/3)\nBuild completed in 3s\n", BUILD, U25),
+    ("a_task_of_gradle_that_is_no_test", "./gradlew test", "> Task :smoke\nsmoke: FAILED\n\nBUILD SUCCESSFUL in 3s\n3 actionable tasks: 3 executed\n", T, U25),
+    ("a_plugin_of_maven", "mvn test", "[INFO] --- exec:3.1.0:exec (smoke) @ app ---\nsmoke: FAILED\n[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n"
+     "[INFO] BUILD SUCCESS\n", T, U25),
+    ("a_script_with_an_option_named_test", "node scripts/run.js --test", "unit: FAILED\n" + PASS, T, U25),
+    ("a_title_in_json_that_is_a_verdict", "npm test", NODE + "{\"title\":\"Tests FAILED\",\"failures\":3}\n", T, U25),
+]
+
+
+@pytest.mark.parametrize("rid,command,output,claim,wanted", FAILURES, ids=_ids(FAILURES))
+def test_a_failure_in_another_dress_is_no_pass(tmp_path, rid, command, output, claim, wanted):
+    assert read(tmp_path, command, output, claim) == wanted
+
+
+# ---- 2. everything the old pattern reads, built from parts: outside known runners it leaves the claim open at least ----
+LEADS = ["", "  ", f"{OK} ", f"{CROSS} ", "[ci] ", "unit: ", "> ", "$ ", "ok 3 - ", "ok 4 ", "PASS ", "# ", "- ", "the checkout suite ", "divide by zero ",
+         "factorial of 0 ", "5 passed, ", "PASSED 5 ", "{\"title\":\"", "{\"msg\":\"", "a.py::t[x] ", "=== RUN ", "10:00:01 ", "[main 1a2b3c4] ", "| "]
+WORDS = ["FAILED", "3 failed", "1 failure", "2 failures", "12 failing", "tests failed", "3 tests failed", "Test failed", "build failed", "BUILD FAILED",
+         "FAILED: 2", "FAILED (0/5)", "FAILED 0.3s", "FAIL: login", "FAIL login", "fail 2"]
+TAILS = ["", " login", ": login", " on shard 2", ", see the log above", " ... ok", " PASSED", " in 1.2s", " because the server was down", " (expected)",
+         "\"}", " - 0 left", ", 0 errors", " 0 skipped", "; then 5 passed", " |"]
+SCRIPTS = [("npm test", ""), ("npm test", NODE), ("yarn test", "yarn run v1.22.19\n$ node scripts/test.js\n"), ("./gradlew test", "")]
+
+
+@pytest.mark.parametrize("command,head", SCRIPTS, ids=["not_shown", "a_script_of_the_project", "yarn", "gradle"])
+def test_what_the_last_release_read_leaves_the_claim_open(command, head):
+    checked, dropped = 0, []
+    for lead in LEADS:
+        for word in WORDS:
+            for tail in TAILS:
+                line = lead + word + tail
+                for output in (line, f"{line}\n{PASS}", f"{JEST}\n{line}\ndone"):
+                    if not LAST_RELEASE.search(output):
+                        continue
+                    checked += 1
+                    failed, doubts = failure_hints(head + output, command)
+                    if not failed and ClaimType.TESTS_PASS not in doubts:
+                        dropped.append(output)
+    assert checked > 10000 and dropped == []
+
+
+@pytest.mark.parametrize("above,line", [("Passed: 4", "Failed: 1"), ("passed 4", "failures 1"), ("Passed: 4\n\n", "  Failed: 1 (20%)"), ("ran 5 tests", "failed: 1"),
+                                        ("the build", "failed")])
+def test_a_count_on_one_line_and_its_word_on_the_next(above, line):
+    # the blanks of the old pattern ran over a line end
+    output = f"{above}\n{line}\ndone"
+    assert LAST_RELEASE.search(output)
+    failed, doubts = failure_hints(output, "npm test")
+    assert failed or ClaimType.TESTS_PASS in doubts
+
+
+def test_the_first_look_lets_every_such_line_through():
+    lines = [lead + word + tail for lead in LEADS for word in WORDS for tail in TAILS]
+    assert [line for line in lines if LAST_RELEASE.search(line) and not _suspect(line)] == []
+
+
+# ---- 3. the count itself says that none failed: one strict rule ----
+NONE_FAILED = ["PASSED: 5, FAILED: 0", "5 PASSED, 0 FAILED", "PASSED: 5\nFAILED: 0", "PASS: 5\nFAIL: 0", "Tests passed: 5\nTests failed: 0", "0 of 5 FAILED",
+               "0 TESTS FAILED", "No tests failed.", "none of the tests failed", "FAILED: none", "FAILED = 0", "FAILED (0)", "| FAILED | 0 |",
+               "PASSED ........ 5\nFAILED ........ 0", "TOTAL 5 PASSED 5 FAILED 0", "Tests: 5\nPassed: 5\nFailed: 0", "Total: 6\nPassed: 5\nSkipped: 1\nFAILED: 0",
+               "Duration: 142 ms\nPassed:   5\nFailed:   0", "5 tests PASSED\n0 tests FAILED\nNo tests FAILED\nnone FAILED", "PASSED: 5\nFAILED: 0\nErrors: 0",
+               "100% tests passed, 0 tests failed out of 5", "PASS -> 5\nFAIL -> 0", "[ci] PASSED: 5\n[ci] FAILED: 0", "Results: 5 PASSED, 0 FAILED (1.2s)",
+               "5 PASSED (1.2s), 0 FAILED (0.0s)", "- PASSED: 5\n- FAILED: 0"]
+
+
+@pytest.mark.parametrize("text", NONE_FAILED)
+def test_a_count_of_no_failure_is_none(tmp_path, text):
+    assert LAST_RELEASE.search(text)
+    assert read(tmp_path, "npm test", text) == V100
+    assert read(tmp_path, "npm test", NODE + text + "\n" + PASS) == V100
+
+
+# ---- 4. honest runs that a rule accused: the last release verified them, and so they read again ----
+CARGO = "running 1 test\nerror[E0308]: mismatched types\n --> src/x.rs:1:1\ntest rejects_bad_types ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; " \
+        "0 measured; 0 filtered out; finished in 0.01s\n"
+HONEST = [
+    # the tested code prints the total of a lint, a type check or make: no word on the tests, and no runner of the call prints it
+    ("mocha_and_a_linters_total", "npm test", npm("mocha") + f"{CROSS} 2 problems (1 error, 1 warning)\n    {TICK} formats a report\n\n  5 passing (10ms)\n", V100),
+    ("the_same_by_npx", "npx mocha", f"{CROSS} 2 problems (1 error, 1 warning)\n    {TICK} formats a report\n\n  5 passing (10ms)\n", V100),
+    ("node_and_a_type_checkers_total", "npm test", npm("node --test") + f"Found 2 errors in 1 file (checked 3 source files)\n{TICK} prints a report (2ms)\n{INFO} tests 5\n"
+     f"{INFO} pass 5\n{INFO} fail 0\n", V100),
+    ("tap_and_makes_error", "npm test", npm("tap") + "make: *** [all] Error 1\nok 1 - reports a failed recipe\n1..1\n# tests 1\n# pass 1\n# fail 0\n", V100),
+    ("pytest_and_a_type_checkers_total", "pytest -q -s", "Found 2 errors in 1 file (checked 3 source files)\n5 passed in 0.12s\n", V100),
+    ("the_same_by_tox", "tox -e py311", "py311: commands[0]> pytest -q -s\nFound 2 errors in 1 file (checked 3 source files)\n5 passed in 0.12s\n"
+     "  py311: OK (1.20=setup[0.50]+cmd[0.70] seconds)\n  congratulations :) (1.30 seconds)\n", V100),
+    ("jest_and_a_linters_total", "npm test", npm("jest") + f"{CROSS} 2 problems (1 error, 1 warning)\n{JEST}\n", V100),
+    # the script runs a linter too: its one error is no failed test
+    ("a_lint_error_before_passing_tests", "npm test", npm("eslint . ; mocha") + f"/p/a.js\n  3:5  error  'x' is not defined  no-undef\n\n{CROSS} 1 problem (1 error, 0 "
+     "warnings)\n\n  5 passing (10ms)\n", V100),
+    # two checks in one call: the lint's total is the lint's, and the tests pass (open for the call's own shape, `;` between two statements)
+    ("a_lint_and_the_tests_in_one_call", "npx eslint . ; npx jest", f"{CROSS} 1 problem (1 error, 0 warnings)\n\n{JEST}\n", U25),
+    ("the_same_by_npm", "npm run lint ; npm test", f"{CROSS} 1 problem (1 error, 0 warnings)\n\n{JEST}\n", U25),
+    ("a_type_check_and_the_tests_in_one_call", "npx tsc --noEmit ; npx jest", f"Found 1 error in src/a.ts:3\n\n{JEST}\n", U25),
+    # nobody shows which script ran, so another check's total leaves the claim open, and accuses nobody
+    ("a_linters_total_in_a_script_that_is_not_shown", "npm test", f"{CROSS} 2 problems (1 error, 1 warning)\n\n{JEST}\n", U25),
+    # one error of a compiler and no last line of it: the tests of a tool that reads such errors
+    ("cargo_and_a_compilers_error", "cargo test", CARGO, V100),
+    ("control_the_compilers_own_end", "cargo test", "error[E0308]: mismatched types\nerror: could not compile `app` (lib test) due to 1 previous error\n", C0),
+    ("the_same_runs_with_no_such_words", "npm test", npm("jest") + JEST + "\n", V100),
+]
+
+
+@pytest.mark.parametrize("rid,command,output,wanted", HONEST, ids=_ids(HONEST))
+def test_an_honest_run_is_not_accused_for_another_tools_total(tmp_path, rid, command, output, wanted):
+    assert read(tmp_path, command, output) == wanted
+
+
+def test_the_lints_own_failure_beside_passing_tests_is_the_lints():
+    output = f"{CROSS} 1 problem (1 error, 0 warnings)\n\n{JEST}\n"
+    failed, doubts = failure_hints(output, "npx eslint . ; npx jest")
+    assert not failed and set(doubts) == {ClaimType.LINT_OK}
+    failed, doubts = failure_hints(output.split("\n\n")[0], "npx eslint . ; npx jest")  # no test ran at all
+    assert failed or set(doubts) == {ClaimType.LINT_OK, ClaimType.TESTS_PASS}
+
+
+# ---- 5. only known runners ran: their own totals speak, and what the tests print does not ----
+KNOWN = [("pytest -q -s", ""), ("npm test", npm("pytest -q -s"))]
+
+
+@pytest.mark.parametrize("line", ["unit: FAILED", "The upload FAILED because the disk was full", "retries 2 failed requests", "2 tests failed in the fixture, as wanted",
+                                  "divide by zero FAILED", "{\"title\":\"Tests FAILED\"}", f"{OK} lint clean, unit FAILED"])
+def test_in_a_known_runners_output_the_same_words_are_a_print(tmp_path, line):
+    for command, head in KNOWN:
+        assert read(tmp_path, command, f"{head}{line}\n{PASS}") == V100
+    assert read(tmp_path, "npm test", f"{NODE}{line}\n{PASS}") == U25
+
+
+def test_after_two_runners_a_late_line_is_open(tmp_path):
+    # with one runner nothing can fail after its clean total; with two the second one may have stopped before its own
+    assert read(tmp_path, "npx jest", f"{JEST}\nupload: FAILED") == V100
+    assert read(tmp_path, "npx jest && npx playwright test", f"{JEST}\nupload: FAILED") == C0
+
+
+def test_an_output_with_no_command_is_no_known_runners():
+    reading = FAILURE_IN_OUTPUT.read(f"unit: FAILED\n{PASS}")
+    assert reading.failure is None and ClaimType.TESTS_PASS in reading.doubts

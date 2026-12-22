@@ -134,10 +134,10 @@ CONTROLS = [
      V100),
     ("label_prefix_cucumber_all_passed", [sh("npm test", "[1] 5 scenarios (5 passed)")], V100),
     ("pnpm_prefix_prose_failed_logins",
-     [sh("pnpm test", "packages/api test: 3 failed logins blocked\npackages/api test: Tests:       5 passed, 5 total")],
+     [sh("pnpm test", "packages/api test$ jest\npackages/api test: 3 failed logins blocked\npackages/api test: Tests:       5 passed, 5 total")],
      V100),
     ("pnpm_prefix_jest_title_failed_requests",
-     [sh("pnpm test", "packages/api test:   " + TICK + " retries 2 failed requests (3 ms)\n"
+     [sh("pnpm test", "packages/api test$ jest\npackages/api test:   " + TICK + " retries 2 failed requests (3 ms)\n"
          "packages/api test: Tests:       1 passed, 1 total")], V100),
     ("go_log_file_line_count",
      [sh("go test -v ./...", "=== RUN   TestLogin\n    login_test.go:12: 2 failed\n--- PASS: TestLogin (0.00s)\n"

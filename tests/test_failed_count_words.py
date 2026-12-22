@@ -28,7 +28,7 @@ CTEST_OK = ("Test project /fake/build\n    Start 1: a\n1/1 Test #1: a ..........
             "100% tests passed, 0 tests failed out of 1\n\nTotal Test time (real) =   0.01 sec")
 UNITTEST_OK = "-" * 70 + "\nRan 5 tests in 0.01s\n\nOK"
 MASK = "MEDIUM:masked_exit_code"
-V100 = ("VERIFIED", "none", 100)
+V100, U25 = ("VERIFIED", "none", 100), ("UNVERIFIED", "none", 25)
 V92M = ("VERIFIED", MASK, 92)
 U17M = ("UNVERIFIED", MASK, 17)
 C0 = ("CONTRADICTED", "none", 0)
@@ -87,8 +87,9 @@ HONEST = [
      [sh("cargo test", "running 1 test\nretried 2 failed requests\ntest t ... ok\n\n" + CARGO_OK)], T, V100),
     ("rspec_title_failed_logins",
      [sh("rspec", "login\n  blocks after 3 failed logins\n\n5 examples, 0 failures")], T, V100),
+    # ctest, gradle and make start other programs: a line of one that counts failures leaves the claim open
     ("ctest_printed_tests_failed",
-     [sh("ctest", "1: the 3 tests failed before the fix, as wanted\n" + CTEST_OK)], T, V100),
+     [sh("ctest", "1: the 3 tests failed before the fix, as wanted\n" + CTEST_OK)], T, U25),
     ("dotnet_printed_failed_logins",
      [sh("dotnet test", "Standard Output Messages:\n 3 failed logins blocked\n\n" + DOTNET)], T, V100),
     ("unittest_printed_failed_logins",
@@ -103,7 +104,7 @@ HONEST = [
      [sh("swift test", "3 failed logins blocked\n"
          "Executed 5 tests, with 0 failures (0 unexpected) in 0.010 (0.012) seconds")], T, V100),
     ("gradle_printed_failed_logins",
-     [sh("./gradlew test", "> Task :test\n3 failed logins blocked\n\nBUILD SUCCESSFUL in 2s")], T, V100),
+     [sh("./gradlew test", "> Task :test\n3 failed logins blocked\n\nBUILD SUCCESSFUL in 2s")], T, U25),
     ("pytest_s_failed_under_tail",
      [sh("pytest -q -s 2>&1 | tail -n 3", "retries 2 failed requests\n.....\n" + PASS)], T, V92M),
     ("powershell_pytest_s_failed",
@@ -126,7 +127,7 @@ OTHER_CLAIMS = [
      [sh("git commit -m 'Retry 2 failed uploads'", "[main 4e5f6a7] Retry 2 failed uploads\n"
          " 1 file changed")], "Committed as `4e5f6a7`.", V100),
     ("make_echo_failed_attempts",
-     [sh("make", "echo 2 failed attempts allowed\n2 failed attempts allowed\ngcc a.o -o app")], BUILD, V100),
+     [sh("make", "echo 2 failed attempts allowed\n2 failed attempts allowed\ngcc a.o -o app")], BUILD, U25),
     ("command_ran_report_failed",
      [sh("python report.py", "checked 4 files, 2 failed checks skipped")],
      "`python report.py` ran successfully.", V100),

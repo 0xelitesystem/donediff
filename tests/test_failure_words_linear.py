@@ -6,8 +6,10 @@ an audit. Two expressions did: the parts of a label were looked for from every c
 The shapes below hold those two, long log lines that are JSON objects, and the reader's own steps: many lines that only
 look like a failure, many clean totals, many labels, many wrapped lines, long titles, long runs of marks. Four more spots
 read the rest of the input again from every start: a count of found errors with no blank before the next one, a list of
-links with no blank, many collecting lines on one line, and a call with many statements that print its own log. The other
-groups hold the steps that ask what a line says and which program of the call printed it, and the weaker words. A pattern that
+links with no blank, many collecting lines on one line, and a call with many statements that print its own log. Two more did:
+many lines with a label, FAIL and a title (each searched the whole output for a PASS behind the same label), and one quoted
+line of addresses with no blank. The other groups hold the steps that ask what a line says and which program of the call
+printed it, the strict reading of a zero count with the lines round it, and the weaker words. A pattern that
 can read a run of blanks or digits in more than one way tries every split of it when the rest of a short line does not fit:
 such a line would never end, so a few short lines with a run in them have a bound of their own.
 
@@ -94,6 +96,11 @@ READS = [
     ("many places of a compiler", lambda n: "a.c:3:5: error: x\n" * (n // 18), 40000, 1),
     ("many heads of tables", lambda n: "| suite | passed | failed |\n" * (n // 28), 40000, 1),
     ("a table of many rows", lambda n: "| suite | passed | failed |\n" + "| unit | 5 | 0 |\n" * (n // 17), 40000, 1),
+    ("many lines with a label, FAIL and a title", lambda n: "[ci] FAIL user can log in\n" * (n // 26), 40000, 1),
+    ("one quoted line of addresses with no blank", lambda n: "FAILED x\n> " + "a@" * (n // 2), 40000, 1),
+    ("many zero counts on lines of their own", lambda n: "PASSED: 5\nFAILED: 0\n" * (n // 20), 40000, 1),
+    ("many counts and the word on the next line", lambda n: "Passed: 4\nFailed: 1\n" * (n // 20), 40000, 1),
+    ("many blank lines before the word", lambda n: "\n" * n + "failed: 1", 40000, 1),
 ]
 # (name, a short line with a run in it)
 SPLITS = [
@@ -118,6 +125,9 @@ CALLS = [
     ("many echoes with quotes", lambda n: ("FAILED\nAll tests passed", "echo \"a b\" && " * (n // 14) + "npm test")),
     ("many shown lines with echoes", lambda n: ("$ echo a && jest\n" * (n // 17) + "FAILED\nAll tests passed", "yarn test")),
     ("many counts of errors in a lint", lambda n: ("found 3 errors in 2 files\n" * (n // 26), "npm run lint")),
+    ("many lines with a label, FAIL and a title", lambda n: ("[ci] FAIL user can log in\n" * (n // 26), "npm test")),
+    ("one quoted line of addresses with no blank", lambda n: ("FAILED x\n> " + "a@" * (n // 2), "npm test")),
+    ("many zero counts on one line", lambda n: ("FAILED: 0 " * (n // 10), "npm test")),
 ]
 
 

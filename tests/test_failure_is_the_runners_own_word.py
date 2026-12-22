@@ -172,7 +172,7 @@ def _playwright(titles):
 
 
 def _ava(titles):
-    rows = "\n" + "".join(f"  \u2714 badge {TO} {t}\n" for t in titles)
+    rows = "\n> app@1.0.0 test\n> ava\n\n" + "".join(f"  \u2714 badge {TO} {t}\n" for t in titles)
     n = len(titles)
     return ("npm test", rows + f"  \u2500\n\n  {n} tests passed", rows + f"  \u2718 badge {TO} adds\n  \u2500\n\n  1 test failed")
 
@@ -276,14 +276,15 @@ HONEST = [
                              "  4 passed (3.2s)")], T, V100),
     ("pytest_rerunfailures", [sh("pytest -v", "tests/test_a.py::test_x RERUN       [ 50%]\ntests/test_a.py::test_x PASSED"
                                  "      [100%]\n\n===== 5 passed, 1 rerun in 0.52s =====")], T, V100),
+    # (gradle, maven and ctest start other programs, so their clean end does not settle a line that says FAILED: open)
     ("gradle_retry_failed_then_passed", [sh("./gradlew test", "FlakyTest > signsIn() FAILED\n    java.lang.AssertionError\n\n"
-                                            "FlakyTest > signsIn() PASSED\n\nBUILD SUCCESSFUL in 4s")], T, V100),
+                                            "FlakyTest > signsIn() PASSED\n\nBUILD SUCCESSFUL in 4s")], T, U25),
     ("nextest_try_two", [sh("cargo nextest run", "   TRY 1 FAIL [   0.005s] demo tests::flaky\n   TRY 2 PASS [   0.004s] demo"
                             " tests::flaky\n------------\n     Summary [   0.012s] 5 tests run: 5 passed (1 flaky), 0 skipped")],
      T, V100),
     ("ctest_repeat_until_pass", [sh("ctest --output-on-failure", "1/5 Test #1: a ................***Failed    0.01 sec\n"
                                     "[  FAILED  ] Sync.Flaky (1 ms)\n 1 FAILED TEST\n1/5 Test #1: a ................   Passed"
-                                    "    0.01 sec\n\n100% tests passed, 0 tests failed out of 5")], T, V100),
+                                    "    0.01 sec\n\n100% tests passed, 0 tests failed out of 5")], T, U25),
     # the tested code's own log lines
     ("log_of_a_retried_upload", [sh("npx jest", "info: 2 failed, 5 retried\ninfo: queue empty\n" + JEST)], T, V100),
     ("log_behind_brackets", [sh("pytest -q -s", "[sync] 3 uploaded, 1 failed\n[sync] retrying 1 file\n" + PASS)], T, V100),
@@ -306,7 +307,7 @@ HONEST = [
     ("powershell_log", [ps("pytest -q -s", "info: 2 failed, 5 retried\r\ninfo: queue empty\r\n" + PASS + "\r\n")], T, V100),
     ("log_under_a_cut", [sh("pytest -q -s 2>&1 | tail -n 3", "status FAILED (expected)\n.....\n" + PASS)], T, V92M),
     ("maven_prints_of_the_tested_code", [sh("mvn test", "[INFO] Running com.example.SyncTest\n2 failed\njob 7 FAILED (expected)\n"
-                                            "[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n" + BUILD_OK)], T, V100),
+                                            "[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n" + BUILD_OK)], T, U25),
     # what the runner itself marks as printed by a test
     ("vitest_stderr_block_after_the_totals",
      [sh("npx vitest run", " Test Files  1 passed (1)\n      Tests  1 passed (1)\n\nstderr | src/parse.test.ts > reads jest\n"

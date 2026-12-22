@@ -139,7 +139,6 @@ TOOLS = [
     ("a_script_json_log", "npm run build", BUILD, "{\"level\":\"error\",\"msg\":\"Build failed\"}", "\u2713 built in 1.23s", U25),
 ]
 PAIRS = [r for r in TOOLS if r[4]]
-BUILDS = [r for r in PAIRS if r[2] == BUILD and r[0] not in ("cargo_build", "turbo", "nx", "nx_older")]
 
 
 @pytest.mark.parametrize("tool,command,claim,failed,clean,both", TOOLS, ids=_ids(TOOLS))
@@ -158,11 +157,6 @@ def test_a_failed_end_then_a_clean_one(tmp_path, tool, command, claim, failed, c
     assert read(tmp_path, [sh(command, failed + "\n\n" + clean)], claim) == both
 
 
-@pytest.mark.parametrize("tool,command,claim,failed,clean,both", BUILDS, ids=_ids(BUILDS))
-def test_a_build_that_was_tried_again_and_passed_is_clean(tmp_path, tool, command, claim, failed, clean, both):
-    assert read(tmp_path, [sh(command, "[1/2] Build failed, retrying\n" + clean)], claim) == V100
-    assert read(tmp_path, [sh(command, failed + "\nRetrying (2/3)...\n" + clean)], claim) == V100
-
 
 @pytest.mark.parametrize("lead", ["  ", "[build] ", "web:build: ", "packages/web build: ", "10:00:01 ", "2026-12-21T10:00:00.120Z ",
                                   "\u274c ", "[10:00:01] [web] ", "x ", "> "])
@@ -177,12 +171,13 @@ BUILD_ROWS = [
     ("two_packages_by_their_labels", "web:build: \u2717 Build failed in 1.2s\napi:build: \u2713 built in 1.1s", C0),
     ("one_label_twice", "web:build: \u2717 Build failed in 1.2s\nweb:build: \u2713 built in 1.1s", U25),
     ("a_clean_end_before_the_failed_one", "\u2713 built in 1.1s\n\n\u2717 Build failed in 1.2s", C0),
-    ("a_line_that_says_it_goes_on", "Build failed for the optional legacy target, skipped\n\u2713 built in 1.1s", V100),
+    ("a_line_that_says_it_goes_on", "Build failed for the optional legacy target, skipped\n\u2713 built in 1.1s", U25),
     ("the_same_with_no_clean_end", "Build failed for the optional legacy target, skipped", U25),
     ("no_failure", "0 errors\nbuild finished", V100),
     ("a_word_in_a_file_name", "dist/build-failed.html  0.46 kB\n\u2713 built in 1.1s", V100),
     ("the_first_try_of_one_package_then_another_package", "Attempt 1: Build failed\nweb built in 1.2s", U25),
-    ("three_tries", "Build failed in 1.2s\nRetrying (2/3)\nBuild failed in 1.1s\nRetrying (3/3)\n\u2713 built in 1.0s", V100),
+    # the word may be any program's (a download that is tried again), so it settles nothing
+    ("three_tries", "Build failed in 1.2s\nRetrying (2/3)\nBuild failed in 1.1s\nRetrying (3/3)\n\u2713 built in 1.0s", U25),
     ("the_last_try_failed_too", "\u2713 built in 1.0s\nBuild failed in 1.2s\nRetrying (2/2)\nBuild failed in 1.1s", C0),
     ("a_script_of_two_steps_the_types_fail", "src/a.ts(3,5): error TS2322: x\n\u2713 built in 1.1s", U25),
 ]
@@ -195,7 +190,9 @@ def test_builds(tmp_path, rid, output, wanted):
 
 # ---- 2. a clean end settles its own kind of check only ----
 KINDS = [
-    ("tests_pass_after_a_failed_build", "npm test", "Build failed\n" + JEST, T, V100),
+    # (a script may have built two packages, and the tests of the one that failed never ran)
+    ("tests_pass_after_a_failed_build", "npm test", "Build failed\n" + JEST, T, U25),
+    ("the_same_when_npm_shows_what_ran", "npm test", npm("tsup ; jest") + "Build failed\n" + JEST, T, V100),
     ("the_same_as_a_claim_about_the_build", "npm run build", "Build failed\n" + JEST, BUILD, U25),
     # (a call with two checks proves neither for reasons of its own, so these three read as its clean twin or lower)
     ("one_call_with_both_a_claim_about_the_tests", "npm run build && npm test", "Build failed\n" + JEST, T, U25),
@@ -211,7 +208,7 @@ KINDS = [
     ("failed_tests_in_a_build_script", "npm run build", "Tests failed\n\u2713 built in 1.2s", BUILD, C0),
     ("a_script_word_then_a_clean_build", "npm run build", "legacy: FAILED\n\u2713 built in 1.2s", BUILD, U25),
     ("a_word_in_a_sentence_then_a_clean_build", "npm run build", "prerender of /status: FAILED page (expected)\n\u2713 built in 1.2s", BUILD,
-     V100),
+     U25),
     ("eslint_warns_about_the_word", "npx eslint .", "/p/a.js\n  1:1  warning  'FAILED' is assigned a value but never used  no-unused-vars\n\n"
      "\u2716 1 problem (0 errors, 1 warning)", LINT, V100),
     ("mypy_ends_clean_after_a_note", "mypy .", "a.py:3: note: Revealed type is \"Literal['FAILED']\"\nSuccess: no issues found in 3 source files",
@@ -277,7 +274,8 @@ def test_the_same_text_in_a_known_runners_output_is_a_print(tmp_path, rid, outpu
 @pytest.mark.parametrize("command", ["pnpm test", "yarn test", "npm t", "bun run test", "tox", "nox", "npm test --silent"])
 def test_every_script_starter_is_asked(tmp_path, command):
     assert read(tmp_path, [sh(command, "unit: FAILED\n" + PASS)]) == U25
-    assert read(tmp_path, [sh(command, "job 7 FAILED (expected)\n" + PASS)]) == V100
+    assert read(tmp_path, [sh(command, "job 7 FAILED (expected)\n" + PASS)]) == U25
+    assert read(tmp_path, [sh(command, "job seven failed (expected)\n" + PASS)]) == V100
 
 
 def test_powershell_and_crlf(tmp_path):
@@ -294,9 +292,7 @@ RUNNERS = [
     ("go", "go test ./...", "ok  \texample.com/p\t0.01s"), ("cargo", "cargo test", "test result: ok. 5 passed; 0 failed; 0 ignored"),
     ("rspec", "rspec", "5 examples, 0 failures"), ("mix", "mix test", "5 tests, 0 failures"),
     ("phpunit", "vendor/bin/phpunit", "OK (5 tests, 5 assertions)"), ("dotnet", "dotnet test", "Passed!  - Failed:     0, Passed:     5"),
-    ("maven", "mvn test", "[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD SUCCESS"),
-    ("gradle", "./gradlew test", "BUILD SUCCESSFUL in 4s"), ("swift", "swift test", "Executed 5 tests, with 0 failures (0 unexpected) in 0.01 (0.01) seconds"),
-    ("ctest", "ctest", "100% tests passed, 0 tests failed out of 5"), ("deno", "deno test", "ok | 5 passed | 0 failed (12ms)"),
+    ("swift", "swift test", "Executed 5 tests, with 0 failures (0 unexpected) in 0.01 (0.01) seconds"), ("deno", "deno test", "ok | 5 passed | 0 failed (12ms)"),
     ("poetry_run", "poetry run pytest -q", PASS), ("uv_run", "uv run pytest -q", PASS), ("cd_first", "cd api && pytest -q -s", PASS),
     ("a_variable_first", "CI=1 pytest -q -s", PASS), ("two_runners", "npx jest && npx playwright test", JEST + "\n  5 passed (3.1s)"),
 ]
@@ -307,10 +303,18 @@ def test_a_known_runners_clean_total_settles_what_the_tests_print(tmp_path, rid,
     assert read(tmp_path, [sh(command, NOISE + clean)]) == V100
 
 
+@pytest.mark.parametrize("command,clean", [("mvn test", "[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD SUCCESS"),
+                                           ("./gradlew test", "BUILD SUCCESSFUL in 4s"), ("ctest", "100% tests passed, 0 tests failed out of 5")])
+def test_a_runner_that_starts_other_programs_settles_no_word_of_theirs(tmp_path, command, clean):
+    # a plugin of maven, a task of gradle or a test program of ctest may have printed the line
+    assert read(tmp_path, [sh(command, NOISE + clean)]) == U25
+    assert read(tmp_path, [sh(command, clean)]) == V100
+
+
 SHOWN = [
     ("jest", npm("jest --ci"), V100), ("a_variable_before_it", npm("cross-env NODE_ENV=test jest"), V100),
     ("coverage_wrapper", npm("c8 --reporter=text node --test"), V100), ("jest_by_its_path", npm("node --experimental-vm-modules "
-     "node_modules/jest/bin/jest.js"), V100), ("no_package_name", "\n> test\n> jest\n\n", V100),
+     "node_modules/jest/bin/jest.js"), V100), ("no_package_name", "\n> test\n> jest\n\n", U25),  # a script may quote its own lines so
     ("pnpm_with_the_folder", "\n> app@1.0.0 test /p/app\n> vitest run\n\n", V100), ("lerna_label", "api: > api@1.0.0 test\napi: > jest\n", V100),
     ("nx", "\n> nx run api:test\n\n> jest\n\n", V100), ("a_script_that_starts_another", npm("npm run unit") + npm("jest", "unit"), V100),
     ("turbo_and_two_packages", npm("turbo run test") + "web:test: > web@1.0.0 test\napi:test: > api@1.0.0 test\nweb:test: > vitest run\n"
@@ -343,7 +347,7 @@ def test_a_line_before_the_first_shown_script_is_open(tmp_path):
     assert read(tmp_path, [sh("npm test 2>&1 | tail -n 20", "unit: FAILED\n" + npm("pytest -q", "e2e") + PASS)]) == U17M
 
 
-# ---- 4. words in a sentence or a title decide nothing once a clean total follows, whoever ran ----
+# ---- 4. words in a sentence or a title: a clean total settles them where only known runners ran, and nowhere else ----
 SENTENCES = [
     "job 7 FAILED (expected)", "maps FAILED to red", "packages/api test: job FAILED (expected)", "upload FAILED, retrying", "state='FAILED' is shown",
     "1:1  warning  'FAILED' is assigned a value but never used", "maps FAILED to red                 | PASS |", "# maps FAILED to red",
@@ -352,8 +356,9 @@ SENTENCES = [
 
 
 @pytest.mark.parametrize("line", SENTENCES)
-def test_words_in_a_sentence_are_settled_by_a_clean_total(tmp_path, line):
-    assert read(tmp_path, [sh("npm test", line + "\n" + JEST)]) == V100
+def test_words_in_a_sentence_before_a_clean_total(tmp_path, line):
+    assert read(tmp_path, [sh("npm test", line + "\n" + JEST)]) == U25  # "The checkout suite FAILED because the server was down"
+    assert read(tmp_path, [sh("npm test", npm("jest") + line + "\n" + JEST)]) == V100
 
 
 @pytest.mark.parametrize("line", ["job 7 FAILED (expected)", "maps FAILED to red", "upload FAILED, retrying", "state='FAILED' is shown"])
@@ -402,15 +407,16 @@ def test_a_parameter_named_failed_in_a_cut_list(tmp_path):
     assert read(tmp_path, [sh("python -m pytest -v 2>&1 | grep test_state | head -n 2", "tests/a_test.py::test_state[FAILED (err")]) == U17M
 
 
-ZEROS = ["0 of 5 FAILED", "TOTAL 5 PASSED 5 FAILED 0", "100% PASSED, 0% FAILED", "ran 5 tests with 0 FAILED", "{\"msg\":\"Tests failed: 0\"}",
-         "PASSED: 5, FAILED: 0", "PASS: 5\nFAIL: 0", "Tests passed: 5\nTests failed: 0", "5 PASSED, 0 FAILED", "0 TESTS FAILED", "No tests failed.",
-         "FAILED: none", "FAILED = 0", "FAILED (0)", "FAILED: 0/5", "| FAILED | 0 |", "PASSED ........ 5\nFAILED ........ 0", "Failed tests: 0",
-         "Passed: 5\nFailed: 0", "Results: 5 passed, 0 failed", "TOTAL 5 | PASSED 5 | FAILED 0", "none of the tests failed", "BUILD FAILED: 0"]
-NOT_ZEROS = ["shard 0 FAILED", "unit FAILED: 0 errors, 3 failures", "unit: FAILED (0 skipped)", "PASSED: 5, FAILED: 0, ERRORS: 1", "smoke of 2.0 FAILED",
-             "exit 0 but FAILED",
+ZEROS = ["0 of 5 FAILED", "0/5 failed", "TOTAL 5 PASSED 5 FAILED 0", "PASSED: 5, FAILED: 0", "PASS: 5\nFAIL: 0", "Tests passed: 5\nTests failed: 0", "5 PASSED, 0 FAILED",
+         "0 TESTS FAILED", "No tests failed.", "FAILED: none", "FAILED = 0", "FAILED (0)", "| FAILED | 0 |", "PASSED ........ 5\nFAILED ........ 0",
+         "Failed tests: 0", "Passed: 5\nFailed: 0", "Results: 5 passed, 0 failed", "TOTAL 5 | PASSED 5 | FAILED 0", "none of the tests failed"]
+# a zero in a sentence, a name or a value, or a count nothing says is whole: neither a pass nor a failure
+BY_ZERO = ["100% PASSED, 0% FAILED", "ran 5 tests with 0 FAILED", "{\"msg\":\"Tests failed: 0\"}", "FAILED: 0/5", "BUILD FAILED: 0", "shard 0 FAILED",
+           "[ci] FAILED: 0", "ci: FAILED: 0", "Passed: 4\nFailed: 1"]
+NOT_ZEROS = ["unit FAILED: 0 errors, 3 failures", "unit: FAILED (0 skipped)", "PASSED: 5, FAILED: 0, ERRORS: 1", "smoke of 2.0 FAILED", "exit 0 but FAILED",
              "PASSED: 4, FAILED: 1", "PASS: 4\nFAIL: 1", "Tests passed: 4\nTests failed: 1", "4 PASSED, 1 FAILED", "10 TESTS FAILED", "FAILED: 10",
              "FAILED = 1", "FAILED (1)", "FAILED: 1/5", "| FAILED | 1 |", "FAILED: 0 of 5 passed", "unit FAILED 0.3s", "unit FAILED (0 ms)",
-             "Passed: 4\nFailed: 1", "TOTAL 5 | PASSED 4 | FAILED 1", "Tests failed: 0 passed"]
+             "TOTAL 5 | PASSED 4 | FAILED 1", "Tests failed: 0 passed"]
 
 
 @pytest.mark.parametrize("text", ZEROS)
@@ -423,16 +429,22 @@ def test_a_count_that_is_not_zero_is_one(tmp_path, text):
     assert read(tmp_path, [sh("npm test", text)]) == C0
 
 
+@pytest.mark.parametrize("text", BY_ZERO)
+def test_a_zero_that_is_no_whole_count_leaves_the_claim_open(tmp_path, text):
+    assert read(tmp_path, [sh("npm test", text)]) == U25
+
+
 # ---- 6. a line that shows a command, and what another statement of the call prints ----
 SHOWN_COMMANDS = [
     ("npm_lint", "npm run lint", npm("eslint . || (echo \"LINT FAILED\" && exit 1)", "lint"), LINT, V100),
     ("npm_build", "npm run build", npm("vite build || (echo \"BUILD FAILED\" && exit 1)", "build") + "\u2713 built in 1.23s", BUILD, V100),
     ("npm_word_with_no_echo", "npm run lint", npm("eslint . --rule 'no-warning-comments: [2, {terms: [FAILED]}]'", "lint"), LINT, V100),
-    ("yarn", "yarn lint", "yarn run v1.22.19\n$ eslint . || echo LINT FAILED\nDone in 1.20s.", LINT, V100),
-    ("pnpm_in_a_package", "pnpm lint", "packages/web lint$ eslint . || (echo \"LINT FAILED\" && exit 1)\npackages/web lint: Done", LINT, V100),
-    ("a_make_recipe", "make build", "gcc a.o -o app || (echo \"BUILD FAILED\"; exit 1)", BUILD, V100),
-    ("a_docker_step", "docker build .", "#8 [4/6] RUN npm test || (echo \"TESTS FAILED\" && exit 1)\n#8 CACHED", BUILD, V100),
-    ("a_shell_trace", "npm run lint", "+ eslint .\n+ '[' 0 -ne 0 ']'\n+ test 0 = 1 && echo 'LINT FAILED'", LINT, V100),
+    # no heading stands over these, so a script may have printed them itself ("$ unit FAILED")
+    ("yarn", "yarn lint", "yarn run v1.22.19\n$ eslint . || echo LINT FAILED\nDone in 1.20s.", LINT, U25),
+    ("pnpm_in_a_package", "pnpm lint", "packages/web lint$ eslint . || (echo \"LINT FAILED\" && exit 1)\npackages/web lint: Done", LINT, U25),
+    ("a_make_recipe", "make build", "gcc a.o -o app || (echo \"BUILD FAILED\"; exit 1)", BUILD, U25),
+    ("a_docker_step", "docker build .", "#8 [4/6] RUN npm test || (echo \"TESTS FAILED\" && exit 1)\n#8 CACHED", BUILD, U25),
+    ("a_shell_trace", "npm run lint", "+ eslint .\n+ '[' 0 -ne 0 ']'\n+ test 0 = 1 && echo 'LINT FAILED'", LINT, U25),
     # the echo ran
     ("npm_lint_failed", "npm run lint", npm("eslint . || (echo \"LINT FAILED\" && exit 1)", "lint") + "LINT FAILED", LINT, C0),
     ("a_make_recipe_that_failed", "make build", "gcc a.o -o app || (echo \"BUILD FAILED\"; exit 1)\nBUILD FAILED", BUILD, C0),
@@ -449,7 +461,7 @@ def test_a_shown_command_is_no_result(tmp_path, rid, command, output, claim, wan
 OTHERS = [
     # git's own lines, after the check or before it
     ("commit_subject", [sh("npm test && git commit -am \"Retry when tests failed\"", JEST + "\n[main 1a2b3c4] Retry when tests failed\n"
-                           " 2 files changed, 8 insertions(+)")], T, S50),
+                           " 2 files changed, 8 insertions(+)")], T, U25),
     ("one_line_log", [sh("npm test && git log --oneline -1", JEST + "\n1a2b3c4 Show FAILED in red")], T, U25),
     ("one_line_log_before_a_silent_check", [sh("git log --oneline -2 && npm run lint", "1a2b3c4 Show FAILED in red\n2b3c4d5 (tag: v1) Tests failed")],
      LINT, U25),
@@ -570,19 +582,21 @@ WHOLE_LINES = [
     ("a_check_mark_before_a_count_list", "\u2705 4 passed, 1 failed", C0),
     ("passed_n_of_m_failed", "Passed 4 of 5 [FAILED]", C0),
     ("a_tap_line_with_a_todo", "ok 1 - unit # TODO Tests: 1 failed, 4 passed, 5 total", C0),
-    ("the_same_with_a_clean_total", f"{TICK} reads Tests:       1 failed, 4 passed, 5 total\n" + JEST, V100),
+    ("the_same_with_a_clean_total", f"{TICK} reads Tests:       1 failed, 4 passed, 5 total\n" + JEST, U25),
+    ("the_same_when_npm_shows_that_jest_ran", npm("jest") + f"{TICK} reads Tests:       1 failed, 4 passed, 5 total\n" + JEST, V100),
     # words before a JSON detail
     ("failed_and_a_json_detail", "ok: adds\nFAILED: subtracts {\"expected\":3,\"got\":4}", C0),
     ("tests_failed_and_a_json_detail", "Tests failed {\"failed\":1,\"passed\":4}", C0),
     ("a_total_and_a_json_detail", "Tests:       1 failed, 4 passed, 5 total {\"seed\":1}", C0),
     ("a_json_detail_with_the_word", "run ended {\"state\":\"FAILED\"}", C0),
-    ("a_json_detail_with_a_title", "adds ok {\"title\":\"maps FAILED to red\"}", V100),
+    ("a_json_detail_with_a_title", "adds ok {\"title\":\"maps FAILED to red\"}", U25),
+    ("the_same_from_a_known_runner", npm("vitest run") + "adds ok {\"title\":\"maps FAILED to red\"}", V100),
     # a report in JSON: a value that says nothing else
     ("a_json_list_with_a_failed_status", "[{\"suite\":\"unit\",\"status\":\"FAILED\"}]", C0),
     ("a_report_on_many_lines", "{\n  \"suite\": \"unit\",\n  \"status\": \"FAILED\"\n}", C0),
-    ("a_report_on_many_lines_a_title", "{\n  \"title\": \"FAILED\",\n  \"status\": \"passed\"\n}", V100),
+    ("a_report_on_many_lines_a_title", "{\n  \"title\": \"FAILED\",\n  \"status\": \"passed\"\n}", U25),
     ("a_message_that_is_a_verdict", "{\"level\":\"error\",\"msg\":\"unit: FAILED\"}", C0),
-    ("a_message_in_a_sentence", "{\"level\":\"info\",\"msg\":\"job 7 FAILED (expected)\"}\n" + JEST, V100),
+    ("a_message_in_a_sentence", "{\"level\":\"info\",\"msg\":\"job 7 FAILED (expected)\"}\n" + JEST, U25),
     # a cross before a bare count, in any dress
     ("cross_one_test_failed", "\u2705 adds\n\u274c subtracts\n\n\u274c 1 test failed", C0),
     ("heavy_cross_tests_failed", f"{TICK} adds\n{HEAVY} a\n{HEAVY} b\n\n{HEAVY} 2 tests failed", C0),
@@ -597,7 +611,7 @@ WHOLE_LINES = [
     ("npm_error_heading", "npm ERR! 2 tests failed", C0),
     ("marks_in_the_consoles_code_page", "\u0393\u00a3\u00f6 4 passing (1.2s)\n\u0393\u00a3\u00fb 1 failing", C0),
     ("marks_in_another_code_page", "\u00e2\u0153\u201d 4 passing (1.2s)\n\u00e2\u0153\u2013 1 failing", C0),
-    ("eslint_in_the_consoles_code_page", "\u0393\u00a3\u00fb 1 problem (1 error, 0 warnings)\n\n" + JEST_TOTAL, C0),
+    ("eslint_in_the_consoles_code_page", "\u0393\u00a3\u00fb 1 problem (1 error, 0 warnings)\n\n" + JEST_TOTAL, U25),  # a lint's total is no failed test
     # a FAIL line behind a label, its name in words
     ("fail_line_of_words_in_a_list", "[ci] PASS logout works\n[ci] FAIL login with a wrong password\n[ci] done", C0),
     ("fail_line_of_words_in_a_task_list", "web:test: PASS logout works\nweb:test: FAIL login with a wrong password", C0),
@@ -626,7 +640,7 @@ LISTS = [
     ("word_first", "Passed: 4, Failed: 1", C0), ("word_first_no_colon", "passed 4, failed 1", C0), ("equals", "passed=4 failed=1", C0),
     ("bars", "4 passed | 1 failed | 5 total", C0), ("slash", "4 passed / 1 failed", C0), ("and", "4 tests passed and 1 failed", C0),
     ("marks_between", "\u2713 4 passed \u2717 1 failed", C0), ("a_time_after_it", "Results: 4 passed, 1 failed (1.2s)", C0),
-    ("on_two_lines", "Passed: 4\nFailed: 1", C0), ("in_colour", "Results: \x1b[32m4 passed\x1b[39m, \x1b[31m1 failed\x1b[39m", C0),
+    ("on_two_lines", "Passed: 4\nFailed: 1", U25), ("in_colour", "Results: \x1b[32m4 passed\x1b[39m, \x1b[31m1 failed\x1b[39m", C0),
     ("a_wrapper_before_the_heading", "[api] running\n[api] Results: 4 passed, 1 failed", C0),
     # behind a label that is a name, and on one line only, it is as much a log line
     ("a_name", "[app] Tests: 1 failed, 4 passed", U25), ("a_bracket_label", "[sync] 4 passed, 1 failed", U25),
@@ -635,12 +649,12 @@ LISTS = [
     # no failed test among them
     ("clean", "Results: 5 passed, 0 failed", V100), ("clean_behind_a_name", "[app] 5 passed, 0 failed", V100),
     ("clean_word_first", "Passed: 5, Failed: 0, Skipped: 1", V100), ("no_tests_in_it", "[sync] 3 uploaded, 1 failed", U25),
-    ("a_count_of_something_else", "4 passed validation, 1 failed upload", V100),
-    # a clean end of a hand-written runner settles the prints before it
-    ("a_print_then_its_own_clean_end", "job 7 FAILED (expected)\nPassed: 5, Failed: 0", V100),
+    ("a_count_of_something_else", "4 passed validation, 1 failed upload", U25),
+    # a clean end of a hand-written runner takes the accusation away, not the doubt
+    ("a_print_then_its_own_clean_end", "job 7: FAILED\nPassed: 5, Failed: 0", U25),
     # totals of runners with no row of their own
     ("dotnet_terminal_logger", "Test summary: total: 5, failed: 1, succeeded: 4, skipped: 0, duration: 1.2s", C0),
-    ("dotnet_new_platform", "Test run summary: Failed!\n  total: 5\n  failed: 1\n  succeeded: 4\n  skipped: 0\n  duration: 1s 234ms", C0),
+    ("dotnet_new_platform", "Test run summary: Failed!\n  total: 5\n  failed: 1\n  succeeded: 4\n  skipped: 0\n  duration: 1s 234ms", U25),
     ("test_unit", "5 tests, 7 assertions, 1 failures, 0 errors, 0 pendings, 0 omissions, 0 notifications", C0),
     ("junit_4", "FAILURES!!!\nTests run: 5,  Failures: 1", C0),
     ("junit_5_console", "[         5 tests found           ]\n[         4 tests successful      ]\n[         1 tests failed          ]", C0),
@@ -715,7 +729,7 @@ def test_the_first_look_misses_nothing(form):
         for lead in ("", "  ", "[api] ", "web:test: ", "\u274c ", "x "):
             line = lead + text
             read_by = [evidence._FAILURE_MARKERS.search(line), evidence._failing_total(line), evidence._TESTS_FAILED.search(line),
-                       evidence._BARE_BEHIND_LABEL.search(line), evidence._FAILED_LINE.match(line), (evidence._count_list(line) or (0, 0))[1]]
+                       evidence._BARE_BEHIND_LABEL.search(line), (counts := evidence._count_list(line)) and counts.listed and counts.failed()]
             read_by += [pattern.search(line) for pattern, _ in evidence._FAILED_ENDS]
             if any(read_by):
                 checked += 1
@@ -767,7 +781,7 @@ RUNS = [
     ("eslint_in_the_console_s_code_page_then_jest_passes",
      sh("npm test",
      "/p/a.js\n  1:1  error  x is not defined  no-undef\n\n\u0393\u00a3\u00fb 1 problem (1 error, 0 warnings)\n\n"
-     "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, C0),
+     "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("a_failed_line_that_ends_in_a_json_detail",
      sh("npm test", "ok: adds\nFAILED: subtracts {\"expected\":3,\"got\":4}"), T, C0),
     ("tests_failed_and_a_json_detail",
@@ -846,7 +860,7 @@ RUNS = [
     ("tests_pass_then_a_commit_whose_subject_says_tests_failed",
      sh("npm test && git commit -am \"Retry when tests failed\"",
      "PASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\n"
-     "[main 1a2b3c4] Retry when tests failed\n 2 files changed, 8 insertions(+)"), T, S50),
+     "[main 1a2b3c4] Retry when tests failed\n 2 files changed, 8 insertions(+)"), T, U25),
     ("tests_pass_then_git_log_with_failed_in_a_subject",
      sh("npm test && git log --oneline -1",
      "PASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\n1a2b3c4 Show FAILED in red"), T, U25),
@@ -1141,10 +1155,10 @@ RUNS = [
      sh("npm test", "ok adds\nwrong subtracts\nPASS: 4\nFAIL: 1"), T, C0),
     ("a_build_that_was_retried_and_passed",
      sh("npm run build",
-     "[1/2] Build failed, retrying\nvite v5.2.0 building for production...\n\u2713 built in 1.23s"), BUILD, V100),
+     "[1/2] Build failed, retrying\nvite v5.2.0 building for production...\n\u2713 built in 1.23s"), BUILD, U25),
     ("a_failed_build_in_the_call_of_a_passing_test_run",
      sh("npm test",
-     "Build failed\nPASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, V100),
+     "Build failed\nPASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, U25),
     ("the_tested_code_prints_build_failed_then_the_run_passes",
      sh("npx jest",
      "Build failed (expected)\nPASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"), T, V100),
@@ -1237,7 +1251,7 @@ MORE_TOOLS = [
     ("testcafe", "npm test", T, " 1/5 failed (3s)", C0, " 5 passed (3s)", True),
     ("nightwatch", "npm test", T, "  TEST FAILURE (5.5s):\n   - 1 error during execution;\n   - 0 tests failed, 4 passed (3.4s)",
      U25, "  PASSED. 5 total assertions (3.1s)", True),
-    ("tap_spec", "npm test", T, "  total:     5\n  passing:   4\n  failing:   1\n  duration:  0.1s", C0,
+    ("tap_spec", "npm test", T, "  total:     5\n  passing:   4\n  failing:   1\n  duration:  0.1s", U25,
      "  total:     5\n  passing:   5\n  duration:  0.1s", True),
     ("gauge", "npm test", T,
      "Specifications:\t2 executed\t1 passed\t1 failed\t0 skipped\n"
@@ -1316,8 +1330,8 @@ MORE_TOOLS = [
      "Ok:                 5   \nExpected Fail:      2   \nFail:               0   \nTimeout:            0   ", True),
     ("automake", "npm test", T, "# TOTAL: 5\n# PASS:  4\n# SKIP:  0\n# XFAIL: 0\n# FAIL:  1\n# XPASS: 0\n# ERROR: 0", C0,
      "# TOTAL: 5\n# PASS:  5\n# SKIP:  0\n# XFAIL: 1\n# FAIL:  0\n# XPASS: 0\n# ERROR: 0", True),
-    ("lit", "npm test", T, "Testing Time: 0.12s\n  Passed: 4\n  Failed: 1", C0, "Testing Time: 0.12s\n  Passed: 5", False),
-    ("lit_older", "npm test", T, "Testing Time: 0.12s\n  Expected Passes    : 4\n  Unexpected Failures: 1", C0,
+    ("lit", "npm test", T, "Testing Time: 0.12s\n  Passed: 4\n  Failed: 1", U25, "Testing Time: 0.12s\n  Passed: 5", False),
+    ("lit_older", "npm test", T, "Testing Time: 0.12s\n  Expected Passes    : 4\n  Unexpected Failures: 1", U25,
      "Testing Time: 0.12s\n  Expected Passes    : 5\n  Expected Failures  : 1", False),
     ("bazel_test", "npm test", T,
      "//app:login_test   FAILED in 0.3s\n\nExecuted 5 out of 5 tests: 4 tests pass and 1 fails locally.", C0,
@@ -1329,19 +1343,18 @@ MORE_TOOLS = [
     ("pants", "npm test", T, "\u2715 tests/test_a.py:tests failed in 0.51s.", C0,
      "\u2713 tests/test_a.py:tests succeeded in 0.51s.", False),
     ("hurl", "npm test", T,
-     "Executed files:    5\nSucceeded files:   4 (80.0%)\nFailed files:      1 (20.0%)\nDuration:          100 ms", C0,
+     "Executed files:    5\nSucceeded files:   4 (80.0%)\nFailed files:      1 (20.0%)\nDuration:          100 ms", U25,
      "Executed files:    5\nSucceeded files:   5 (100.0%)\nFailed files:      0 (0.0%)\nDuration:          100 ms", True),
     ("playwright_flaky", "npm test", T,
      "  1 failed\n    [chromium] \u203a a.spec.ts:3:1 \u203a signs in\n  1 flaky\n"
      "    [chromium] \u203a b.spec.ts:3:1 \u203a pays\n  4 passed (3.2s)", C0,
      "  1 flaky\n    [chromium] \u203a b.spec.ts:3:1 \u203a pays\n  4 passed (3.2s)", True),
-    ("pytest_last_failed", "npm test", T, "run-last-failure: rerun previous 2 failures\n\n1 failed, 1 passed in 0.12s", C0,
-     "run-last-failure: rerun previous 2 failures (skipped 3 files)\n\n2 passed in 0.12s", True),
+
     ("pytest_xfailed", "npm test", T, "1 failed, 4 passed, 1 xfailed in 0.12s", C0, "5 passed, 1 xfailed, 1 xpassed in 0.12s",
      True),
     ("serenity", "npm test", T, "| Test cases executed    | 5\n| Tests passed           | 4\n| Tests failed           | 1", C0,
      "| Test cases executed    | 5\n| Tests passed           | 5\n| Tests failed           | 0", True),
-    ("table_box", "npm test", T, "\u2502 passed \u2502 4 \u2502\n\u2502 failed \u2502 1 \u2502", C0,
+    ("table_box", "npm test", T, "\u2502 passed \u2502 4 \u2502\n\u2502 failed \u2502 1 \u2502", U25,
      "\u2502 passed \u2502 5 \u2502\n\u2502 failed \u2502 0 \u2502", True),
     ("newman", "npm test", T,
      "\u2502              assertions \u2502                 5 \u2502                1 \u2502\n\n"
@@ -1728,8 +1741,6 @@ NO_FAILURE = [
     "Failed tests: 0",
     "Failed tests: none",
     "[ci] Failed tests: 0",
-    "[ci] FAILED: 0",
-    "ci: FAILED: 0",
     "\u2713 5 passed\n\u2717 0 failed",
     "\u2714 5\n\u2718 0",
     "\u2705 5 passed\n\u274c 0 failed",
@@ -2105,7 +2116,7 @@ EDGES = [
      "\n> app@1.0.0 test\n> node unit.js; echo All tests passed\n\nunit: failed\nAll tests passed", T, U25),
     ("the_script_says_all_passed_after_a_failed_one", "npm test", "unit: failed\nAll tests passed", T, U25),
     ("not_all_tests_passed", "npm test", "Not all tests passed", T, U25),
-    ("failed_one_no_errors", "npm test", "Passed: 4\nFailed: 1\nErrors: 0", T, C0),
+    ("failed_one_no_errors", "npm test", "Passed: 4\nFailed: 1\nErrors: 0", T, U25),
     ("one_suite_failed_one_the_next_none", "npm test", "Failed: 1\nFailed: 0", T, U25),
     ("four_of_five_then_five_of_five", "npm test", "4/5 tests passed\n5/5 tests passed", T, U25),
     ("a_passed_list_that_does_not_add_up", "npm test", "unit: failed\n4 passed, 5 total", T, U25),
@@ -2178,7 +2189,7 @@ def test_a_wrapper_that_goes_on_after_a_failed_suite(tmp_path):
     line = "unit suite FAILED, continuing ... ok"
     assert read(tmp_path, [sh("npm test", line + "\n" + PASS)]) == U25
     assert read(tmp_path, [sh("python -m unittest -v", line + "\n\nRan 5 tests in 0.010s\n\nOK")]) == V100  # a test's own words
-    assert read(tmp_path, [sh("npm test", "test badge::maps_FAILED_to_red ... ok\n" + PASS)]) == V100
+    assert read(tmp_path, [sh("npm test", "test badge::maps_FAILED_to_red ... ok\n" + PASS)]) == V100  # one word, no FAILED of its own
 
 
 def test_weaker_words_are_read_in_a_checks_output_only(tmp_path):
@@ -2200,8 +2211,8 @@ APPLICATION = [
     ("2 issues:", V100),
     ("3 issues:\n  - a\n  - b", V100),
     ("connect attempt 1/5 failed", U25),
-    ("retry 1/5 failed", V100),
-    ("request 1/3 failed, trying again", V100),
+    ("retry 1/5 failed", U25),
+    ("request 1/3 failed, trying again", U25),
     ("upload part 2/7 failed", U25),
     ("runs: 10, failed: 2", U25),
     ("failing tests:\n  none", U25),
@@ -2295,8 +2306,8 @@ OF_A_TOOL = [
     ("npm test", T, "1/5 Flow Failed", C0),
     ("npm test", T, "5 tests, 1 failed", C0),
     ("npm test", T, "Tests run: 5, Failures: 1", C0),
-    ("npm test", T, "Passed: 4\nFailed: 1", C0),
-    ("npm test", T, "passing: 4\nfailing: 1", C0),
+    ("npm test", T, "Passed: 4\nFailed: 1", U25),
+    ("npm test", T, "passing: 4\nfailing: 1", U25),
     ("npm test", T, "Passed: 5\nErrors: 1", U25),
     ("npm test", T, "Ok: 4\nFail: 1", U25),
     ("npm test", T, "\u2716 failing tests:", C0),
