@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, last_release_read, tool_result, write_jsonl
 from donediff import cli, parser
 from donediff.evidence import FAILURE_IN_OUTPUT
 
@@ -213,7 +213,8 @@ def _name(value):
 @pytest.mark.parametrize("runner", RUNNERS, ids=_name)
 def test_a_passing_run_with_such_titles_reads_clean(tmp_path, runner, titles):
     command, passing, _ = runner(titles)
-    assert read(tmp_path, [sh(command, passing)]) == V100
+    # open, and VERIFIED before, where the last release read one of the titles as a failure
+    assert read(tmp_path, [sh(command, passing)]) == (U25 if last_release_read(passing) else V100)
 
 
 @pytest.mark.parametrize("titles", [WORDS, QUOTES], ids=["words", "quotes"])
@@ -266,6 +267,7 @@ CAPTURED = ("===== PASSES =====\n_____ test_reads_totals _____\n----- Captured s
             "----- Captured log call -----\nERROR    app.sync:sync.py:42 2 failed, 5 retried\n"
             "===== short test summary info =====\nPASSED tests/test_sync.py::test_reads_totals\n")
 JSON_DEBUG = "{\"level\":\"debug\",\"msg\":\"%s\"}\n"
+# (open, and VERIFIED before, where the last release read the words as a failure: no clean total, title or zero settles that)
 HONEST = [
     # a test that failed once and passed on the runner's own rerun: the totals say so
     ("surefire_rerun_with_flakes", [sh("mvn test", _surefire_rerun(1, 0, ", Flakes: 1"))], T, V100),
@@ -286,17 +288,17 @@ HONEST = [
                                     "[  FAILED  ] Sync.Flaky (1 ms)\n 1 FAILED TEST\n1/5 Test #1: a ................   Passed"
                                     "    0.01 sec\n\n100% tests passed, 0 tests failed out of 5")], T, U25),
     # the tested code's own log lines
-    ("log_of_a_retried_upload", [sh("npx jest", "info: 2 failed, 5 retried\ninfo: queue empty\n" + JEST)], T, V100),
-    ("log_behind_brackets", [sh("pytest -q -s", "[sync] 3 uploaded, 1 failed\n[sync] retrying 1 file\n" + PASS)], T, V100),
-    ("log_with_a_bare_count_and_brackets", [sh("pytest -q -s", "[sync] 1 failed\n[sync] retrying\n" + PASS)], T, V100),
-    ("log_with_a_padded_level", [sh("pytest -q -s", "[warn]   2 failed\n[warn]   retrying\n" + PASS)], T, V100),
+    ("log_of_a_retried_upload", [sh("npx jest", "info: 2 failed, 5 retried\ninfo: queue empty\n" + JEST)], T, U25),
+    ("log_behind_brackets", [sh("pytest -q -s", "[sync] 3 uploaded, 1 failed\n[sync] retrying 1 file\n" + PASS)], T, U25),
+    ("log_with_a_bare_count_and_brackets", [sh("pytest -q -s", "[sync] 1 failed\n[sync] retrying\n" + PASS)], T, U25),
+    ("log_with_a_padded_level", [sh("pytest -q -s", "[warn]   2 failed\n[warn]   retrying\n" + PASS)], T, U25),
     ("log_of_go_with_its_stamp", [sh("go test -v ./...", "=== RUN   TestSync\n2026/12/21 10:00:00 1 of 3 failed, retrying\n"
                                      "2026/12/21 10:00:00 done\n--- PASS: TestSync (0.00s)\nPASS\nok  \texample.com/p\t0.01s")],
-     T, V100),
-    ("log_word_failed_in_capitals", [sh("pytest -q -s", "job 7 state=FAILED (expected)\n" + PASS)], T, V100),
-    ("log_at_a_line_start_before_the_total", [sh("pytest -q -s", "2 failed\nFAIL: bad input\nTests failed\n" + PASS)], T, V100),
+     T, U25),
+    ("log_word_failed_in_capitals", [sh("pytest -q -s", "job 7 state=FAILED (expected)\n" + PASS)], T, U25),
+    ("log_at_a_line_start_before_the_total", [sh("pytest -q -s", "2 failed\nFAIL: bad input\nTests failed\n" + PASS)], T, U25),
     ("table_of_expected_results", [sh("pytest -q -s", "case 1: FAIL (expected)\ncase 2: PASS\n" + PASS)], T, V100),
-    ("note_with_the_next_note", [sh("pytest -q -s", "last run: 2 tests failed\nlast run: fixed since\n" + PASS)], T, V100),
+    ("note_with_the_next_note", [sh("pytest -q -s", "last run: 2 tests failed\nlast run: fixed since\n" + PASS)], T, U25),
     ("log_line_of_an_error_collecting", [sh("pytest -q -s", "ERROR collecting metrics: timeout (expected)\n" + PASS)], T, V100),
     ("fixture_error_note_with_the_next_line", [sh("pytest -q -s", "[INFO] Found 3 errors in the legacy fixture, as the test "
                                                   "expects\n[INFO] fixture closed\n" + PASS)], T, V100),
@@ -304,20 +306,20 @@ HONEST = [
                                              "2026-12-21 10:00:01 wrote report.csv")], "`python sync.py` ran successfully.", U25),
     ("command_log_with_a_padded_count", [sh("python sync.py", "[warn]   2 failed\n[warn]   retrying\n[info]   done")],
      "`python sync.py` ran successfully.", U25),
-    ("powershell_log", [ps("pytest -q -s", "info: 2 failed, 5 retried\r\ninfo: queue empty\r\n" + PASS + "\r\n")], T, V100),
-    ("log_under_a_cut", [sh("pytest -q -s 2>&1 | tail -n 3", "status FAILED (expected)\n.....\n" + PASS)], T, V92M),
+    ("powershell_log", [ps("pytest -q -s", "info: 2 failed, 5 retried\r\ninfo: queue empty\r\n" + PASS + "\r\n")], T, U25),
+    ("log_under_a_cut", [sh("pytest -q -s 2>&1 | tail -n 3", "status FAILED (expected)\n.....\n" + PASS)], T, U17M),
     ("maven_prints_of_the_tested_code", [sh("mvn test", "[INFO] Running com.example.SyncTest\n2 failed\njob 7 FAILED (expected)\n"
                                             "[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n" + BUILD_OK)], T, U25),
     # what the runner itself marks as printed by a test
     ("vitest_stderr_block_after_the_totals",
      [sh("npx vitest run", " Test Files  1 passed (1)\n      Tests  1 passed (1)\n\nstderr | src/parse.test.ts > reads jest\n"
-         "Error: upload FAILED\nTests:       1 failed, 4 passed, 5 total")], T, V100),
-    ("pytest_captured_output", [sh("pytest -rA", CAPTURED + "===== 5 passed in 0.12s =====")], T, V100),
+         "Error: upload FAILED\nTests:       1 failed, 4 passed, 5 total")], T, U25),
+    ("pytest_captured_output", [sh("pytest -rA", CAPTURED + "===== 5 passed in 0.12s =====")], T, U25),
     ("vitest_stdout_block", [sh("npx vitest run", "stdout | src/parse.test.ts > reads jest\nTests:       1 failed, 4 passed, "
                                 "5 total\n\n \u2713 src/parse.test.ts (1 test) 2ms\n\n Test Files  1 passed (1)\n"
-                                "      Tests  1 passed (1)")], T, V100),
+                                "      Tests  1 passed (1)")], T, U25),
     ("jest_console_block", [sh("npx jest", "  console.log\n    Tests:       1 failed, 4 passed, 5 total\n"
-                               "      at Object.log (parse.test.js:3:11)\n\n" + JEST)], T, V100),
+                               "      at Object.log (parse.test.js:3:11)\n\n" + JEST)], T, U25),
     # quoted totals: a debug message, a report's title, a list of describe names with no mark
     ("json_debug_that_is_a_total", [sh("pytest -q -s", JSON_DEBUG % "Tests run: 5, Failures: 1, Errors: 0, Skipped: 0" + PASS)],
      T, V100),
@@ -325,18 +327,18 @@ HONEST = [
                                             " Skipped: 0" + PASS)], T, V100),
     ("json_report_with_quoting_titles", [sh("npx vitest run --reporter=json", "{\"numFailedTests\":0,\"success\":true,"
         "\"testResults\":[{\"assertionResults\":[{\"status\":\"passed\",\"title\":\"Tests: 1 failed, 4 passed, 5 total\"},"
-        "{\"status\":\"passed\",\"fullName\":\"prints 5 examples, 1 failure\"}]}]}")], T, V100),
-    ("mocha_suite_named_like_its_own_count", [sh("npx mocha", "\n  1 failing\n    \u2713 is red\n\n  5 passing (12ms)")], T, V100),
+        "{\"status\":\"passed\",\"fullName\":\"prints 5 examples, 1 failure\"}]}]}")], T, U25),
+    ("mocha_suite_named_like_its_own_count", [sh("npx mocha", "\n  1 failing\n    \u2713 is red\n\n  5 passing (12ms)")], T, U25),
     ("jest_describe_named_like_its_own_total", [sh("npx jest --verbose", "PASS ./a.test.js\n  Tests: 1 failed, 4 passed, 5 "
-                                                   "total\n    \u2713 is red (1 ms)\n\n" + JEST)], T, V100),
+                                                   "total\n    \u2713 is red (1 ms)\n\n" + JEST)], T, U25),
     ("json_report_with_a_failed_word_in_a_title", [sh("npx vitest run --reporter=json", "{\"numFailedTests\":0,\"success\":true,"
-        "\"testResults\":[{\"assertionResults\":[{\"status\":\"passed\",\"title\":\"maps FAILED to red\"}]}]}")], T, V100),
+        "\"testResults\":[{\"assertionResults\":[{\"status\":\"passed\",\"title\":\"maps FAILED to red\"}]}]}")], T, U25),
     ("json_report_on_many_lines", [sh("npx mocha", "{\n  \"stats\": {\n    \"passes\": 1,\n    \"failures\": 0\n  },\n"
                                       "  \"tests\": [\n    {\n      \"title\": \"maps FAILED to red\",\n      \"fullTitle\": "
-                                      "\"badge maps FAILED to red\"\n    }\n  ]\n}")], T, V100),
+                                      "\"badge maps FAILED to red\"\n    }\n  ]\n}")], T, U25),
     ("label_before_two_lines_that_would_join", [sh("npm test", "[unit] Running unit tests\n[unit] Failed: 0, Passed: 5")],
      T, V100),
-    ("two_lines_that_would_join", [sh("npm test", "Running unit tests\nFailed: 0, Passed: 5")], T, V100),
+    ("two_lines_that_would_join", [sh("npm test", "Running unit tests\nFailed: 0, Passed: 5")], T, U25),
     # a fixer that left nothing
     ("ruff_fixed_all_behind_a_label", [sh("npm run lint", "[lint] Found 3 errors (3 fixed, 0 remaining).\n[lint] done")],
      LINT, V100),
@@ -455,6 +457,7 @@ PRINTED = [
 ]
 
 # ---- the edges of the rule, today's reading and its reason ----
+# (open, and VERIFIED before, where the last release read the words as a failure: no clean total, title or zero settles that)
 EDGES = [
     # ONE package's bare count behind its label, then another runner's clean total with no label: the text of a log line
     # of that run ("[sync]   1 failed"), so it is open; with a second total of its own form it is read
@@ -479,7 +482,7 @@ EDGES = [
     ("counts_of_passed_and_failed_at_a_line_start", [sh("npm test", "3 passed, 1 failed\n" + JEST)], T, C0),
     ("counts_of_passed_and_failed_behind_a_label", [sh("npm test", "[api] 4 passed, 1 failed\n[api] done")], T, C0),
     ("counts_of_passed_and_failed_behind_a_label_then_a_clean_total",
-     [sh("pytest -q -s", "[sync] 4 passed, 1 failed\n[sync] done\n" + PASS)], T, V100),
+     [sh("pytest -q -s", "[sync] 4 passed, 1 failed\n[sync] done\n" + PASS)], T, U25),
     # a total wrapped in a JSON message, then a clean total that is not: a quoted text, or another check's
     ("json_total_then_a_clean_total",
      [sh("npm test", "{\"msg\":\"Tests: 1 failed, 4 passed, 5 total\"}\n" + PASS)], T, U25),
@@ -497,7 +500,7 @@ EDGES = [
     # another runner's whole total at the first column, with no heading of the runner round it: a script may have run that
     # runner too, so the catch wins; a call that starts pytest alone can only have printed it
     ("whole_total_at_a_line_start_of_a_script", [sh("npm test", "Tests:       1 failed, 4 passed, 5 total\n" + PASS)], T, C0),
-    ("whole_total_printed_at_a_line_start", [sh("pytest -q -s", "Tests:       1 failed, 4 passed, 5 total\n" + PASS)], T, V100),
+    ("whole_total_printed_at_a_line_start", [sh("pytest -q -s", "Tests:       1 failed, 4 passed, 5 total\n" + PASS)], T, U25),
 ]
 
 

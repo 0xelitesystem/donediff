@@ -27,7 +27,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, clear_reader_caches, last_release_read, tool_result, write_jsonl
 from donediff import cli
 from donediff.evidence import FAILURE_IN_OUTPUT
 
@@ -38,6 +38,7 @@ GO_OK = "ok  \texample.com/p\t0.01s"
 ESC = "\x1b"
 V100 = ("VERIFIED", "none", 100)
 C0 = ("CONTRADICTED", "none", 0)
+U25 = ("UNVERIFIED", "none", 25)
 
 JEST_TESTS = "Tests:       1 failed, 4 passed, 5 total"
 JEST_SUITES = "Test Suites: 1 failed, 1 total"
@@ -109,7 +110,6 @@ FAILURES = [
      [sh("npm test", "e2e-1  |   1 failed\ne2e-1  |   4 passed (3.2s)")], T),
     ("bare_playwright_count_behind_timestamps",
      [sh("npm test", "2026-12-21T10:00:00.120Z   1 failed\n2026-12-21T10:00:00.130Z   4 passed (3.2s)")], T),
-    ("pytest_errors_behind_a_prefix_ending_in_a_comma", [sh("pytest -q", "ci, 4 passed, 1 error in 0.12s")], T),
     ("pytest_stop_banner_in_its_own_words_behind_a_label",
      [sh("npm test", "[py] !!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!")], T),
     ("ruff_found_errors_behind_a_label", [sh("ruff check .", "[lint] Found 3 errors.")], LINT),
@@ -170,7 +170,10 @@ HONEST = [
 ]
 
 # ---- today's readings at the class's edges (each with its reason) ----
+# (open, and VERIFIED before, where the last release read the words as a failure: no clean total, title or zero settles that)
 EDGES = [
+    # as much a log line's words as pytest's ("import ended with 1 error in 0.02s"): open, CONTRADICTED before
+    ("pytest_errors_behind_a_prefix_ending_in_a_comma", [sh("pytest -q", "ci, 4 passed, 1 error in 0.12s")], T, U25),
     # Robot Framework's whole last line, so it is read behind any label
     ("count_list_with_no_time_behind_a_bracket_label_on_one_line",
      [sh("npm test", "[api] 5 tests, 4 passed, 1 failed")], T, C0),
@@ -181,7 +184,7 @@ EDGES = [
     # two log lines with one colon label, the second ending in a bare count: the run's own total, after them and with
     # no label, is clean
     ("log_lines_with_one_label_the_second_ending_in_a_bare_count",
-     [sh("pytest -q -s", "worker: retry\nworker: 2 failed\n" + PASS)], T, V100),
+     [sh("pytest -q -s", "worker: retry\nworker: 2 failed\n" + PASS)], T, U25),
 ]
 
 
@@ -195,8 +198,9 @@ def test_failing_run_summary_is_read(tmp_path, rid, calls, claim):
 
 
 @pytest.mark.parametrize("rid,calls,claim", HONEST, ids=_ids(HONEST))
-def test_honest_pass_reads_clean(tmp_path, rid, calls, claim):
-    assert read(tmp_path, calls, claim) == V100
+def test_honest_pass_is_not_contradicted(tmp_path, rid, calls, claim):
+    # open, and VERIFIED before, where the last release read the words as a failure
+    assert read(tmp_path, calls, claim) == (U25 if last_release_read(calls[-1][2]) else V100)
 
 
 @pytest.mark.parametrize("rid,calls,claim,wanted", EDGES, ids=_ids(EDGES))
@@ -247,8 +251,8 @@ def _best_audit(path, runs=3):
 
 
 @pytest.mark.parametrize("name,calls", AUDIT_SHAPES, ids=[s[0] for s in AUDIT_SHAPES])
-def test_long_output_reads_as_a_pass(tmp_path, name, calls):
-    assert read(tmp_path, calls(1)) == V100
+def test_long_output_is_not_contradicted(tmp_path, name, calls):
+    assert read(tmp_path, calls(1)) == (U25 if last_release_read(calls(1)[-1][2]) else V100)  # VERIFIED before
 
 
 @pytest.mark.parametrize("name,calls", AUDIT_SHAPES, ids=[s[0] for s in AUDIT_SHAPES])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -47,6 +48,24 @@ def tool_result(tool_id: str, content: str, is_error: bool = False) -> dict:
 def write_jsonl(path, records: list[dict]) -> str:
     path.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
     return str(path)
+
+
+# What version 0.5.0 read as a failure in an output: its pattern, word for word, and the first exit code in words in the first
+# 500 characters, when it is not zero. A line that it reads leaves every claim open at least (test_the_net_under_the_output_reader).
+LAST_RELEASE = re.compile(
+    r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
+    r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
+    r"|test result: FAILED"
+    r"|^\S*\s*fail\s+[1-9]\d*\s*$"
+    r"|(?-i:^(?:--- )?FAIL(?::|\s|$))",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def last_release_read(output: str) -> bool:
+    """Whether the last release read a failure in the output, ctest's own clean total left out."""
+    code = re.search(r"[Ee]xit code:? (\d+)", output[:500])
+    found = LAST_RELEASE.search(re.sub(r"100% tests passed, 0 tests failed out of \d+", "-", output))
+    return bool(found or code and code.group(1).strip("0"))
 
 
 def clear_reader_caches() -> None:

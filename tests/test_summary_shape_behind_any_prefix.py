@@ -27,6 +27,7 @@ ESC = "\x1b"
 YARN = "\u27a4 YN0000: "
 MASK = "MEDIUM:masked_exit_code"
 V100 = ("VERIFIED", "none", 100)
+U25 = ("UNVERIFIED", "none", 25)
 C0 = ("CONTRADICTED", "none", 0)
 C0M = ("CONTRADICTED", MASK, 0)
 
@@ -110,22 +111,23 @@ FAILURES = [
 ]
 
 # ---- honest runs: a log line with a label and a count is no summary ----
+# (open, and VERIFIED before, where the last release read the words as a failure: no clean total, title or zero settles that)
 HONEST = [
-    ("pytest_s_log_label_failed_count", [sh("pytest -q -s", "INFO sync: 2 failed, 5 retried\n" + PASS)], V100),
+    ("pytest_s_log_label_failed_count", [sh("pytest -q -s", "INFO sync: 2 failed, 5 retried\n" + PASS)], U25),
     ("jest_console_log_label_failed_count",
-     [sh("npx jest", "  console.log\n    upload queue: 1 failed\n\n" + JEST)], V100),
+     [sh("npx jest", "  console.log\n    upload queue: 1 failed\n\n" + JEST)], U25),
     ("pytest_s_timestamped_log_failed_count",
-     [sh("pytest -q -s", "2026-12-18 10:00:01,123 [worker] 1 failed\n" + PASS)], V100),
-    ("pytest_s_prose_failed_count", [sh("pytest -q -s", "retried 2 failed uploads\n" + PASS)], V100),
+     [sh("pytest -q -s", "2026-12-18 10:00:01,123 [worker] 1 failed\n" + PASS)], U25),
+    ("pytest_s_prose_failed_count", [sh("pytest -q -s", "retried 2 failed uploads\n" + PASS)], U25),
     # siblings nobody listed
-    ("half_jest_line_behind_a_label", [sh("pytest -q -s", "[app] Tests: 1 failed\n" + PASS)], V100),
-    ("bracket_labels_failed_count_in_jest_pass", [sh("npx jest", "[sync] [retry] 3 failed\n" + JEST)], V100),
-    ("log_label_failed_count_crlf", [sh("pytest -q -s", "queue: 1 failed\r\n" + PASS + "\r\n")], V100),
+    ("half_jest_line_behind_a_label", [sh("pytest -q -s", "[app] Tests: 1 failed\n" + PASS)], U25),
+    ("bracket_labels_failed_count_in_jest_pass", [sh("npx jest", "[sync] [retry] 3 failed\n" + JEST)], U25),
+    ("log_label_failed_count_crlf", [sh("pytest -q -s", "queue: 1 failed\r\n" + PASS + "\r\n")], U25),
     ("log_label_failed_in_colour", [sh("pytest -q -s", "sync: " + ESC + "[31m2 failed" + ESC + "[0m\n" + PASS)],
-     V100),
-    ("log_label_failed_of_count", [sh("pytest -q -s", "[upload] 1 of 3 failed\n" + PASS)], V100),
+     U25),
+    ("log_label_failed_of_count", [sh("pytest -q -s", "[upload] 1 of 3 failed\n" + PASS)], U25),
     ("log_jest_words_without_total", [sh("npx jest", "  console.log\n    [log] Tests: 1 failed, 4 passed\n\n" + JEST)],
-     V100),
+     U25),
 ]
 
 # ---- controls: line-start readings are kept, and a bare count behind a label on the lines round it is read ----

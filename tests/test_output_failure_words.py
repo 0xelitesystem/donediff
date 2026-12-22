@@ -58,6 +58,7 @@ def read(tmp_path, calls, claim=T):
 
 
 # ---- honest passing runs whose tested code prints error words: VERIFIED (92 with the cut signal) ----
+# (an exit code in words that is not zero is open, VERIFIED before: the last release took it for the run's own)
 HONEST = [
     ("jest_console_error_count",
      [sh("npx jest", "  console.error\n    retry: gave up after 3 errors\n\n" + JEST)], T, V100),
@@ -135,7 +136,7 @@ HONEST = [
      [sh("npx mocha", "  api\n    \u2713 retries after 2 errors\n\n  1 passing (12ms)")], T, V100),
     ("ctest_0_tests_failed", [sh("ctest", CTEST_OK)], T, V100),
     ("pytest_s_prints_exit_code",
-     [sh("pytest -q -s", "child finished, Exit code: 2 (expected)\n.....\n" + PASS)], T, V100),
+     [sh("pytest -q -s", "child finished, Exit code: 2 (expected)\n.....\n" + PASS)], T, U25),
 ]
 
 # The same words behind other claims: a commit subject, a build's echoed compiler line, a command's report.

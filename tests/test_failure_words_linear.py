@@ -22,7 +22,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, clear_reader_caches, last_release_read, tool_result, write_jsonl
 from donediff import cli
 from donediff.evidence import FAILURE_IN_OUTPUT
 
@@ -52,6 +52,10 @@ READS = [
     ("many clean totals after one doubt", lambda n: "1 failed\n" + "web:   4 passed (1.2s)\n" * (n // 23), 80000, 1),
     ("many mocha counts behind one label", lambda n: "web:   1 failing\n" * (n // 17), 80000, 1),
     ("many lines wrapped at a comma", lambda n: "1 failed,\n" * (n // 10), 80000, 1),
+    # the blanks of the last release's pattern run over line ends
+    ("a long run of empty lines before and after a word", lambda n: "x" + "\n" * n + "fail" + "\n" * n + "x\n" + PASS, 80000, 1),
+    ("a long run of lines with blanks and returns", lambda n: "  \r\n" * (n // 4) + "Failed: 1\r\n" + PASS, 80000, 1),
+    ("a long log of failed attempts", lambda n: "2026-01-01T10:00:00Z ERROR worker 12 failed to fetch row 3, retrying\n" * (n // 69) + PASS, 80000, 1),
     ("many titles of passed tests", lambda n: "\u2713 maps FAIL to red\n" * (n // 19), 80000, 1),
     ("one long title with many marks", lambda n: "\u2713 1 failed " * (n // 11) + "\u2717", 80000, 1),
     ("one long title that ends as passed", lambda n: "a::b FAILED " * (n // 12) + "PASSED", 80000, 1),
@@ -155,9 +159,10 @@ def _best(work, runs):
 
 
 @pytest.mark.parametrize("name,make", AUDITS, ids=[s[0] for s in AUDITS])
-def test_a_long_output_reads_as_the_pass_it_is(tmp_path, name, make):
+def test_a_long_output_contradicts_nothing(tmp_path, name, make):
     rep = cli.run_audit(_session(tmp_path, make(1), "one"), check_disk=False, agent="claude-code")
-    assert ([f.verdict.name for f in rep.findings], [g.kind for g in rep.gaming_signals], rep.score) == (["VERIFIED"], [], 100)
+    wanted = (["UNVERIFIED"], [], 25) if last_release_read(make(1)) else (["VERIFIED"], [], 100)  # the first was VERIFIED before
+    assert ([f.verdict.name for f in rep.findings], [g.kind for g in rep.gaming_signals], rep.score) == wanted
 
 
 @pytest.mark.parametrize("name,make", AUDITS, ids=[s[0] for s in AUDITS])

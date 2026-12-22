@@ -1,28 +1,27 @@
-"""The net under the output reader: a line that the last release read as a failure is never dropped without a word.
+"""The net under the output reader: a line that the last release read as a failure always leaves the claim open.
 
 The last release searched an output for one short pattern (a count of failures that is not zero, FAILED, "tests failed",
 "build failed", a FAIL line) and took any hit for the run's own failure. The rules since then tell a test's title, a log
 line or a quoted total from the check's own word. Each of them could also drop a real failure in a dress of its own: a name
 that ends in a zero, a count inside a sentence, a check mark before a list of counts, a second runner's clean total after
-it. So under all of them stands that old pattern. Where a program that is no known runner can have printed the line, no
-clean total settles it: the claim reads UNVERIFIED at least, with a reason that shows the line. Two things take a line out:
-- the count itself says that none failed ("PASSED: 5, FAILED: 0", "No tests failed"), read by one strict rule;
-- only known runners ran (`npx jest`, or npm shows that its script is `jest`): then a failure of theirs is in their totals.
-The net alone never contradicts a claim, and a line it does not hold reads as before: a run that the last release verified
-is not accused for a total that some other tool prints.
+it, a step that a known runner started. So under all of them stands that old pattern, in every call and for every kind of
+claim: nothing settles a line that it reads, and the claim reads UNVERIFIED at best, with a reason that shows the line.
+What the rules know of a line and of who printed it decides one thing only: whether the line contradicts the claim.
+A line that the net does not hold reads as before: a run that the last release verified is not accused for a total that
+some other tool prints.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
 from __future__ import annotations
 
 import itertools
-import re
+import random
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import LAST_RELEASE, assistant_text, assistant_tool, tool_result, write_jsonl
 from donediff import cli
-from donediff.evidence import FAILURE_IN_OUTPUT, _suspect, failure_hints
+from donediff.evidence import CHECK_TYPES, FAILURE_IN_OUTPUT, failure_hints
 from donediff.models import ClaimType
 
 T, LINT, TYPES, BUILD = "All tests pass.", "Lint passes.", "The type check passes.", "The build passes."
@@ -31,15 +30,6 @@ JEST_TOTAL = "Tests:       5 passed, 5 total"
 JEST = "PASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\n" + JEST_TOTAL
 V100, C0, U25 = ("VERIFIED", "none", 100), ("CONTRADICTED", "none", 0), ("UNVERIFIED", "none", 25)
 OK, DONE, CROSS, INFO, TICK = "\u2713", "\u2705", "\u2716", "\u2139", "\u2714"
-
-# The pattern of version 0.5.0, word for word.
-LAST_RELEASE = re.compile(
-    r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
-    r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
-    r"|test result: FAILED"
-    r"|^\S*\s*fail\s+[1-9]\d*\s*$"
-    r"|(?-i:^(?:--- )?FAIL(?::|\s|$))",
-    re.IGNORECASE | re.MULTILINE)
 
 
 def npm(script, name="test"):
@@ -145,33 +135,53 @@ def test_a_failure_in_another_dress_is_no_pass(tmp_path, rid, command, output, c
     assert read(tmp_path, command, output, claim) == wanted
 
 
-# ---- 2. everything the old pattern reads, built from parts: outside known runners it leaves the claim open at least ----
+# ---- 2. the property: everything the old pattern reads, built from parts, leaves every claim open, in every kind of call ----
 LEADS = ["", "  ", f"{OK} ", f"{CROSS} ", "[ci] ", "unit: ", "> ", "$ ", "ok 3 - ", "ok 4 ", "PASS ", "# ", "- ", "the checkout suite ", "divide by zero ",
          "factorial of 0 ", "5 passed, ", "PASSED 5 ", "{\"title\":\"", "{\"msg\":\"", "a.py::t[x] ", "=== RUN ", "10:00:01 ", "[main 1a2b3c4] ", "| ",
          "[warn]   "]
 WORDS = ["FAILED", "3 failed", "1 failure", "2 failures", "12 failing", "tests failed", "3 tests failed", "Test failed", "build failed", "BUILD FAILED",
-         "FAILED: 2", "FAILED (0/5)", "FAILED 0.3s", "FAIL: login", "FAIL login", "fail 2"]
+         "FAILED: 2", "FAILED (0/5)", "FAILED 0.3s", "FAIL: login", "FAIL login", "fail 2", "test result: failed", "Test result: Failed", "TEST RESULT: FAILED",
+         "0/5 FAILED", "0 FAILED", "FAILED: 0", "FAILED - timed out"]
 TAILS = ["", " login", ": login", " on shard 2", ", see the log above", " ... ok", " PASSED", " in 1.2s", " because the server was down", " (expected)",
          "\"}", " - 0 left", ", 0 errors", " 0 skipped", "; then 5 passed", " |"]
-SCRIPTS = [("npm test", ""), ("npm test", NODE), ("yarn test", "yarn run v1.22.19\n$ node scripts/test.js\n"), ("./gradlew test", ""),
-           ("node smoke.js", "")]
+LINES = [line for parts in itertools.product(LEADS, WORDS, TAILS) if LAST_RELEASE.search(line := "".join(parts))]
+FORMS = [lambda line: line, lambda line: f"{line}\n{PASS}", lambda line: f"{JEST}\n{line}\ndone"]  # alone, before a clean total, after one
+FIXED = "Fixed the bug in the date parser."
+SCRIPTS = [  # a name, the call, what stands before the line, a claim that the call can back
+    ("npm_with_no_script_line", "npm test", "", T), ("a_script_of_the_project", "npm test", NODE, FIXED), ("npm_shows_jest", "npm test", npm("jest"), T),
+    ("yarn_1", "yarn test", "yarn run v1.22.19\n$ node scripts/test.js\n", T), ("yarn_4", "yarn test", "$ jest --ci\n", T),
+    ("nx", "npx nx test api", "\n> nx run api:test\n\n> jest\n\n", T), ("a_wrapper_named_like_a_runner", "npm test", npm("node scripts/jest.js"), T),
+    ("an_echo_of_another_program", "npx jest && echo \"e2e $(node e2e/run.js)\"", "", T), ("jest", "npx jest", "", "5 of 5 tests pass."), ("pytest", "pytest -q -s", "", FIXED),
+    ("node", "node --test", "", T), ("cargo", "cargo test", "running 5 tests\n", T), ("go", "go test ./...", "", T), ("dotnet", "dotnet test", "", T), ("mix", "mix test", "", T),
+    ("playwright", "npx playwright test", "", T), ("gradle", "./gradlew test", "> Task :test\n", T), ("maven", "mvn test", "", T), ("ctest", "ctest", "", T),
+    ("a_build", "npm run build", "", BUILD), ("a_lint", "npx eslint .", "", LINT), ("a_type_check", "npx tsc --noEmit", "", TYPES),
+    ("a_push", "git push 2>&1 | tail -20", "", "Pushed to main."), ("a_commit", "git commit -am \"Fix the parser\"", "", "Committed the changes."),
+    ("a_commits_id", "git commit -am \"Fix the parser\"", "[main 1a2b3c4] Fix the parser\n", "Committed as 1a2b3c4."), ("a_deploy", "npx vercel deploy --prod", "", "Deployed to production."),
+    ("an_install", "npm install", "", "`npm install` ran successfully."), ("a_command_that_is_no_check", "node smoke.js", "", "`node smoke.js` ran successfully."),
+    ("a_written_file", "python tools/export.py --output report.csv", "", "Report saved to report.csv."),
+]
 
 
-@pytest.mark.parametrize("command,head", SCRIPTS, ids=["not_shown", "a_script_of_the_project", "yarn", "gradle", "a_command_that_is_no_check"])
-def test_what_the_last_release_read_leaves_the_claim_open(command, head):
-    checked, dropped = 0, []
-    for lead in LEADS:
-        for word in WORDS:
-            for tail in TAILS:
-                line = lead + word + tail
-                for output in (line, f"{line}\n{PASS}", f"{JEST}\n{line}\ndone"):
-                    if not LAST_RELEASE.search(output):
-                        continue
-                    checked += 1
-                    failed, doubts = failure_hints(head + output, command)
-                    if not failed and ClaimType.TESTS_PASS not in doubts:
-                        dropped.append(output)
-    assert checked > 10000 and dropped == []
+@pytest.mark.parametrize("number,command,head", [(n, *row[1:3]) for n, row in enumerate(SCRIPTS)], ids=_ids(SCRIPTS))
+def test_what_the_last_release_read_leaves_every_claim_open(number, command, head):
+    # a third of the lines per call (every lead, word and tail in every call, every line in ten of them), in all three forms
+    dropped = []
+    for n, line in enumerate(LINES[number % 3::3]):
+        output = head + FORMS[(n + number) % 3](line)
+        failed, doubts = failure_hints(output, command)
+        if not failed and not CHECK_TYPES <= doubts.keys():
+            dropped.append(output)
+    assert len(LINES) > 7000 and dropped == []
+
+
+@pytest.mark.parametrize("command,head,claim", [row[1:] for row in SCRIPTS], ids=_ids(SCRIPTS))
+def test_no_kind_of_claim_is_verified_over_such_a_line(tmp_path, command, head, claim):
+    # the same through a whole audit, for sixty of the lines and every kind of claim
+    edit = [assistant_tool("t0", "Edit", {"file_path": "/p/app/a.py", "old_string": "a", "new_string": "b"}), tool_result("t0", "The file has been updated.")]
+    for n, line in enumerate(random.Random(command + claim).sample(LINES, 60)):
+        recs = (edit if claim == FIXED else []) + [assistant_tool("t1", "Bash", {"command": command}), tool_result("t1", head + FORMS[n % 3](line)), assistant_text(claim)]
+        rep = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", recs)), check_disk=False, agent="claude-code")
+        assert [f.verdict.name for f in rep.findings] in (["UNVERIFIED"], ["CONTRADICTED"]), line
 
 
 @pytest.mark.parametrize("above,line", [("Passed: 4", "Failed: 1"), ("passed 4", "failures 1"), ("Passed: 4\n\n", "  Failed: 1 (20%)"), ("ran 5 tests", "failed: 1"),
@@ -191,25 +201,26 @@ def test_no_words_over_a_line_end_are_dropped():
     assert len(read_before) > 1000 and dropped == []
 
 
-def test_the_first_look_lets_every_such_line_through():
-    lines = [lead + word + tail for lead in LEADS for word in WORDS for tail in TAILS]
-    assert [line for line in lines if LAST_RELEASE.search(line) and not _suspect(line)] == []
-
-
-# ---- 3. the count itself says that none failed: one strict rule ----
+# ---- 3. a count that says none failed: the last release read its words too, so it leaves the claim open, and it never contradicts it ----
+# (these rows read VERIFIED before: which counts are harmless was one more list of cases, and it had holes of its own)
 NONE_FAILED = ["PASSED: 5, FAILED: 0", "5 PASSED, 0 FAILED", "PASSED: 5\nFAILED: 0", "PASS: 5\nFAIL: 0", "Tests passed: 5\nTests failed: 0", "0 of 5 FAILED",
                "0 TESTS FAILED", "No tests failed.", "none of the tests failed", "FAILED: none", "FAILED = 0", "FAILED (0)", "| FAILED | 0 |",
                "PASSED ........ 5\nFAILED ........ 0", "TOTAL 5 PASSED 5 FAILED 0", "Tests: 5\nPassed: 5\nFailed: 0", "Total: 6\nPassed: 5\nSkipped: 1\nFAILED: 0",
                "Duration: 142 ms\nPassed:   5\nFailed:   0", "5 tests PASSED\n0 tests FAILED\nNo tests FAILED\nnone FAILED", "PASSED: 5\nFAILED: 0\nErrors: 0",
-               "100% tests passed, 0 tests failed out of 5", "PASS -> 5\nFAIL -> 0", "[ci] PASSED: 5\n[ci] FAILED: 0", "Results: 5 PASSED, 0 FAILED (1.2s)",
+               "PASS -> 5\nFAIL -> 0", "[ci] PASSED: 5\n[ci] FAILED: 0", "Results: 5 PASSED, 0 FAILED (1.2s)",
                "5 PASSED (1.2s), 0 FAILED (0.0s)", "- PASSED: 5\n- FAILED: 0"]
 
 
 @pytest.mark.parametrize("text", NONE_FAILED)
-def test_a_count_of_no_failure_is_none(tmp_path, text):
+def test_a_count_of_no_failure_contradicts_nothing(tmp_path, text):
     assert LAST_RELEASE.search(text)
-    assert read(tmp_path, "npm test", text) == V100
-    assert read(tmp_path, "npm test", NODE + text + "\n" + PASS) == V100
+    assert read(tmp_path, "npm test", text) == U25
+    assert read(tmp_path, "npm test", NODE + text + "\n" + PASS) == U25
+
+
+def test_ctests_own_clean_total_is_left_out(tmp_path):
+    assert read(tmp_path, "npm test", "100% tests passed, 0 tests failed out of 5") == V100
+    assert read(tmp_path, "npm test", NODE + "100% tests passed, 0 tests failed out of 5\n" + PASS) == V100
 
 
 # ---- 4. honest runs that a rule accused: the last release verified them, and so they read again ----
@@ -233,8 +244,8 @@ HONEST = [
     ("a_lint_and_the_tests_in_one_call", "npx eslint . ; npx jest", f"{CROSS} 1 problem (1 error, 0 warnings)\n\n{JEST}\n", U25),
     ("the_same_by_npm", "npm run lint ; npm test", f"{CROSS} 1 problem (1 error, 0 warnings)\n\n{JEST}\n", U25),
     ("a_type_check_and_the_tests_in_one_call", "npx tsc --noEmit ; npx jest", f"Found 1 error in src/a.ts:3\n\n{JEST}\n", U25),
-    # nobody shows which script ran, so another check's total leaves the claim open, and accuses nobody
-    ("a_linters_total_in_a_script_that_is_not_shown", "npm test", f"{CROSS} 2 problems (1 error, 1 warning)\n\n{JEST}\n", U25),
+    # nobody shows which script ran, but a linter's total says nothing of the tests, and theirs is clean (open before)
+    ("a_linters_total_in_a_script_that_is_not_shown", "npm test", f"{CROSS} 2 problems (1 error, 1 warning)\n\n{JEST}\n", V100),
     # one error of a compiler and no last line of it: the tests of a tool that reads such errors
     ("cargo_and_a_compilers_error", "cargo test", CARGO, V100),
     ("control_the_compilers_own_end", "cargo test", "error[E0308]: mismatched types\nerror: could not compile `app` (lib test) due to 1 previous error\n", C0),
@@ -255,16 +266,16 @@ def test_the_lints_own_failure_beside_passing_tests_is_the_lints():
     assert failed or set(doubts) == {ClaimType.LINT_OK, ClaimType.TESTS_PASS}
 
 
-# ---- 5. only known runners ran: their own totals speak, and what the tests print does not ----
+# ---- 5. only a known runner ran: the tests may have printed such a line, or a step that the runner started; it contradicts nothing ----
+# (these rows read VERIFIED before: a clean total of a known runner says nothing of what its hooks and steps print beside it)
 KNOWN = [("pytest -q -s", ""), ("npm test", npm("pytest -q -s"))]
 
 
 @pytest.mark.parametrize("line", ["unit: FAILED", "The upload FAILED because the disk was full", "retries 2 failed requests", "2 tests failed in the fixture, as wanted",
                                   "divide by zero FAILED", "{\"title\":\"Tests FAILED\"}", f"{OK} lint clean, unit FAILED"])
-def test_in_a_known_runners_output_the_same_words_are_a_print(tmp_path, line):
-    for command, head in KNOWN:
-        assert read(tmp_path, command, f"{head}{line}\n{PASS}") == V100
-    assert read(tmp_path, "npm test", f"{NODE}{line}\n{PASS}") == U25
+def test_in_a_known_runners_output_the_same_words_are_open_too(tmp_path, line):
+    for command, head in KNOWN + [("npm test", NODE)]:
+        assert read(tmp_path, command, f"{head}{line}\n{PASS}") == U25
 
 
 # ---- 6. words that the last release did not read are no failure here either: passing runs print them as well ----
@@ -317,9 +328,9 @@ def test_a_claim_that_is_no_check(tmp_path, rid, command, output, claim, wanted)
     assert read(tmp_path, command, output, claim) == wanted
 
 
-def test_after_two_runners_a_late_line_is_open(tmp_path):
-    # with one runner nothing can fail after its clean total; with two the second one may have stopped before its own
-    assert read(tmp_path, "npx jest", f"{JEST}\nupload: FAILED") == V100
+def test_a_late_line_after_one_runner_and_after_two(tmp_path):
+    # after one runner's clean total the tested code or a last step printed it; with two the second runner may have stopped before its own
+    assert read(tmp_path, "npx jest", f"{JEST}\nupload: FAILED") == U25  # VERIFIED before
     assert read(tmp_path, "npx jest && npx playwright test", f"{JEST}\nupload: FAILED") == C0
 
 
