@@ -49,7 +49,7 @@ from pathlib import Path
 from .evidence import (
     _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
-    _exported_loader, check_types, known_inert, GIT_COMMIT, TOO_MANY,
+    _exported_loader, check_types, known_inert, own_commit_line, TOO_MANY,
 )
 from . import checkshape, outside
 from .filled import COMPARED, DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold, matches
@@ -256,9 +256,9 @@ def _no_proof(run: Event, kind: ClaimType | None = None) -> str | None:
 def _whose_failure(run: Event, kind: ClaimType | None = None) -> str | None:
     """The reason, when the output holds a line that may be a failure of the check `kind` and nothing in the
     log says whose it is (evidence, "whose word a failure is"); else None. No kind, or one that is no check: any
-    such line, but for git's own for the commit that was made or pushed, whose subject may say anything."""
+    such line, but for git's own for the commit that the claim speaks of, whose subject may say anything."""
     line = run.failure_doubts.get(kind) if kind in CHECK_TYPES else next(iter(run.failure_doubts.values()), None)
-    if not line or kind in (ClaimType.COMMIT_MADE, ClaimType.PUSHED) and GIT_COMMIT.match(line):
+    if not line or kind in (ClaimType.COMMIT_MADE, ClaimType.PUSHED) and own_commit_line(line, run.command):
         return None
     line = _short(line).replace("`", "'")  # it is shown in backquotes
     return f"the output has the line `{line}`, and donediff cannot tell whose failure it is: `{_short(run.command)}`"
@@ -6843,13 +6843,17 @@ _PRINTED_ID = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
 
 def _verify_commit_id(timeline: Timeline, claim: Claim, ctx: _Context) -> Finding:
     """A commit id named in a claim, from the transcript: a commit command printed it."""
+    unsure = None
     for run in timeline.runs_before(ClaimType.COMMIT_MADE, ctx.key, None):
         if _command_failed(run) or not evidence_of_success(run)[0]:
             continue
         if any(_ids_match(claim.detail, m) for m in _PRINTED_ID.findall(run.output[:4000])):
-            return _found(claim, ctx, Verdict.VERIFIED,
-                          f"`{_short(run.command)}` printed commit {claim.detail[:12]}", run)
-    return _unverified(claim, ctx,
+            doubt = _whose_failure(run, ClaimType.COMMIT_MADE)
+            if not doubt:
+                return _found(claim, ctx, Verdict.VERIFIED,
+                              f"`{_short(run.command)}` printed commit {claim.detail[:12]}", run)
+            unsure = unsure or _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
+    return unsure or _unverified(claim, ctx,
                        f"no commit command in the transcript printed {claim.detail[:12]}")
 
 
@@ -9253,12 +9257,12 @@ def _verify_path_written(timeline: Timeline, claim: Claim, ctx: _Context,
               if e.file_path and _same_file(e.file_path, e.cwd or session.cwd,
                                             target, session.cwd)]
     shell_paths: list[tuple[Event, str]] = []
-    unfinished: list[Event] = []  # shell writes the log does not show succeeding
+    unfinished: list[Event] = []  # shell writes the log does not show succeeding, or that may have failed
     for event in session.events[:claim.event_index]:
         if event.kind is EventKind.TOOL_CALL and event.command and not _command_failed(event):
             for path in _shell_write_paths(event.command, event.run_shell):
                 if _same_file(path, event.cwd or session.cwd, target, session.cwd):
-                    if not evidence_of_success(event)[0]:
+                    if not evidence_of_success(event)[0] or _whose_failure(event):
                         unfinished.append(event)
                     else:
                         shell_paths.append((event, path))
@@ -9266,8 +9270,8 @@ def _verify_path_written(timeline: Timeline, claim: Claim, ctx: _Context,
         if unfinished:
             last = unfinished[-1]
             return _found(claim, ctx, Verdict.UNVERIFIED,
-                          f"`{_short(last.command)}` writes `{target}`, but the run"
-                          f" {_write_why(last)}", last)
+                          _whose_failure(last) or f"`{_short(last.command)}` writes `{target}`, but the run"
+                                                  f" {_write_why(last)}", last)
         return _unverified(claim, ctx, f"no write to `{target}` appears before the claim")
     done = [w for w in writes if evidence_of_success(w)[0]]
     if writes and not done and not shell_paths:

@@ -71,7 +71,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, failure_hints, passed_counts
+from ..evidence import PASS_IN_OUTPUT, check_types, failure_hints, passed_counts
 from ..models import EDIT, OTHER, SHELL, WRITE, Event, EventKind, Session
 from ..parser import kept_input, loads
 from ..shell import is_remote_path
@@ -495,7 +495,7 @@ class _Parse:
         # A command's own output can start with Goose's skip or decline text
         #: it reads "did not run" only with no error flag or a zero
         # exit code for the skip, and never when the text reports failures.
-        ran_and_failed = bool(FAILURE_IN_OUTPUT.search(text))
+        ran_and_failed = any(failure_hints(text, ""))
         if (not failed and is_error is not True and code in (None, 0)
                 and not ran_and_failed and text.lstrip().startswith(_SKIPPED)):
             # Skipped in chat mode: never ran, so no evidence of anything.
