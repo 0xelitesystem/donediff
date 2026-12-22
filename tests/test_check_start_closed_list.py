@@ -269,7 +269,6 @@ _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIE
     'echo start; python -m pytest -q',
     "printf 'a\\n'; python -m pytest -q",
     'pwd; python -m pytest -q',
-    'time python -m pytest -q',
     'git status --short; python -m pytest -q',
     'npm start & python -m pytest -q',
     "echo '{ ( ) } `x` <<EOF'; python -m pytest -q",
@@ -282,7 +281,7 @@ _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIE
 
 # 0.6.0, expectation change: this list still names no reason, but only a call that is a
 # check shape keeps VERIFIED; a second statement (but a step or a known setting behind `;`),
-# `||`, `time` or a new line is no check shape, so those calls read UNVERIFIED (names: below).
+# `||` or a new line is no check shape, so those calls read UNVERIFIED (names: below).
 @pytest.mark.parametrize("command", _PLAIN_BASH)
 def test_a_plain_bash_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path, command):
     assert _reason(command) is None
@@ -308,7 +307,8 @@ def test_a_plain_powershell_sequence_names_no_reason_and_only_a_check_shape_veri
 
 def test_the_check_shapes_among_the_plain_sequences():
     assert [c for c in _PLAIN_BASH if not no_check_shape(c)] == [
-        _T, f"{_T} 2>&1", f"CI=1 {_T}", "\"C:/Program Files/Python314/python.exe\" -m pytest -q"]
+        _T, f"cd src; {_T}", f"{_T} 2>&1", f"export CI=1; {_T}", f"CI=1 {_T}", f"time {_T}",
+        "\"C:/Program Files/Python314/python.exe\" -m pytest -q"]
     assert [c for c in _PLAIN_POWERSHELL if not no_check_shape(c, _P)] == [
         _T, f"Set-Location src; {_T}", f"$env:CI = 'true'; {_T}",
         "& \"C:/Program Files/Python314/python.exe\" -m pytest -q"]
