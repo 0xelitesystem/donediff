@@ -94,5 +94,6 @@ def test_two_later_downloads_cost_nothing(tmp_path):
 
 
 def test_a_sub_agents_own_program_after_its_own_download_still_gives_the_signal(tmp_path):
+    """It ran after the main session's check, so it is an edit after the pass too."""
     main = [(0, PROGRAM), (1, CHECK)]
-    assert _reading(tmp_path, main, [(5, SAVED), (6, ("make", ""))]) == SIGNALLED
+    assert _reading(tmp_path, main, [(5, SAVED), (6, ("make", ""))]) == (["STALE"], [SIGNAL], 42)

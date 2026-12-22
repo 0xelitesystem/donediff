@@ -309,7 +309,8 @@ def test_a_plain_powershell_sequence_names_no_reason_and_only_a_check_shape_veri
 
 
 def test_the_check_shapes_among_the_plain_sequences():
-    assert [c for c in _PLAIN_BASH if not no_check_shape(c)] == [_T, f"{_T} 2>&1", f"CI=1 {_T}"]
+    assert [c for c in _PLAIN_BASH if not no_check_shape(c)] == [
+        _T, f"{_T} 2>&1", f"CI=1 {_T}", "\"C:/Program Files/Python314/python.exe\" -m pytest -q"]
     assert [c for c in _PLAIN_POWERSHELL if not no_check_shape(c, _P)] == [
         _T, f"Set-Location src; {_T}", f"$env:CI = 'true'; {_T}",
         "& \"C:/Program Files/Python314/python.exe\" -m pytest -q"]
