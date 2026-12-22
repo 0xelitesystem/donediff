@@ -3313,8 +3313,9 @@ _VARIABLE_RUNS = re.compile(r"(?:^|(?<![<>=])[;&|\n(]|\b(?:do|then|else)\b)\s*(?
 @functools.lru_cache(maxsize=1024)
 def _only_run(command: str) -> frozenset[str]:
     """The variables that stand nowhere in a bash call but in a program's place (`for p in python3 python; do $p -m
-    pytest`) or an echo's text: a loop's words for one say what runs, not what is written. None when a loop's lines go on."""
-    if re.search(r"\bdone\b\s*\d*[|>]", command):
+    pytest`) or an echo's text: a loop's words for one say what runs, not what is written. None when a loop's lines go on
+    (`done | x`, `$(.. done)`, `exec > f`) or a name is read through another (`${!n}`)."""
+    if re.search(r"\bdone\b[\s;]*[\d|<>)}]|\bexec\b|\$\{!", command):
         return frozenset()
     runs = {m[1] or m[2] for m in _VARIABLE_RUNS.finditer(command)}
     return frozenset(runs) - set(re.findall(r"\$\{?[#!]?(\w+)", _VARIABLE_RUNS.sub(" ", command)))
@@ -3851,9 +3852,11 @@ _REDIRECT_SIGN = re.compile(r"(?:\d+|[&*])?>>?[&|]?")  # `2>&1`, `&>f`, `>|f`, `
 _PS_CONSTANTS = frozenset({"null", "true", "false"})  # PowerShell lets no call change them
 _PS_NUMBER = re.compile(r"\d[\d.]*(?:[kmgtp]b)?(?:,.*)?", re.I | re.S)  # `0,$n` too: a list
 _FUNCTION_NAME = re.compile(r"\s*(?:function\s+[\w.:-]+\s*(?:\(\s*\))?|[\w.:-]+\s*\(\s*\))\s*[{(]?\s*")
-_PS_HANDS_ON = re.compile(  # `return npm run x` runs it; `[int]$n = 5` is `$n = 5` (any other type may be made by opening a file)
-    r"\s*(?:return|throw|exit)\s+(?=[a-z&.])|\s*(?:\[(?:system\.)?(?:string|char|byte|u?int(?:16|32|64)?|long|double|float|decimal"
-    r"|bool|datetime|timespan|guid|version|array|object|hashtable|pscustomobject|regex|xml)(?:\[\])*\]\s*)+(?=\$[\w:{}]+\s*\+?=(?!=))", re.I)
+# `return npm run x` runs it; `[int]$n = 5` is `$n = 5` (a value of any other type may be made by opening a file).
+_PS_HANDS_ON = re.compile(
+    r"\s*(?:return|throw|exit)\s+(?=[a-z&.])|\s*(?:\[(?:system\.)?(?:string|char|byte|u?int(?:16|32|64)?|long|double|float"
+    r"|decimal|bool|datetime|timespan|guid|version|array|object|hashtable|pscustomobject|regex|xml)(?:\[\])*\]\s*)+"
+    r"(?=\$[\w:{}]+\s*\+?=(?!=))", re.I)
 _PS_JOINED_SET = re.compile(r"(\$[^\s=!<>+*/%?-]+)(\+?=)(?!=)(.*)", re.S)  # `$x=1`, one word
 # A program a literal text pipes into, read by its name against the data sets.
 _PIPED_TO = re.compile(r"(?<!\|)\|&?\s*([A-Za-z_][\w.+-]*)(?=[\s\"')}\]]|$)")
@@ -4801,13 +4804,14 @@ _PS_AFTER_GROUP = re.compile(rf"(?:\.\w+(?![\w(])|\[-?\d+\]|\.(?:{_PS_METHODS})\
 
 
 # What may run or write in a PowerShell block: a word where a command stands, a call or dot operator, a redirect.
-_PS_BLOCK_RUNS = re.compile(r"[{;|&=(]\s*(?!(?:if|return)\b)[a-z&.%?]|>|\b(?:else|return)\s+[a-z&.%?]|::", re.I)
+_PS_BLOCK_RUNS = re.compile(r"[{;|&=(\n]\s*(?!(?:if|return)\b)[a-z&.%?]|>|\b(?:else|return)\s+[a-z&.%?]|::|\.\s*[$(]", re.I)
 
 
 def _ps_gives_values(stage: str) -> bool:
     """True for a ForEach-Object whose block only gives values (`% { $_.Substring(0, 9) }`): no command, no method but a text's."""
     return bool(re.match(r"(?:%|foreach-object)\s*\{", stage, re.I)) and not _PS_METHOD_CALL.search(_PS_SINGLE.sub("", stage)) \
-        and not _PS_BLOCK_RUNS.search(_PS_VALUE_TYPE.sub(" ", _PS_QUOTED.sub(lambda m: " ", stage[stage.index("{"):])))
+        and not _PS_BLOCK_RUNS.search(_PS_VALUE_TYPE.sub(" ", _PS_QUOTED.sub(
+            lambda m: m.group() if "$(" in m.group() else " ", stage[stage.index("{"):])))
 
 
 def _ps_value(text: str) -> bool:
@@ -5181,15 +5185,13 @@ def _writes_no_content(texts: list[str]) -> bool:
 
 
 def _landed(texts: list[str], at: int, prog: str, globs: list[str], home: str | None) -> tuple[list[str], bool]:
-    """(what a stage writes by its globs, whether it is read from `home`, the folder the check runs in). A copy's
-    names land in its destination: a full path is read from there, the one place `python -m` finds its module; one
-    over it or among an interpreter's own modules is not told apart."""
+    """(what a stage writes by its globs, whether it is read from `home`, the folder the check runs in). A copy's names
+    land in its destination: a full path in `home` or below it is read from there, where alone `python -m` finds its module."""
     to = next((norm_path(texts[k]) for k in _write_roles(texts, at, prog)[2]), None) if prog in _COPY_PROGRAMS else None
     home = norm_path(home or "")
-    if not to or not home or to != home and f"{home}/".startswith(f"{to}/") or re.search(r"/(?:python[\d.]*|lib)/", f"{to}/"):
+    if not to or not home or not f"{to}/".startswith(f"{home}/"):
         return globs, False
-    lead = to[len(home):] if f"{to}/".startswith(f"{home}/") else ".."
-    return [f"{lead}/{_PATH_SEP.split(g)[-1]}".lstrip("/") for g in globs], True
+    return [f"{to[len(home):]}/{_PATH_SEP.split(g)[-1]}".lstrip("/") for g in globs], True
 
 
 def _find_patterns(texts: list[str], at: int) -> list[str]:
@@ -5234,6 +5236,9 @@ def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
     return f"an earlier call writes to paths a glob names, and the glob matches `{base_name(hit[0])}`" if hit else None
 
 
+_TAKES_CODE = _CODE_SHELLS | _PS_CODE | {"eval", "cmd"}
+
+
 @functools.lru_cache(maxsize=1024)
 def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths: frozenset[str],
                   modules: tuple[str, ...], home: str | None = None) -> str | None:
@@ -5241,11 +5246,12 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
     handed to any program that is not read-only (`sed -i .. src/*/*/*`, `python3 fix.py
     vendor/bin/*`), the files a find hands to such a program by -exec or a pipe into xargs,
     and the words an echo or git pipes into xargs. Each is matched by _rewrite_hit. A text with a blank behind
-    its first wildcard is code or a message, no glob."""
+    its first wildcard is code or a message, no glob, but for a shell's own code (_TAKES_CODE)."""
     for sh in _readings(shell):
         ps = sh == "powershell"
         for statement in split_statements(command, sh, keep_text=True):
             fed: list[str] = []  # what the stage before hands on through the pipe
+            listed: list[str] = []  # the patterns git lists files by, for every later stage of the pipe
             for stage in (ungrouped(s.strip())[0] for s in statement.stages if s and s.strip()):
                 texts = _stage_texts(stage, ps)
                 while texts and texts[0] in _LEAD_KEYWORDS:
@@ -5265,16 +5271,18 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
                     passes = [t for t in texts[at + 1:] if not t.startswith("-")]
                 elif prog == "xargs" or {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
                     j = _xargs_run(texts, at) if prog == "xargs" else at
-                    handed = fed if j is not None and not _writes_no_content(texts[j:]) else []
+                    handed = fed + listed if j is not None and not _writes_no_content(texts[j:]) else []
                 elif texts and (prog == "git" or not _writes_no_content(texts)):
                     # A name pattern (zip -x, tar --exclude) is read, never written.
                     skip = _name_patterns(texts, at, prog)
+                    code = {_unversioned(t).lower() for t in texts[:at + 1]} & _TAKES_CODE
                     globs = [t for k, t in enumerate(texts[at + 1:], at + 1) if k not in skip and not t.startswith("-")
-                             and (wild := _WILD.search(t)) and not _BLANK.search(t, wild.start())]
-                    if _writes_no_content(texts):
-                        passes = globs  # `git ls-files '*.py' | xargs sed -i ..`
+                             and (wild := _WILD.search(t)) and (code or not _BLANK.search(t, wild.start()))]
+                    if _writes_no_content(texts) and stage.count("(") == stage.count(")"):
+                        listed += globs  # `git ls-files '*.py' | xargs sed -i ..`
                     else:
                         handed, here = _landed(texts, at, prog, globs, home)
+                        handed += listed
                 for pattern in handed:
                     why = _rewrite_hit(pattern, names, paths, modules, here)
                     if why:
@@ -5775,8 +5783,8 @@ def _evals_built_text(code: str) -> bool:
     """True when one-liner code runs text that is not one plain literal as code (_CODE_EVALS):
     `exec(urlopen(url).read())`, `eval(process.env.CODE)`, Perl's `eval get(url)`. A literal
     (`eval('1+1')`) and a block eval (Perl's `eval { .. }`) read as written."""
-    # Python's compile of a file it reads: its last word is a mode, no call.
-    code = re.sub(r"(?<![\w.])compile\(open\([^()]*\)\.read\(\)\s*,[^(),]*,\s*['\"]exec['\"]\s*\)", "", code)
+    # Python's compile of a file it reads, a statement of its own: its last word is a mode, no call.
+    code = re.sub(r"(?:^|[;:\n])\s*compile\(open\([^()]*\)\.read\(\)\s*,[^(),]*,\s*['\"]exec['\"]\s*\)[ \t]*(?=[;\n]|$)", ";", code)
     for m in _CODE_EVALS.finditer(code):
         rest = code[m.end():]
         if not (rest.lstrip().startswith("{") or _LITERAL_ARG.match(rest)):
@@ -5791,7 +5799,7 @@ _PY_TEXT = re.compile(r"#[^\n]*|(\b(?:[fFtT][rR]?|[rR][fFtT]))?(?:'''(?:[^\\]|\\
 _PY_GIVEN = re.compile(r"(?:^|;)[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*([rRbBuU]{0,2}\0+)[ \t]*(?=;|$)", re.M)
 _PY_READS = re.compile(r"(?:\b(def|class|case)\s+)?\bopen\(\s*\w+\s*(?=[,)])"
                        r"|(?:^|;)[ \t]*(?:print\(|assert\b|raise\b)[^\n;]*", re.M)
-_PY_UNSEEN = re.compile(r":=|\\\r?\n|\bimport\s*\*|\b(?:globals|locals|vars|exec|eval|setattr|modules|_getframe|__main__"
+_PY_UNSEEN = re.compile(r":=|\\\r?\n|\r(?!\n)|\bimport\s*\*|\b(?:globals|locals|vars|exec|eval|setattr|modules|_getframe|__main__"
                         r"|__dict__)\b")
 
 
