@@ -479,7 +479,7 @@ _COUNT_ITEM = re.compile(
     r"|(?P<n3>" + _NUMBER + r")(?=[ \t]*[,;|])", re.IGNORECASE)
 _COUNT_GAP = re.compile(r"(?:[ \t]|\([^()\n]*\)|and\b|[^\w\s\"'`(\[{<])*", re.IGNORECASE)
 _COUNT_CLOSE = re.compile(  # a time, a dot, a bracket, a table's border
-    r"(?:(?:(?:in|after|took|duration|time|elapsed)\b[ \t]*(?::[ \t]*)?)?\d+(?:[.:]\d+)*[ \t]*(?:[a-z]+\b)?)?[ \t.!|)\u2502\]]*$",
+    r"(?:(?:(?:in|after|took|duration|time|elapsed)\b[ \t]*(?::[ \t]*)?)?\d+(?:[.:]\d+)*(?:[ \t]*[a-z]+\b)?)?[ \t.!|)\u2502\]]*$",
     re.IGNORECASE)
 _BESIDE = re.compile(  # between a word and its count: "| FAILED | 0 |", "FAILED (0)", "FAILED .... 0", "FAILED -> 0", "FAIL none"
     r"(?<=[A-Za-z])(?:[ \t]*(?:[|\u2502\u203a\u2192]|[-=]>|\.{2,}|\((?=\d+\)))[ \t]*(?=\d|none\b)|[ \t]+(?=none\b))", re.IGNORECASE)

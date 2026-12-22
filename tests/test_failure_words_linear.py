@@ -123,6 +123,7 @@ CALLS = [
     ("one quoted line of addresses with no blank", lambda n: ("FAILED x\n> " + "a@" * (n // 2), "npm test")),
     ("many zero counts on one line", lambda n: ("FAILED: 0 " * (n // 10), "npm test")),
     ("a bracket and many blanks behind a zero count", lambda n: ("FAILED: 0 (" + " " * n + "x", "npm test")),
+    ("many blanks behind the time of a list of counts", lambda n: ("PASSED: 5, FAILED: 0 in 3" + " " * n + "?", "npm test")),
 ]
 
 
