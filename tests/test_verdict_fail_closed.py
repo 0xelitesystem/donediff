@@ -243,10 +243,8 @@ def test_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
 
 
 @pytest.mark.parametrize("before", [
-    "cd app",
     "set -euo pipefail",
     "set -e",
-    "export CI=1",
     "unset CI",
     "CI=1",
     "CI='5 passed'",  # an allow-listed name stays silent
@@ -255,7 +253,7 @@ def test_a_marker_may_come_from_a_statement_that_prints(tmp_path, before):
 ])
 def test_silent_statements_before_a_marker_are_no_check_shape(tmp_path, before):
     # 0.6.0, expectation change: a statement before the check, silent or not, makes
-    # two statements, which is no check shape (`cd app && ...` and `CI=1 ...` are).
+    # two statements, which is no check shape (`cd app && ...`, `cd app; ...` and `CI=1 ...` are).
     command = before + "; python -m pytest -q 2>&1 | tail -3"
     assert no_check_shape(command)
     finding, _ = _verdict(tmp_path, command, "12 passed in 0.2s")

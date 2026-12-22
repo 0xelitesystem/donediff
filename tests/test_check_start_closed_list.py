@@ -254,12 +254,10 @@ _PLAIN_POWERSHELL = [
 _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIES = frozenset({
     'set +e; python -m pytest -q',
     'set -o errexit -o nounset; python -m pytest -q',
-    'cd src; python -m pytest -q',
     'cd src\npython -m pytest -q',
     'python -m pytest -q && echo done',
     'python -m pytest -q || exit 1',
     'python -m pytest -q; exit $?',
-    'export CI=1; python -m pytest -q',
     'unset CI; python -m pytest -q',
     'set -e; python -m pytest -q',
     'set -euo pipefail; python -m pytest -q',
@@ -283,8 +281,8 @@ _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIE
 
 
 # 0.6.0, expectation change: this list still names no reason, but only a call that is a
-# check shape keeps VERIFIED; a second statement, `||`, `time` or a new line is no check
-# shape, so those calls read UNVERIFIED (names: below).
+# check shape keeps VERIFIED; a second statement (but a step or a known setting behind `;`),
+# `||`, `time` or a new line is no check shape, so those calls read UNVERIFIED (names: below).
 @pytest.mark.parametrize("command", _PLAIN_BASH)
 def test_a_plain_bash_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path, command):
     assert _reason(command) is None
