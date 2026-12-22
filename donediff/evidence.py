@@ -1484,6 +1484,9 @@ class _FailureInOutput:
                     task = _TASK_MARK.match(line)
                     title = not task or task.end() > whole[0].start()
                     doubts.append(_Doubt(i, whole[0], "title", "", 0, _TESTS, _WHOLE, quoted=title))
+                elif "FAILED, " in line and line.rstrip().endswith("ok") and not call.only_runners(i):
+                    # a script goes on after a failed suite: "unit suite FAILED, continuing ... ok"
+                    doubts.append(_Doubt(i, _LOOSE.search(line), "", "", 0, CHECK_TYPES, _WHOLE, weaker=True))
                 continue
             text, value = _json_part(line)
             if value:
