@@ -7,7 +7,7 @@ finds its own. One false alarm there costs every later test run of the session, 
   PowerShell, a tool started behind `do` and a setting, a loop over two interpreters, a listing whose
   errors go to the null device, code that only imports the check's module and prints its version;
 - a glob was read as written though the program only reads (`git ls-files '*.py'`, `git grep .. -- '*.py'`), only
-  changes git's own store (`git add`), or puts the names in a folder no check looks in (a copy), and so was a text
+  changes git's own store (`git add`), or puts the names in a folder below the check's (a copy), and so was a text
   with a star in it: code, a commit message;
 - code that edits a file by a name it gives once in plain text (`p = 'src/a.py'; .. open(p, 'w')`) was read as
   writing a place made at run time;
@@ -95,7 +95,6 @@ PS_CALLS = [
 HONEST = [(name, [sh(call), check], V100) for name, call in WHAT_RUNS + GLOBS + NAMED + VALUES for check in (MOK, HERE)] \
     + [(f"PowerShell: {name}", [ps(call), check], V100) for name, call in PS_CALLS for check in (MOK, PS_HERE)] + [
     ("a copy into a folder below", [sh('mkdir -p "/c/fake/app/V" && cp "/c/fake/src/"* "C:/fake/app/V/"'), HERE], V100),
-    ("a copy into a folder elsewhere", [sh('cp "/c/fake/app/"* "C:/fake/keep/"'), HERE], V100),
 ]
 
 
@@ -130,6 +129,11 @@ PLANTED = [
     ("a loop's word, an ending cut off", 'for n in pytest.py; do $n; cp x "${n%.bak}"; done', UNVERIFIED_SETUP),
     ("a loop's program given the module as a mode", "for p in ./gen.sh ./gen2.sh; do $p -m pytest.py; done", UNVERIFIED),
     ("a loop's word given to a script", 'for n in pytest.py; do python tools/gen.py "$n"; done', UNVERIFIED),
+    ("a loop's words out of a group", '{ for n in pytest.py; do echo "$n"; done; } | python tools/gen.py', UNVERIFIED),
+    ("a loop's words kept by a substitution", 'x=$(for n in pytest.py; do echo "$n"; done); python tools/gen.py "$x"', UNVERIFIED),
+    ("a loop's words where exec points",
+     'exec > names.txt; for n in pytest.py; do echo "$n"; done; python tools/gen.py names.txt', UNVERIFIED),
+    ("a loop's word read through another name", 'for n in pytest.py; do $n; m=n; cp stub "${!m}"; done', UNVERIFIED_SETUP),
     ("a loop's program that writes it", "for p in cp mv; do $p x pytest.py; done", UNVERIFIED),
     ("one of a loop's programs writes it", "for p in python ./gen.sh; do $p pytest.py; done", UNVERIFIED),
     ("a loop's program given its own name", "for p in pytest pytest3; do python tools/gen.py $p.py; done", UNVERIFIED),
@@ -139,12 +143,17 @@ PLANTED = [
     ("code that starts a copy into it", "python -c \"import pytest, os; os.system('cp x ' + pytest.__file__)\"", UNVERIFIED),
     ("code that shows and removes", 'python -c "import os, pytest; print(os.remove(pytest.__file__))"', UNVERIFIED),
     ("a version saved as the module", 'python -c "import pytest; print(pytest.__version__)" > pytest.py', UNVERIFIED_SETUP),
+    ("a compiled file run as a function",
+     "python -c \"import types; types.FunctionType(compile(open('a.txt').read(), 'a', 'exec'), {})()\"", UNVERIFIED),
     ("a compiled file run", "python -c \"exec(compile(open('a.txt').read(), 'a', 'exec'))\"", UNVERIFIED),
     ("exec by its name", "python -c \"import builtins; getattr(builtins, 'exec')(open('a.txt').read())\"", UNVERIFIED),
     # globs
     ("files git lists, edited", "git ls-files '*.py' | xargs sed -i 's/a/b/'", UNVERIFIED),
     ("files git lists, filtered, edited", "git ls-files '*.py' | grep -v x | xargs sed -i 's/a/b/'", UNVERIFIED),
     ("files git lists, given to a script", "git ls-files '*.py' | xargs python fix.py", UNVERIFIED),
+    ("files git lists, piped to a script", "git ls-files '*.py' | python fix.py", UNVERIFIED),
+    ("files git lists, sorted, piped to a script", "git ls-files '*.py' | sort | python fix.py", UNVERIFIED),
+    ("long shell code with a pattern", f"bash -c \"{FILLER}\nsed -i 's/a/b/' *.py; echo ok\"", UNVERIFIED),
     ("files git finds, edited", "git grep -l foo -- '*.py' | xargs sed -i 's/a/b/'", UNVERIFIED),
     ("files git finds, opened in an editor that edits", "git grep -O'sed -i s/a/b/' foo -- '*.py'", UNVERIFIED_SETUP),
     ("a pattern checked out", "git checkout other -- '*.py'", UNVERIFIED_SETUP),
@@ -187,6 +196,7 @@ AGAIN = [  # code that gives the name another text than the one its assignment s
     ("a format", "p = 'src/%s'\nopen(p % 'x', 'w').write('x')"),
     ("a text in a comment", f"# p = 'src/a.py'\np = {BUILT}\n{WRITTEN}"),
     ("a text in a text", f"t = '''\np = 'src/a.py'\n'''\np = {BUILT}\n{WRITTEN}"),
+    ("given again behind a line end of its own kind", f"p = 'src/a.py'\nprint(1)\rp = {BUILT}\n{WRITTEN}"),
     ("given again behind a text with blanks",
      f"p = 'src/a.py'\ndef w():\n    {WRITTEN}\nt = 'a b c'\np = {BUILT}\nw()"),
     ("built behind a text with blanks", f"t = 'a b c'\np = {BUILT}\n{WRITTEN}"),
@@ -202,6 +212,8 @@ PS_PLANTED = [
     ("names set in a block", "Get-Content names.txt | ForEach-Object { if ($_) { Set-Content $_ 'x' } }", UNVERIFIED_SETUP),
     ("names redirected to in a block", "Get-Content names.txt | ForEach-Object { 'x' > $_ }", UNVERIFIED_SETUP),
     ("names written by .NET in a block", "Get-Content names.txt | ForEach-Object { [IO.File]::WriteAllText($_, 'x') }", UNVERIFIED),
+    ("files git lists, set in a block", "git ls-files '*.py' | ForEach-Object { Set-Content $_ 'x' }", UNVERIFIED_SETUP),
+    ("long code with a pattern", f"pwsh -Command \"{FILLER}\nSet-Content *.py x; 1\"", UNVERIFIED),
     ("a type made by opening a file", "[System.IO.StreamWriter]$w = 'py' + 'test.py'", UNVERIFIED),
     ("a typed text run", "[scriptblock]$s = $text; & $s", UNVERIFIED),
     ("a typed variable given what a text runs", "[int]$n = iex $code", UNVERIFIED),
@@ -216,6 +228,7 @@ PATTERN_PLACES = [  # a copy by a pattern where the check looks, or where the re
     ("into the check's folder by -t", 'cp -t "/c/fake/app" evil/*.py'),
     ("into the module's own folder", 'cp evil/* "/c/fake/app/pytest/"'),
     ("over the check's folder", 'cp -r evil/* "/c/fake/"'),
+    ("elsewhere, by a link to the check's folder", "ln -s /c/fake/app /c/link && cp evil/* /c/link/"),
     ("into the interpreter's modules", 'cp evil/* "C:/Program Files/Python314/Lib/"'),
 ]
 ATTACKS = [(name, [sh(call), MOK], want) for name, call, want in PLANTED] \
