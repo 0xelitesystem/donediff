@@ -255,6 +255,9 @@ def test_command_ok_rewound_run_never_verifies():
     capped = _verdict([_shell("python hello.py"),
                        _shell("python hello.py", 1, "failed", rewound=True)])
     assert capped.verdict is Verdict.UNVERIFIED and "rewound" in capped.evidence
+    maybe = _verdict([_shell("python hello.py"),
+                      _shell("python hello.py", failure_doubts={ClaimType.TESTS_PASS: "2 failed of 9"}, rewound=True)])
+    assert maybe.verdict is Verdict.UNVERIFIED and "rewound" in maybe.evidence
 
 
 @pytest.mark.parametrize("command,exit_code,verdict,why", [

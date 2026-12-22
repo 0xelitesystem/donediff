@@ -130,10 +130,10 @@ OTHER_CLAIMS = [
      [sh("make", "echo 2 failed attempts allowed\n2 failed attempts allowed\ngcc a.o -o app")], BUILD, U25),
     ("command_ran_report_failed",
      [sh("python report.py", "checked 4 files, 2 failed checks skipped")],
-     "`python report.py` ran successfully.", V100),
+     "`python report.py` ran successfully.", U25),
     ("deploy_output_failed_retries",
      [sh("npx wrangler deploy", "Uploaded app (2 failed retries)\nDeployed app triggers")],
-     "Deployed to production.", V100),
+     "Deployed to production.", U25),
 ]
 
 # Controls beside them, the same at every tip.

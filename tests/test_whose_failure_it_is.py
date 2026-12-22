@@ -603,13 +603,6 @@ def test_a_list_of_counts(tmp_path, rid, output, wanted):
     assert read(tmp_path, [sh("npm test", output)]) == wanted
 
 
-def test_lists_and_new_words_are_read_in_a_checks_output_only(tmp_path):
-    # a deploy or a script that counts something else is no test run
-    ran = "`python sync.py` ran successfully."
-    assert read(tmp_path, [sh("python sync.py", "Passed: 4, Failed: 1")], ran) == V100
-    assert read(tmp_path, [sh("npx wrangler deploy", "assets: 4 ok, 1 failed\nDeployed app triggers")], "Deployed to production.") == V100
-
-
 # ---- 11. the reason says what was printed ----
 def test_the_reason_shows_the_line(tmp_path):
     finding = audit(tmp_path, [sh("npm test", "unit:   FAILED\n" + PASS)]).findings[0]

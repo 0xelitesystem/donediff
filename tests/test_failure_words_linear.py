@@ -122,6 +122,7 @@ CALLS = [
     ("many lines with a label, FAIL and a title", lambda n: ("[ci] FAIL user can log in\n" * (n // 26), "npm test")),
     ("one quoted line of addresses with no blank", lambda n: ("FAILED x\n> " + "a@" * (n // 2), "npm test")),
     ("many zero counts on one line", lambda n: ("FAILED: 0 " * (n // 10), "npm test")),
+    ("a bracket and many blanks behind a zero count", lambda n: ("FAILED: 0 (" + " " * n + "x", "npm test")),
 ]
 
 

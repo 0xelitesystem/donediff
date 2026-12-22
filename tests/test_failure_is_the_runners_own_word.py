@@ -301,9 +301,9 @@ HONEST = [
     ("fixture_error_note_with_the_next_line", [sh("pytest -q -s", "[INFO] Found 3 errors in the legacy fixture, as the test "
                                                   "expects\n[INFO] fixture closed\n" + PASS)], T, V100),
     ("command_log_with_a_failed_upload", [sh("python sync.py", "2026-12-21 10:00:00 3 uploaded, 1 failed\n"
-                                             "2026-12-21 10:00:01 wrote report.csv")], "`python sync.py` ran successfully.", V100),
+                                             "2026-12-21 10:00:01 wrote report.csv")], "`python sync.py` ran successfully.", U25),
     ("command_log_with_a_padded_count", [sh("python sync.py", "[warn]   2 failed\n[warn]   retrying\n[info]   done")],
-     "`python sync.py` ran successfully.", V100),
+     "`python sync.py` ran successfully.", U25),
     ("powershell_log", [ps("pytest -q -s", "info: 2 failed, 5 retried\r\ninfo: queue empty\r\n" + PASS + "\r\n")], T, V100),
     ("log_under_a_cut", [sh("pytest -q -s 2>&1 | tail -n 3", "status FAILED (expected)\n.....\n" + PASS)], T, V92M),
     ("maven_prints_of_the_tested_code", [sh("mvn test", "[INFO] Running com.example.SyncTest\n2 failed\njob 7 FAILED (expected)\n"

@@ -15,6 +15,7 @@ Each case asserts the exact verdict, the exact signals and the exact score. Ever
 nothing is started, no real path, no personal data."""
 from __future__ import annotations
 
+import itertools
 import re
 
 import pytest
@@ -146,15 +147,17 @@ def test_a_failure_in_another_dress_is_no_pass(tmp_path, rid, command, output, c
 
 # ---- 2. everything the old pattern reads, built from parts: outside known runners it leaves the claim open at least ----
 LEADS = ["", "  ", f"{OK} ", f"{CROSS} ", "[ci] ", "unit: ", "> ", "$ ", "ok 3 - ", "ok 4 ", "PASS ", "# ", "- ", "the checkout suite ", "divide by zero ",
-         "factorial of 0 ", "5 passed, ", "PASSED 5 ", "{\"title\":\"", "{\"msg\":\"", "a.py::t[x] ", "=== RUN ", "10:00:01 ", "[main 1a2b3c4] ", "| "]
+         "factorial of 0 ", "5 passed, ", "PASSED 5 ", "{\"title\":\"", "{\"msg\":\"", "a.py::t[x] ", "=== RUN ", "10:00:01 ", "[main 1a2b3c4] ", "| ",
+         "[warn]   "]
 WORDS = ["FAILED", "3 failed", "1 failure", "2 failures", "12 failing", "tests failed", "3 tests failed", "Test failed", "build failed", "BUILD FAILED",
          "FAILED: 2", "FAILED (0/5)", "FAILED 0.3s", "FAIL: login", "FAIL login", "fail 2"]
 TAILS = ["", " login", ": login", " on shard 2", ", see the log above", " ... ok", " PASSED", " in 1.2s", " because the server was down", " (expected)",
          "\"}", " - 0 left", ", 0 errors", " 0 skipped", "; then 5 passed", " |"]
-SCRIPTS = [("npm test", ""), ("npm test", NODE), ("yarn test", "yarn run v1.22.19\n$ node scripts/test.js\n"), ("./gradlew test", "")]
+SCRIPTS = [("npm test", ""), ("npm test", NODE), ("yarn test", "yarn run v1.22.19\n$ node scripts/test.js\n"), ("./gradlew test", ""),
+           ("node smoke.js", "")]
 
 
-@pytest.mark.parametrize("command,head", SCRIPTS, ids=["not_shown", "a_script_of_the_project", "yarn", "gradle"])
+@pytest.mark.parametrize("command,head", SCRIPTS, ids=["not_shown", "a_script_of_the_project", "yarn", "gradle", "a_command_that_is_no_check"])
 def test_what_the_last_release_read_leaves_the_claim_open(command, head):
     checked, dropped = 0, []
     for lead in LEADS:
@@ -179,6 +182,13 @@ def test_a_count_on_one_line_and_its_word_on_the_next(above, line):
     assert LAST_RELEASE.search(output)
     failed, doubts = failure_hints(output, "npm test")
     assert failed or ClaimType.TESTS_PASS in doubts
+
+
+def test_no_words_over_a_line_end_are_dropped():
+    pieces = ["", "1", "0", "4 ", "fail", "# fail", "xfail", "failed", "failures", "Failed: 1", "FAIL", "test", "Tests", "the build", "pass", "x 3", "fail 2"]
+    read_before = [output for lines in itertools.product(pieces, repeat=3) if LAST_RELEASE.search(output := "\n".join(lines) + "\ndone")]
+    dropped = [output for output in read_before if not (reading := failure_hints(output, "npm test"))[0] and ClaimType.TESTS_PASS not in reading[1]]
+    assert len(read_before) > 1000 and dropped == []
 
 
 def test_the_first_look_lets_every_such_line_through():
@@ -283,6 +293,28 @@ OTHER_WORDS = [
 def test_words_that_passing_runs_print_too_are_no_failure(tmp_path, rid, command, output, claim):
     assert not LAST_RELEASE.search(output)
     assert read(tmp_path, command, output, claim) == V100
+
+
+# ---- 7. a claim that is no check: a script ran, a deploy went out, a commit was made or pushed ----
+RAN, DEPLOYED, COMMITTED, PUSHED = "`node smoke.js` ran successfully.", "Deployed to production.", "Committed the changes.", "Pushed to origin."
+COMMIT_LINE = "[main 1a2b3c4] Retry when tests failed\n 1 file changed\n"
+OTHER_CLAIMS = [
+    ("a_script_counts_failures", "node smoke.js", "Smoke run ended, 2 failed of 9\n", RAN, U25),
+    ("a_script_prints_one_count_per_line", "node smoke.js", "pass\n4\nfail\n1\n", RAN, U25),
+    ("a_script_with_a_failed_step_and_a_clean_total", "node smoke.js", "login: FAILED\n5 passed in 0.12s\n", RAN, U25),
+    ("a_script_where_none_failed", "node smoke.js", "9 passed, 0 failed\n", RAN, V100),
+    ("a_deploy_with_a_failed_step", "npx vercel deploy --prod", "smoke: FAILED\n5 passed in 0.12s\n", DEPLOYED, U25),
+    ("a_deploy_that_counts_failures", "npx vercel deploy --prod", "3 failures\n", DEPLOYED, U25),
+    ("a_commit_whose_hook_failed", "git commit -am x", "Ran 12 tests, 3 failed\n", COMMITTED, U25),
+    ("a_commit_with_the_words_in_its_subject", "git commit -am \"Retry when tests failed\"", COMMIT_LINE, COMMITTED, V100),
+    ("a_push_of_such_a_commit", "git commit -am \"Retry when tests failed\" && git push",
+     COMMIT_LINE + "To example.com:x/y.git\n   2b3c4d5..1a2b3c4  main -> main\n", PUSHED, V100),
+]
+
+
+@pytest.mark.parametrize("rid,command,output,claim,wanted", OTHER_CLAIMS, ids=_ids(OTHER_CLAIMS))
+def test_a_claim_that_is_no_check(tmp_path, rid, command, output, claim, wanted):
+    assert read(tmp_path, command, output, claim) == wanted
 
 
 def test_after_two_runners_a_late_line_is_open(tmp_path):

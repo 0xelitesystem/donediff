@@ -157,6 +157,14 @@ def test_rewound_failure_only_caps_at_unverified(tmp_path):
     assert "a later run was rewound (exit 1)" in finding.evidence
 
 
+def test_a_rewound_run_that_may_have_failed_caps_too(tmp_path):
+    def branch(chat):
+        mq.shell(chat, "c3", "npm test", 0, "unit: FAILED\n16 passed in 1.0s")
+    _, result = _audit(tmp_path, _rewind_chat(branch))
+    finding = _finding(result)
+    assert finding.verdict is Verdict.UNVERIFIED and "a later run was rewound" in finding.evidence
+
+
 def test_rewind_with_nothing_after_the_pass_is_unchanged(tmp_path):
     _, plain = _audit(tmp_path, _rewind_chat(lambda chat: None))
     assert _finding(plain).verdict is Verdict.VERIFIED
