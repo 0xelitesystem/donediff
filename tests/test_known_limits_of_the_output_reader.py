@@ -2,9 +2,9 @@
 
 Each case of the first table is a failing run that exits 0 and reports its failure in a form the reader does not know: a
 report in another format (JSON, JUnit XML), a runner's words in another language, a count of offenses, problems or diffs
-that does not say how many are errors (tools print it for warnings and pass), words with no failure in them, or words that
-a passed test's line may hold too. The claim reads VERIFIED because the exit code says so. A reading that gets stricter
-here is a gain: change the row then. A row is not a promise that the form is safe.
+that does not say how many are errors (tools print it for warnings and pass), or words with no failure in them. The claim
+reads VERIFIED because the exit code says so. A reading that gets stricter here is a gain: change the row then. A row is
+not a promise that the form is safe.
 
 Each case of the second table is a passing run that reads CONTRADICTED: the tested code prints a line in capitals that says
 nothing but a failure, a script nobody shows ran the tests, and the runner ends in a form the reader does not know as clean.
@@ -49,8 +49,6 @@ LIMITS = [
     ("a_thrown_error_with_its_place", "npm test", "Error: expected 1 to equal 2\n    at Object.<anonymous> (/p/a.js:3:5)", T, V100),
     # a name after the word in small letters, then another runner's clean total: as much a log line's words
     ("a_named_failure_before_a_clean_total", "npm test", "failed: adds\n5 passed in 0.12s", T, V100),
-    # the line of a passed test in unittest's and cargo's form ("maps FAILED to red ... ok")
-    ("a_wrappers_ok_after_a_failed_suite", "npm test", "unit suite FAILED, continuing ... ok", T, V100),
 ]
 
 PRINT = "[upload] row 7: FAILED\n"

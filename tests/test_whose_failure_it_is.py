@@ -791,7 +791,7 @@ RUNS = [
     ("a_tap_line_with_a_todo_that_holds_jest_s_failed_total",
      sh("npm test", "ok 1 - unit # TODO Tests: 1 failed, 4 passed, 5 total"), T, C0),
     ("a_wrapper_s_ok_after_a_failed_suite",
-     sh("npm test", "unit suite FAILED, continuing ... ok"), T, V100),
+     sh("npm test", "unit suite FAILED, continuing ... ok"), T, U25),
     ("nextest_stopped_at_the_first_failure",
      sh("cargo nextest run",
      "        FAIL [   0.005s] demo tests::adds\n  Canceling due to test failure\n------------\n"
@@ -2171,6 +2171,14 @@ EDGES = [
 @pytest.mark.parametrize("rid,command,output,claim,wanted", EDGES, ids=_ids(EDGES))
 def test_edges(tmp_path, rid, command, output, claim, wanted):
     assert read(tmp_path, ([EDIT] if claim == DONE else []) + [sh(command, output)], claim) == wanted
+
+
+def test_a_wrapper_that_goes_on_after_a_failed_suite(tmp_path):
+    # the line ends as a passed test's does; only a script can have written it so, and the claim is open
+    line = "unit suite FAILED, continuing ... ok"
+    assert read(tmp_path, [sh("npm test", line + "\n" + PASS)]) == U25
+    assert read(tmp_path, [sh("python -m unittest -v", line + "\n\nRan 5 tests in 0.010s\n\nOK")]) == V100  # a test's own words
+    assert read(tmp_path, [sh("npm test", "test badge::maps_FAILED_to_red ... ok\n" + PASS)]) == V100
 
 
 def test_weaker_words_are_read_in_a_checks_output_only(tmp_path):
