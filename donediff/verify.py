@@ -51,7 +51,7 @@ from .evidence import (
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
 )
 from . import checkshape
-from .filled import DOT_GLOBS, FILL_HINT, as_filled, hold
+from .filled import DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
@@ -1557,7 +1557,10 @@ _RUNS_WORDS = {**dict.fromkeys(("eval", "trap", "watch", "parallel"), "bash"),
                **dict.fromkeys(("iex", "invoke-expression"), "powershell")}
 _RUNNER_HINT = re.compile(r"(?<![\w.-])(?:" + "|".join([*_RUNS_FLAGGED, *_RUNS_WORDS]) + r")(?![\w-])", re.I)
 _TAKES_NAMES = re.compile(r"(?<![\w./-])(?:xargs|parallel)(?![\w-])")  # run on names the pipe hands them
-_PS_LOOP_NAME = re.compile(r"\bforeach\s*\(\s*\$(\w+)\s+in\b", re.I)
+_NAME_SPOT = re.compile(r"(?<!\S)-I\s*(['\"]?)([^\s'\"]+)\1")  # the text xargs puts each name in place of
+# What may stand in front of a stage's command: the words of _LEAD_KEYWORDS, a function's or a group's head.
+_LED_BY = re.compile(r"\A\s*(?:(?:do|then|else|elif|if|while|until|!|(?:function\s+)?[\w-]+\s*\(\s*\)\s*\{|\{)\s+)+")
+_PS_LOOP = re.compile(r"\bforeach\s*\(\s*\$(\w+)\s+in\b([^{}]*)", re.I)  # its name, what it goes through
 _GIT_TREE_SUBS = _GIT_SAFE_SUBS - {"archive", "format-patch"}  # those two write a file by an option
 
 
@@ -1597,18 +1600,23 @@ def _lands_in_control(filled: str, ps: bool, shell: str | None) -> bool:
     written out is: by a written path the readers name, or by any rule of _git_setting_change. A
     stage that puts nothing in place lands only what a redirect names: with no code in it a reader,
     a file test, a removal, a mode change (_writes_no_content) or a loop's head, and any git call
-    whose words are paths of the work tree, where git takes no `.git`, or a message."""
-    texts = _stage_texts(filled, ps)
-    texts = texts[next((k for k, t in enumerate(texts) if t not in _LEAD_KEYWORDS), len(texts)):]
-    code, targets = _scan_stage(filled, ps)
+    whose words are paths of the work tree, where git takes no `.git`, or a message. One name of a
+    list (LISTED: `.*`, `.g*`, a word of a longer text a name holds) counts by a written path or a
+    step into it only: programs no reader knows are given such lists every day."""
+    filled = _LED_BY.sub("", filled)  # `do cp .git/config x`: the command after the keyword is read
+    named, placed = filled.replace(LISTED, ""), filled.replace(".git" + LISTED, "_")
+    texts = _stage_texts(named, ps)
+    code, targets = _scan_stage(named, ps)
     if texts[:1] == ["git"]:
         idle = "".join(texts[_git_subcommand(texts):][:1]) in _GIT_TREE_SUBS
     else:
         idle = not code and (not texts or texts[0] in ("for", "select")
                              or _writes_no_content(texts) and not _FIND_EXEC.intersection(texts))
-    paths = targets if idle else shell_edit_paths(filled, shell=shell)
-    return any(_GIT_CONFIG_FILE.search(_git_path(p)) for p in paths) \
-        or not idle and _git_setting_change(filled, shell, 1)
+    paths = targets if idle else shell_edit_paths(named, shell=shell)
+    if any(_GIT_CONFIG_FILE.search(_git_path(p)) for p in paths):
+        return True
+    placed = named if texts and checkshape.program_name(texts[0]) in _CD_WORDS else placed
+    return not idle and ".git" in placed and _git_setting_change(placed, shell, 1)
 
 
 def _fills_control(command: str, shell: str | None, held: dict[str, str], dots: bool = False,
@@ -1620,7 +1628,7 @@ def _fills_control(command: str, shell: str | None, held: dict[str, str], dots: 
     read in turn, two layers deep. `held` goes from call to call (some agents keep one shell for
     the whole session): only the names of a control folder are kept over."""
     if not _depth:
-        for name in [n for n, value in held.items() if not _git_control_dir(value)]:
+        for name in [n for n, value in held.items() if not _git_control_dir(value.replace(LISTED, ""))]:
             del held[name]
     if not (held or FILL_HINT.search(command)):
         return False
@@ -1630,11 +1638,14 @@ def _fills_control(command: str, shell: str | None, held: dict[str, str], dots: 
         for statement in split_statements(command, shell, keep_text=True):
             handed = ""  # the control folder an earlier stage of the pipeline names once filled in
             for stage in (ungrouped(s)[0] for s in statement.stages if s):
-                for name in _PS_LOOP_NAME.findall(stage) if ps else ():
-                    held.pop(name.lower(), None)
+                for name, value in _PS_LOOP.findall(stage) if ps else ():
+                    hold(f"${name} = {value}", ps, dots, held, False, "")
                 filled = as_filled(stage, ps, dots, held)
                 if handed and not filled and _TAKES_NAMES.search(stage):
-                    filled = stage.replace("{}", handed) if "{}" in stage else f"{stage} {handed}"
+                    spot = _NAME_SPOT.search(stage)
+                    spot = spot[2] if spot else "{}"
+                    filled = stage.replace(spot + "/", ".git/").replace(spot, handed) if spot in stage \
+                        else f"{stage} {handed}"
                 if filled and _lands_in_control(filled, ps, shell):
                     return True
                 skipped = before in ("&&", "||") or stage.startswith(("then ", "else ", "do "))
@@ -1642,7 +1653,7 @@ def _fills_control(command: str, shell: str | None, held: dict[str, str], dots: 
                 if _depth < 2 and any(_fills_control(text, sh, held, dots, _depth + 1)
                                       for text, sh in _code_given(stage, ps)):
                     return True
-                handed = handed or ".git" * bool(filled)
+                handed = handed or (".git" + LISTED * (LISTED in filled) if filled else "")
             before = statement.op
     return False
 

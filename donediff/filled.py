@@ -7,15 +7,20 @@ places, so verify.py reads it by the rules it has for `.git` in full, through ev
 word, flag and redirect they follow. A part that cannot become `.git` (`[slug]`, `*.log`,
 `packages/*/` under bash, a pattern in quotes under bash) is an ordinary name and is left alone.
 
-Everything here reads text only, each step in one pass over the stage. Two marks stand in the text
-meanwhile, neither in any name: _KEPT for a character the shell does not fill or cut at (in quotes,
-escaped), _ANY for an expansion the reader does not know, which may give any text."""
+A pattern of many dot names (`.*`, `.[!.]*`, `.g*`) is a list, not a place. In front of a name a control
+folder holds it counts (`.g*/hooks/`), in front of another it does not (`.g*/workflows/`). With nothing
+behind it, it comes back as `.git` with the mark LISTED, and verify.py counts it only where a reader
+names it as a place written to (`cp -r x .g*`), never for being given to a program (`shellcheck .*`).
+
+Everything here reads text only, each step in one pass over the stage. Two more marks stand in the
+text meanwhile, none of them in any name: _KEPT for a character the shell does not fill or cut at (in
+quotes, escaped), _ANY for an expansion the reader does not know, which may give any text."""
 from __future__ import annotations
 
 import fnmatch
 import re
 
-_KEPT, _ANY = "\1", "\2"
+_KEPT, _ANY, LISTED = "\1", "\2", "\3"
 _KEEP = {False: str.maketrans(dict.fromkeys(" \t\r\n;|&<>()*?[]{},#'\"`$\\", _KEPT)),
          True: str.maketrans(dict.fromkeys(" \t\r\n;|&<>(){},#'\"`$", _KEPT))}
 _BASH_QUOTED = re.compile(r"\\.?|'[^']*'?|\"[^\"\\]*(?:\\.[^\"\\]*)*\"?", re.S)
@@ -131,37 +136,72 @@ _BARE_FOLDER = {False: re.compile(_BARE + r"|(?!\S))", re.I), True: re.compile(_
 _OWN_TEXT = re.compile(r"\[[^\]]*\]|[*?\2]")  # all but the letters a path part spells itself
 
 
+def _fits(name: str, low: str) -> bool:
+    """True when a path part in lower case, opened by _STEPS, can be `name` once filled in; a longer
+    pattern than the reader matches may be any (toward caution)."""
+    low = re.sub(r"\[(?:[^\]]*\[:\w+:\])+[^\]]*\]", "?", low) if "[:" in low else low
+    return len(low) > 64 or fnmatch.fnmatchcase(name, low.replace("[^", "[!").replace(_ANY, "?*"))
+
+
 def _may_be_git(part: str, loose: bool) -> bool:
     """True when one path part, opened by _STEPS, can be `.git` once filled in. A pattern needs a
     leading dot of its own (`.gi?`, `.*`); with `loose` (a wildcard may match the dot) one letter
     of the name will do (`?git`). An expansion may give any text, so beside one a letter of the
     name must stand (`${g}it`): a part held whole in a variable keeps the setup signal of a path
     built at run time."""
-    low = part.lower()
+    low = part.lower().rstrip(LISTED)
     if low == ".git":
         return True
     letter = re.search("[git]", low)
-    if not (letter and low[0] not in "*?[" if _ANY in low else low[0] == "." or loose and letter) \
+    if not (letter and low[0] not in "*?[" if _ANY in low else low[:1] == "." or loose and letter) \
             or len(_OWN_TEXT.sub("", low)) > 4:
         return False
-    if len(low) > 64:
-        return True  # a longer pattern than the reader matches: toward caution
-    low = re.sub(r"\[(?:[^\]]*\[:\w+:\])+[^\]]*\]", "?", low) if "[:" in low else low
-    return fnmatch.fnmatchcase(".git", low.replace("[^", "[!").replace(_ANY, "?*"))
+    return _fits(".git", low)
 
 
-# A stage that gathers up what it is given: a move into its last word, an archive made.
-_GATHERS = re.compile(r"(?<![\w.-])(?:((?i:mv|mi|move|move-item))|tar\s+-?[vzjJhp]*c\w*|zip)(?![\w.-])")
-# A use of a name: `$h`, `${h}`, `${h[0]}`, `${h%/}`, PowerShell's `$env:H`, `$($h.FullName)`.
+_BEHIND = re.compile(r"/+([^/\s<>&|;(){},]+)")  # the path part behind one
+_HOLDS = ("hooks", "config", "config.worktree", "info", "modules", "worktrees", "head", "objects", "refs",
+          "index", "logs", "packed-refs", "commondir", "gitdir")
+# The programs whose words are not all places, though a reader names them as written: an editor in
+# place, and a move (_taken).
+_TAKES = re.compile(r"\A\s*(?:(?:do|then|else|if|!|\{|sudo|command|time|\w+=\S*)\s+)*(?:[^\s'\"]*/)?"
+                    r"(?:((?i:mv|mi|move|move-item))|g?sed|sd|perl|ruby|truncate)(?![\w.-])")
+_INTO = re.compile(r"(?<!\S)-(?:\w*t|-target-directory|(?i:dest\w*))[\s=:]+(\S*)")  # a flag for where a move goes
+_REDIRECTED = re.compile(r"\d*&?[<>]+&?\s*[^\s<>]*")
+
+
+def _in_control(low: str) -> bool:
+    """True when a path part in lower case can be a name a control folder holds, or no name (`.`)."""
+    return _ANY in low or not low.strip(".") or any(_fits(name, low) for name in _HOLDS)
+
+
+def _taken(text: str, start: int, end: int, into: re.Match | None) -> bool:
+    """True when a move takes the word whose last part stands at start:end from its place: any word
+    but the value of the flag that says where they go (`into`), without one any word but the last."""
+    if into:
+        return not into.start(1) <= start < into.end(1)
+    return any(word[0] not in "-;})" for word in _REDIRECTED.sub(" ", text[end:end + 200]).split())
+
+
+# A use of a name: `$h`, `${h}`, `${h[0]}`, `${h%/}`, PowerShell's `$env:H`, `$($h.FullName)`; and a
+# folder spelled in front of one, a path behind it.
 _USE = re.compile(r"\$\{(?:env:)?(\w+)(?:\[[^\]]{0,40}\]|[:%/^,@][^}]{0,200})?\}"
-                  r"|\$\(\$(\w+)(?:\.\w+)*\)|\$(?:env:)?(\w+)(?:\.(?:fullname|pspath)\b)?", re.I)
+                  r"|\$\(\$(\w+)(?:\.\w+|\[[^\]]{0,40}\])*\)|\$(?:env:)?(\w+)(?:\.(?:fullname|pspath)\b)?", re.I)
+_IN_FOLDER, _WITH_PATH = re.compile(r"[/\\][\"']?\Z"), re.compile(r"[\"']?[/\\]")
 
 
 def as_filled(stage: str, ps: bool, dots: bool, held: dict[str, str]) -> str:
     """A stage's text as its shell fills it in, when that names a control folder the stage does not
-    spell itself; else "" (the rules for `.git` written out have read it). `held`: the values the
-    session gave names (hold); `dots`: a wildcard may match a leading dot (DOT_GLOBS)."""
-    text = _USE.sub(lambda m: held.get((m[1] or m[2] or m[3]).lower(), m.group()), stage) if held else stage
+    spell itself; else "" (the rules for `.git` written out have read it). A `.git` that only a list
+    of dot names gives has the mark LISTED behind it. `held`: the values the session gave names
+    (hold); `dots`: a wildcard may match a leading dot (DOT_GLOBS)."""
+    def value(m: re.Match) -> str:
+        put = held.get((m[1] or m[2] or m[3]).lower(), m.group())
+        if put.endswith(LISTED) and _IN_FOLDER.search(stage, max(0, m.start() - 2), m.start()) \
+                and not _WITH_PATH.match(stage, m.end()):
+            return "_"  # `cp "$f" "../x/$f"`: one name of a list behind another folder is a copy by name
+        return put
+    text = _USE.sub(value, stage) if held else stage
     if text == stage and not FILL_HINT.search(stage):
         return ""
     if ps and not _CMDLET.search(stage):
@@ -170,36 +210,43 @@ def as_filled(stage: str, ps: bool, dots: bool, held: dict[str, str]) -> str:
         text = pattern.sub(put, text)
     if dots or ps and _FORCED.search(stage):
         text = _BARE_FOLDER[ps].sub(".git/", text)
-    spelled, gathers, filled = ".git" in stage.lower(), _GATHERS.search(stage), []
+    spelled, takes, filled = ".git" in stage.lower(), _TAKES.search(stage), []
+    into = _INTO.search(text) if takes and takes[1] else None
 
     def part(m: re.Match) -> str:
-        if not _may_be_git(m.group(), ps or dots):
-            return m.group()
-        # `mv tmp/* tmp/.[!.]* .`, `tar -czf dots.tgz .[a-z]*`: the dot names of a folder, whatever they
-        # are, moved in front of the place they go to or put in an archive.
-        if gathers and not re.search("[git]", m.group(), re.I) and text[m.end():m.end() + 1] != "/" \
-                and (not gathers[1] or text[m.end():m.end() + 200].strip()):
-            return m.group()
-        filled.append(not spelled or m.group().lower() != ".git")
+        word, end = m.group(), m.end()
+        if not _may_be_git(word, ps or dots):
+            return word
+        if "*" in word or LISTED in word or not re.search("[git]", word, re.I):  # a list of dot names
+            behind = _BEHIND.match(text, end)
+            if not _in_control(behind[1].lower()) if behind else takes and (
+                    not takes[1] or _taken(text, m.start(), end, into)):
+                return "_"  # `.g*/workflows/ci.yml`; `mv tmp/* tmp/.[!.]* .`, `sed -i s/a/b/ .g*`
+            if not behind:
+                filled.append(True)
+                return ".git" + LISTED
+        filled.append(not spelled or word.lower() != ".git")
         return ".git"
     text = _PATH_PART[ps].sub(part, text)
     return text.replace(_KEPT, "_").replace(_ANY, "$_") if any(filled) else ""
 
 
-# What gives a name a value: an assignment (its value to the next blank outside quotes and `$(..)`),
-# a loop's head, `read`; and the values kept as they are.
-_GIVEN = re.compile(r"(?<![\w$.{-])([A-Za-z_]\w*)(\+?)=(\(?(?:\$\([^()]*(?:\([^()]*\)[^()]*)*\)"
-                    r"|\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^']*'|[^\s;|&'\"])+)", re.S)
+# What gives a name a value: an assignment (an array whole, any other value to the next blank outside
+# quotes and `$(..)`), a loop's head, `read`; and the values kept as they are.
+_GIVEN = re.compile(r"(?<![\w$.{-])([A-Za-z_]\w*)(\+?)=(\([^()]*(?:\([^()]*\)[^()]*)*\)|\(?(?:\$\([^()]*(?:\([^()]*\)"
+                    r"[^()]*)*\)|\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^']*'|[^\s;|&'\"])+)", re.S)
 _LOOP = re.compile(r"(?:for|select)\s+([A-Za-z_]\w*)\s+in\s+(.*)", re.S)
 _READ = re.compile(r"(?:while\s+|until\s+)?(?:IFS=\S*\s+)?read\s(.*)", re.S)
-_PLAIN_VALUE = re.compile(r"[\w./\\*?\[\]{},:~%@+-]{1,300}")
-_CONTROL_TAIL = re.compile(r"(?<![^\s/\\'\"(=])\.git(?:[/\\][\w./\\-]*)?(?![^\s)'\"])", re.I)
+_PLAIN_VALUE = re.compile(r"[\w./\\*?\[\]{},:~%@+\x03-]{1,300}")
+_CONTROL_TAIL = re.compile(r"(?<![^\s/\\'\"(=])\.git\x03?(?:[/\\][\w./\\-]*)?(?![^\s)'\"])", re.I)
 
 
 def hold(stage: str, ps: bool, dots: bool, held: dict[str, str], maybe: bool, handed: str) -> None:
     """Keeps in `held` the values a stage gives names, each as filled: a plain text whole, any other
-    from its control folder on, else none. `maybe`: the shell may skip the stage, so a control
-    folder a name held before it stays. `handed`: what `read` finds in the pipe, when known."""
+    from its control folder on, else none. The folder with no path behind it in a longer text is one
+    name of a list (`X="--exclude=.git --exclude=dist"`), so it is held with the mark LISTED. `maybe`:
+    the shell may skip the stage, so a control folder a name held before it stays. `handed`: what
+    `read` finds in the pipe, when known."""
     from .verify import _GIT_DIR_TEXT, _PS_ASSIGN_HEAD, _git_control_dir
     if ps:
         head = _PS_ASSIGN_HEAD.match(stage)
@@ -215,6 +262,7 @@ def hold(stage: str, ps: bool, dots: bool, held: dict[str, str], maybe: bool, ha
         if not _PLAIN_VALUE.fullmatch(text):
             tail = _CONTROL_TAIL.search(text)
             text = tail[0] if tail else ".git" if _GIT_DIR_TEXT.search(value) else ""
-        text = old if maybe and _git_control_dir(old) else old + text if more and old else text
+            text = ".git" + LISTED if text.rstrip("/\\" + LISTED).lower() == ".git" else text
+        text = old if maybe and _git_control_dir(old.replace(LISTED, "")) else old + text if more and old else text
         if text:
             held[name.lower()] = text
