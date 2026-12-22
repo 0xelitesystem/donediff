@@ -24,6 +24,9 @@ from donediff import cli, evidence
 MOST = getattr(evidence, "_MOST_STATEMENTS", 500)
 PASS = "5 passed in 0.12s"
 HIDDEN = ("masked_exit_code", f"; more than {MOST} statements")
+WHY = (f"the call has more than {MOST} statements, too many for donediff to read how the check's exit code was "
+       "handled, so nothing in its output proves a pass")
+SIGNAL = f"check in a call of more than {MOST} statements, so donediff cannot tell whether its exit code was kept: `"
 BOUND = 2.2  # two times the input: linear about 2, square about 4
 MASKED = ("MEDIUM", "masked_exit_code")
 
@@ -56,8 +59,9 @@ def test_one_statement_more_and_no_check_in_the_call_is_proof(tmp_path):
     assert [m[:2] for m in evidence.masking(command, shell="bash")] == [HIDDEN]
     path = _session(tmp_path, command)
     assert _reading(path) == (["UNVERIFIED"], [MASKED], 17)
-    assert _audit(path).findings[0].evidence.startswith(
-        f"exit code hidden by `; more than {MOST} statements`, so a pass marker in the output is no proof")
+    rep = _audit(path)
+    assert rep.findings[0].evidence.startswith(WHY)
+    assert [g.description.startswith(SIGNAL) for g in rep.gaming_signals] == [True]
 
 
 @pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
@@ -65,6 +69,7 @@ def test_one_statement_more_and_no_check_in_the_call_is_proof(tmp_path):
 def test_whatever_the_output_shows_it_is_no_proof(tmp_path, tool, out):
     path = _session(tmp_path, "cd src; " * MOST + "pytest -q", out, tool=tool)
     assert _reading(path) == (["UNVERIFIED"], [MASKED], 17)
+    assert _audit(path).findings[0].evidence.startswith(WHY)
 
 
 def test_a_printed_failure_still_contradicts_the_claim(tmp_path):
