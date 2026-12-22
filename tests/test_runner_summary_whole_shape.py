@@ -9,9 +9,10 @@ What a failing run prints and an honest run does not:
   line is a failure whatever text stands before it, and also when it is the string value of a JSON log line
   or wrapped after a comma onto the next line;
 - a bare count (playwright's `  1 failed`, mocha's `  1 failing`, a `Tests:` line with no total, a lone `FAIL`)
-  is the same text as a log line, so it is a failure at a line start, or behind a label that stands on the
-  line before or after it too (a workspace, compose or CI prefix), never behind text that stands on one line
-  only (`note: on the last run 2 tests failed`, `health: 2 failing`);
+  is the same text as a log line, so it is a failure at a line start, or behind a label that stands on another
+  line too (a workspace, compose or CI prefix) with the runner's own indent, and only when no clean total of
+  the run stands after it; never behind text that stands on one line only (`note: on the last run 2 tests
+  failed`, `health: 2 failing`);
 - an app log line (`100 rows, 3 errors in 12s`, `Found 3 errors in the legacy fixture`), a test title holding
   `FAIL` and a dotted name, and a line with bang marks round app text are no summaries.
 Terminal escapes of every kind (7-bit and 8-bit CSI, OSC and other control strings, charset selects, lone
@@ -170,16 +171,17 @@ HONEST = [
 
 # ---- today's readings at the class's edges (each with its reason) ----
 EDGES = [
-    # no runner prints this list as its whole summary; one line, so its label stands on no line round it
+    # Robot Framework's whole last line, so it is read behind any label
     ("count_list_with_no_time_behind_a_bracket_label_on_one_line",
-     [sh("npm test", "[api] 5 tests, 4 passed, 1 failed")], T, V100),
-    # a title that names a script file after FAIL has jest's FAIL line shape: read toward caution
+     [sh("npm test", "[api] 5 tests, 4 passed, 1 failed")], T, C0),
+    # a passed test's own line (it starts with ok): its title may name a script file after FAIL
     ("jest_verbose_title_naming_a_script_file_after_fail",
      [sh("npx jest --verbose", "PASS ./a.test.js\n  ok maps FAIL to config.js (2 ms)\n\n"
-         "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total")], T, C0),
-    # two log lines with one colon label, the second ending in a bare count: the shape of a workspace label
+         "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total")], T, V100),
+    # two log lines with one colon label, the second ending in a bare count: the run's own total, after them and with
+    # no label, is clean
     ("log_lines_with_one_label_the_second_ending_in_a_bare_count",
-     [sh("pytest -q -s", "worker: retry\nworker: 2 failed\n" + PASS)], T, C0),
+     [sh("pytest -q -s", "worker: retry\nworker: 2 failed\n" + PASS)], T, V100),
 ]
 
 

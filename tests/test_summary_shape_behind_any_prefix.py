@@ -6,7 +6,7 @@ A failure count is read only in a runner's own summary. The summary is found by 
 labels, yarn's line mark, a build step's `#9 4.512 `, a CI log mark, a timestamp, colour codes. A line that only
 holds a label and a count (`upload queue: 1 failed`) is a log line, not a summary, and a passing run that prints
 one stays a pass. The bare counts that carry no runner words (playwright's `  1 failed`) are read at a line
-start, or behind a label that stands on the line before or after them too.
+start, or behind a label that stands on another line too, when no clean total of the run stands after them.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
@@ -134,7 +134,7 @@ CONTROLS = [
     ("half_jest_line_at_line_start_exit_0", [sh("npm test", "Tests: 1 failed")], C0),
     ("jest_lines_at_line_start_exit_0", [sh("npm test", JEST_TESTS + "\n" + JEST_SUITES)], C0),
     ("playwright_bare_count_at_line_start_exit_0", [sh("npx playwright test", "  1 failed\n  4 passed (2.1s)")], C0),
-    # the same bare count behind a label that stands on the next line too is the runner's line: a failure
+    # the same bare count with the runner's passed count, both behind one label, is the runner's total: a failure
     ("playwright_bare_count_behind_a_label_exit_0",
      [sh("npx playwright test", "[e2e]   1 failed\n[e2e]   4 passed (2.1s)")], C0),
 ]
@@ -166,7 +166,7 @@ SUMMARY_LINES = [
     FIVE + "Failed!  - Failed:     1, Passed:     4, Skipped:     0, Total:     5",
 ]
 NOT_SUMMARY_LINES = [
-    # mocha's failing count is bare: on one line its label stands on no line round it
+    # mocha's failing count is bare: on one line its label stands on no other line
     FIVE + "  1 failing",
     "INFO sync: 2 failed, 5 retried",
     "    upload queue: 1 failed",
