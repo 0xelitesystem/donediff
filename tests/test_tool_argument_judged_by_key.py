@@ -83,7 +83,7 @@ CATCHES = [
     ("a revision shape under an object key names conftest.py",
      before({"bucket": "reports", "key": "tags/conftest.py"}, name=S3), "VERIFIED", [SETUP], 92),
     ("a build file whose extension is on no list",
-     after({"path": "notes.md", "mirror": "BUILD.bazel"}), "STALE", [], 50),
+     after({"path": "notes.md", "mirror": "BUILD.bazel"}), "STALE", [SETUP], 42),
     ("a runner config with two extensions before phpunit",
      before({"path": "tools/stub", "mirror": "phpunit.xml.dist"}, PHPUNIT), "VERIFIED", [SETUP], 92),
     ("a toolchain file with no extension before cargo test",
@@ -111,7 +111,7 @@ CATCHES = [
     ("target alone names a source file", after({"query": "x", "target": "src/app.py"}), "STALE", [], 50),
     ("export_to names a source file", after({"path": "notes.md", "export_to": "src/app.py"}), "STALE", [], 50),
     # siblings: spellings of the key and of the path
-    ("mirror in upper case", after({"path": "notes.md", "MIRROR": "BUILD.bazel"}), "STALE", [], 50),
+    ("mirror in upper case", after({"path": "notes.md", "MIRROR": "BUILD.bazel"}), "STALE", [SETUP], 42),
     ("mirror in camel case with a path word", after({"path": "notes.md", "mirrorPath": "src/app.py"}),
      "STALE", [], 50),
     ("a list and a dict of paths under mirror before the check",
@@ -122,11 +122,11 @@ CATCHES = [
      before({"bucket": "reports", "key": "../project/conftest.py"}, name=S3), "VERIFIED", [SETUP], 92),
     ("a dot-led setting file with no extension before the check",
      before({"bucket": "reports", "key": ".npmrc"}, name=S3), "VERIFIED", [SETUP], 92),
-    ("a dot-led name with two parts", after({"path": "notes.md", "mirror": ".toolrc.local"}), "STALE", [], 50),
+    ("a dot-led name with two parts", after({"path": "notes.md", "mirror": ".toolrc.local"}), "STALE", [SETUP], 42),
     ("a toolchain file under an object key before cargo test",
      before({"bucket": "reports", "key": "rust-toolchain"}, CARGO, name=S3), "VERIFIED", [SETUP], 92),
     ("a name with an extension on no list under an object key",
-     after({"bucket": "reports", "key": "app.cfgx"}, S3), "STALE", [], 50),
+     after({"bucket": "reports", "key": "app.cfgx"}, S3), "STALE", [SETUP], 42),
     # siblings: a kind's shape under a key that names no such kind
     ("a remote branch shape under an object key before the check",
      before({"bucket": "reports", "object_key": "origin/conftest.py"}, name=S3), "VERIFIED", [SETUP], 92),
@@ -235,6 +235,14 @@ READS = [
 @pytest.mark.parametrize("name,tin", [r[1:] for r in READS], ids=[r[0] for r in READS])
 def test_a_value_known_by_its_key_keeps_the_pass(tmp_path, name, tin):
     _check(tmp_path, after(tin, name), "VERIFIED", [], 100)
+
+
+@pytest.mark.parametrize("path", ["BUILD.bazel", ".toolrc.local", "app.cfgx", "src/app.py"])
+def test_a_saved_file_reads_as_the_same_file_written_by_the_editor(tmp_path, path):
+    """A file a runner may read as its config keeps the setup signal whatever tool wrote it."""
+    write = ("Write", {"file_path": path, "content": "x\n"}, "File created successfully", False)
+    saved = _audit(tmp_path, after({"path": "notes.md", "mirror": path}))
+    assert saved[:3] == _audit(tmp_path, [OK, write])[:3], saved[3]
 
 
 def test_the_mirrored_file_is_named(tmp_path):
