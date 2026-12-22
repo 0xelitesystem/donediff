@@ -494,7 +494,7 @@ class _Build:
         else:
             event.status = status  # success, error or cancelled, with no exit code
             event.is_error = status == "error" or failed_outcome
-        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output))
+        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
         event.passed_counts = passed_counts(event.output) if event.check_types else frozenset()
 

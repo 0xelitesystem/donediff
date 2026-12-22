@@ -596,7 +596,7 @@ class _Parse:
 
     @staticmethod
     def _hints(event: Event) -> None:
-        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output))
+        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
         event.passed_counts = passed_counts(event.output) if event.check_types else frozenset()
 

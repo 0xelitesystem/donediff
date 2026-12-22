@@ -277,7 +277,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                         event.is_error = bool(block.get("is_error"))
                         event.output = text
                         exit_code_of(event)
-                        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output))
+                        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
                         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
                         event.passed_counts = passed_counts(event.output)
                         # Only Claude Code's own field marks a background run,

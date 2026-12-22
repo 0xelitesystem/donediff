@@ -507,7 +507,7 @@ def parse_transcript(path: str | Path) -> Session:
                     event.is_error = bool(block.get("is_error"))
                     event.output = text
                     exit_code_of(event)
-                    event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output))
+                    event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
                     event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
                     if event.check_types:
                         event.passed_counts = passed_counts(event.output)

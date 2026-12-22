@@ -10,8 +10,8 @@ the directory part of the program path.
 from __future__ import annotations
 
 import bisect
+import collections
 import functools
-import json
 import re
 
 from .models import ClaimType
@@ -91,7 +91,8 @@ CHECK_TYPES = frozenset({
 # nextest's Summary line, cypress's "N of M failed", ctest's "N tests failed
 # out of M", AVA's "N tests failed" line and swift-testing's "Test run with N
 # tests failed". A zero count is no failure (cargo "0 failed", ctest "0 tests
-# failed"); "Tests failed" with no count before it reads anywhere.
+# failed"); "Tests failed" with no count before it reads anywhere. What these
+# markers find is a doubt, not yet a failure ("whose word a failure is", below).
 #
 # A count of errors is a failure only in the line a runner writes itself, at a
 # line start: the code under test, a test title, a commit subject or a compiler
@@ -150,31 +151,32 @@ _RUNNER_FAILED_LINE = (
 )
 _FAILURE_MARKERS = re.compile(
     r"(?-i:" + _RUNNER_FAILED_LINE + r")"
-    r"|(?-i:\bFAILED\b)|(?<!\d[ \t])\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
+    r"|(?-i:\bFAILED\b)|(?<!\d[ \t])\bTests?[ \t]+failed\b|\bBUILD[ \t]+FAILED\b"
     r"|test result: FAILED"
-    r"|^\S*[ \t]*fail\s+[1-9]\d*\s*$"
+    r"|^\S*[ \t]*fail[ \t]+[1-9]\d*[ \t]*$"
     r"|(?-i:^(?:--- )?FAIL(?::|\s|$))"
     r"|(?-i:" + _RUNNER_ERROR_LINE + r")",
     re.IGNORECASE | re.MULTILINE,
 )
 
-# A runner's summary is known by its whole shape: the runner's own words, its
-# own count words and, where the runner prints one, its time or its total.
-# Such a shape is read wherever it sits on a line, since workspace runners, CI
-# logs, build tools and terminals put any text before it (package prefixes,
-# bracket labels, yarn's line mark, a build step's "#9 4.512 ", timestamps). A
-# count that carries no runner words, time or total ("queue: 1 failed", "note:
-# 2 tests failed", a "Tests:" line with no total, playwright's "  1 failed",
-# mocha's "  1 failing") is the same text as a log line, so it is read at a line
-# start (the markers above), or behind a label that stands on the line before
-# or after it too (see _runner_view). A shape starts at a word start, and a
-# count list only at its first count (not right after another count and its
-# word), and every list puts its one failed count in one place, so a long line
-# is read in one pass.
+# -- whose word a failure is ---------------------------------------------------------
+# A printed failure counts against a claim only when it is the runner's own word: its
+# totals in their whole shape (its own words, up to where the runner ends the line), or a
+# failure block (mocha's passing and failing counts, playwright's failed count with its
+# list or its passed count, bun's counts with the line that closes them, ava's count under
+# its rule), at a line start or behind a wrapper's label. Such totals count every time they
+# are printed: two modules or two packages each have their own. Everything else that looks
+# like a failure (the markers above, a total inside a sentence, a JSON message, a print the
+# runner itself marks as captured) may be a test's title, a log line or a quoted text. It
+# is a doubt, and counts only when no clean total of the run stands after it: a passing run
+# closes with its own clean total, and what its tests print stands before that. The line of
+# a test that passed never counts, whatever its title says.
 _TERMINAL_CONTROL = re.compile(
-    # a control string (OSC titles and hyperlinks, DCS, SOS, PM, APC), 7-bit or
-    # 8-bit, up to its end mark or the line end
-    r"(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)?"
+    # a control string (OSC titles and hyperlinks, DCS, SOS, PM, APC): 7-bit up to its end
+    # mark or the line end; 8-bit only with its end mark (without one the byte is a letter
+    # read in the wrong code page, and the text after it is shown)
+    r"\x1b[\]PX^_][^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)?"
+    r"|[\x90\x98\x9d\x9e\x9f][^\x07\x1b\x9c\r\n\x90\x98\x9d\x9e\x9f]*(?:\x07|\x1b\\|\x9c)"
     # CSI (colours, cursor moves), 7-bit or 8-bit
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     # any other escape: charset selects, keypad and save modes
@@ -186,134 +188,237 @@ _SHAPE_START = r"(?<![\w.])"
 # A count list starts at a digit, and not right after another count and its
 # word; the longest count word the lists below take is 12 letters.
 _COUNTS_START = r"(?=\d)" + _SHAPE_START + "".join(r"(?<!\d \w{%d}, )" % n for n in range(1, 13))
+_SOME = r"[1-9]\d*"
+_END = r"[ \t]*$"
 _PYTEST_WORD = r"(?:failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)"
-# The shapes that start with a count, and those that start with a runner's
-# word, each behind one start check (read once per place on a line).
-_COUNT_SHAPES = (
-    # pytest's count line, in its banner or not, ending in its own time (two decimals)
-    r"(?:\d+ (?!failed\b|errors?\b)" + _PYTEST_WORD + r", )*+[1-9]\d* (?:failed|errors?)"
-    r"(?:, \d+ " + _PYTEST_WORD + r")*+ in \d+\.\d\d(?:s| seconds)(?: \(\d+:\d\d:\d\d(?:\.\d+)?\))?"
-    r"[ \t]*(?:=+[ \t]*)?$"
-    # rspec, jasmine and mix counts; minitest's
-    r"|(?:\d+ (?!(?:examples?|specs?|tests?), [1-9]\d* failures?\b)\w{1,12}, )*+\d+ (?:examples?|specs?|tests?), [1-9]\d* failures?"
-    r"(?:, \d+ \w+)*(?:[ \t]+\([^()\n]*\))?[ \t]*$"
-    r"|\d+ runs?, \d+ assertions?, (?:[1-9]\d* failures?, \d+ errors?|\d+ failures?, [1-9]\d* errors?)"
-    r"(?:, \d+ skips?)?[ \t]*$"
-    # gradle, ctest, cypress
-    r"|\d+ tests? completed, [1-9]\d* failed\b"
-    r"|\d+% tests passed, [1-9]\d* tests? failed out of \d+"
-    r"|[1-9]\d* of \d+ failed \(\d+%\)"
-    # bun: a fail count, then its own "Ran N tests across N files." line
-    r"|[1-9]\d* fail[ \t]*\n(?:[^\n]*\n){0,3}?[^\n]*?(?<![\w.])Ran \d+ tests? across \d+ files?\."
-    # cucumber's and behave's counts
-    r"|\d+ (?:scenarios?|steps?) \((?:\d+ (?!fail)\w+(?:,| \|) )*[1-9]\d* "
-    r"(?:failed|failing|failures?)(?:(?:,| \|) \d+ \w+)*\)[ \t]*$"
-    r"|\d+ (?:features?|scenarios?|steps?) passed, [1-9]\d* failed(?:, \d+ \w+)*[ \t]*$"
-    # eslint, pyright, MSBuild, rspec's errors outside examples
-    r"|[1-9]\d* problems? \([1-9]\d* errors?,"
-    r"|[1-9]\d* errors?, \d+ warnings?, \d+ informations?\b"
-    r"|[1-9]\d* Error\(s\)"
-    r"|\d+ examples?, \d+ failures?, [1-9]\d* errors? occurred outside of examples"
+_PYTEST_TIME = r" in \d+\.\d\d(?:s| seconds)(?: \(\d+:\d\d:\d\d(?:\.\d+)?\))?[ \t]*(?:=+[ \t]*)?$"
+_HOLDS_PASSED = r"(?=(?:\d+ (?!passed\b)\w{1,12}, )*+\d+ passed\b)"  # one of the list's counts is of passed tests
+_NO_FAILED = r"(?:\d+ (?!failed\b|errors?\b)\w{1,12}, )*+"
+_RSPEC_WORD = r"(?:examples?|specs?|tests?)"
+_CUKE_WORD = r"(?:scenarios?|steps?)"
+
+# The runners' totals, one row per form: name (a name ending in _w is a second form of the
+# same runner), the total that counts a failure, the clean total. Each runs from the
+# runner's first word to where the runner ends the line; every list reads its items once.
+_TOTALS_FROM_A_COUNT = (
+    # pytest's count line ends in its own time (two decimals); a plugin may add its own count
+    # word to a list that also counts passed tests
+    ("pytest",
+     r"(?:\d+ (?!failed\b|errors?\b)" + _PYTEST_WORD + r", )*+" + _SOME + r" (?:failed|errors?)"
+     r"(?:, \d+ " + _PYTEST_WORD + r")*+" + _PYTEST_TIME
+     + r"|" + _HOLDS_PASSED + _NO_FAILED + _SOME + r" (?:failed|errors?)(?:, \d+ \w{1,12}\b)*+" + _PYTEST_TIME,
+     _HOLDS_PASSED + _NO_FAILED + r"\d+ (?!failed\b|errors?\b)\w{1,12} in \d+(?:\.\d+)? ?s(?:econds)?\b[^\n]*$"),
+    # rspec, jasmine, mix, bats
+    ("rspec",
+     r"(?:\d+ (?!" + _RSPEC_WORD + r", [1-9]\d* failures?\b)\w{1,12}, )*+\d+ " + _RSPEC_WORD + r", " + _SOME
+     + r" failures?(?:, \d+ \w{1,12}\b)*+(?:[ \t]+\([^()\n]*\))?" + _END
+     + r"|\d+ examples?, \d+ failures?, " + _SOME + r" errors? occurred outside of examples" + _END,
+     r"(?:\d+ (?!" + _RSPEC_WORD + r", 0 failures\b)\w{1,12}, )*+\d+ " + _RSPEC_WORD
+     + r", 0 failures(?:, \d+ \w{1,12}\b)*+(?:[ \t]+\([^()\n]*\))?" + _END),
+    ("minitest",
+     r"\d+ runs?, \d+ assertions?, (?:" + _SOME + r" failures?, \d+ errors?|\d+ failures?, " + _SOME + r" errors?)"
+     r"(?:, \d+ skips?)?" + _END,
+     r"\d+ runs?, \d+ assertions?, 0 failures, 0 errors\b[^\n]*$"),
+    ("gradle", r"\d+ tests? completed, " + _SOME + r" failed(?:, \d+ skipped)?" + _END, None),
+    ("ctest", r"\d+% tests passed, " + _SOME + r" tests? failed out of \d+" + _END,
+     r"100% tests passed, 0 tests failed out of \d+"),
+    ("cypress", _SOME + r" of \d+ failed \(\d+%\)", None),
+    ("cucumber",
+     r"\d+ " + _CUKE_WORD + r" \((?:\d+ (?!fail)\w+(?:,| \|) )*+" + _SOME
+     + r" (?:failed|failing|failures?)(?:(?:,| \|) \d+ \w+)*+\)" + _END,
+     r"\d+ " + _CUKE_WORD + r" \(\d+ passed\)" + _END),
+    ("behave",
+     r"\d+ (?:features?|" + _CUKE_WORD + r") passed, " + _SOME + r" failed(?:, \d+ \w+)*+" + _END,
+     r"\d+ (?:features?|" + _CUKE_WORD + r") passed, 0 failed\b[^\n]*$"),
+    ("robot", r"\d+ tests?(?: total)?, \d+ passed, " + _SOME + r" failed(?:, \d+ skipped)?" + _END,
+     r"\d+ tests?(?: total)?, \d+ passed, 0 failed\b[^\n]*$"),
+    ("eslint", _SOME + r" problems? \(" + _SOME + r" errors?, \d+ warnings?\)" + _END, None),
+    ("pyright", _SOME + r" errors?, \d+ warnings?, \d+ informations?" + _END, None),
+    ("msbuild", _SOME + r" Error\(s\)" + _END, None),
+    # runners whose failed count is a bare count: only the clean total has a shape
+    ("playwright", None, _SOME + r" passed(?: \(\d+(?:\.\d+)?(?:ms|s|m|h)\))?" + _END),
+    ("mocha", None, _SOME + r" passing(?: \([^()\n]*\))?" + _END),
+    ("ava", None, _SOME + r" tests? passed" + _END),
+    ("bun", None, r"0 fail" + _END),
+    # a hand-written runner: one line of counts, passed and failed among them
+    ("list",
+     _HOLDS_PASSED + r"(?:\d+ (?!failed\b|failing\b)\w{1,12}, )*+" + _SOME + r" failed(?:, \d+ \w{1,12}\b)*+" + _END,
+     _HOLDS_PASSED + r"(?:(?:0 (?:failed|errors?|failures?)"
+     r"|\d+ (?!failed\b|failing\b|errors?\b|failures?\b)\w{1,12})(?:, |[ \t]*$))++$"),
 )
-_WORD_SHAPES = (
-    # jest's Tests and Test Suites lines with their total, vitest's with theirs
-    r"(?:Test Suites|Tests):[ \t]+(?:\d+ (?!failed\b)\w+, )*+[1-9]\d* failed, "
-    r"(?:\d+ \w+, )*+(?:\d+ of )?\d+ total[ \t]*$"
-    r"|(?:Test Files|Tests)[ \t]+(?:\d+ (?!failed\b)\w+ \| )*+[1-9]\d* failed(?: \| \d+ \w+)*+ \(\d+\)[ \t]*$"
-    # surefire, phpunit, XCTest, cargo nextest, swift-testing, the older dotnet test host
-    r"|Tests run: \d+, (?:Failures: [1-9]\d*, Errors: \d+|Failures: \d+, Errors: [1-9]\d*), Skipped: \d+\b"
-    r"|Tests: \d+, Assertions: \d+, (?:Errors: \d+, )?(?:Errors|Failures): [1-9]\d*\b"
-    r"|Executed \d+ tests?, with [1-9]\d* failures?\b"
-    r"|Summary \[[^\[\]\n]*\] \d+ tests? run: (?:\d+ (?!failed\b)\w+, )*+[1-9]\d* failed\b"
-    r"|Test run with \d+ tests? failed after\b"
-    r"|Test Run (?:Failed|Aborted)\.[ \t]*$"
-    # collection errors, vitest, unittest
-    r"|ERROR collecting\b"
-    r"|Errors[ \t]+[1-9]\d* errors?\b"
-    r"|\((?:(?!errors=[1-9])\w+=\d+, )*+errors=[1-9]\d*(?:, \w+=\d+)*+\)[ \t]*$"
-    # ruff, mypy and tsc: "Found N errors" with one of their own endings
-    r"|Found [1-9]\d* errors?(?:\.| in \d+ files?(?:\.| \(checked \d+ source files?\))"
-    r"| in the same file, starting at: \S+| in \S+:\d+| \(\d+ fixed, [1-9]\d* remaining\)\.)?"
-    r"(?:[ \t]+Watching for file changes\.)?[ \t]*$"
-    # rustc and cargo, coverage, phpunit, dotnet
-    r"|error(?:\[E\d+\]:|: (?:could not compile|test failed|aborting due to)\b)"
-    r"|ERROR: Coverage for \w+ \(|Jest: \"[^\"\n]*\" coverage threshold for \w+ \("
-    r"|(?:ERRORS|FAILURES)![ \t]*$"
-    r"|Failed![ \t]+-[ \t]+Failed:[ \t]*[1-9]"
-    # go test's FAIL line for a package, and jest's FAIL line for a test file (a script file name)
-    r"|FAIL[ \t]+\S+[ \t]+\d+(?:\.\d+)?s[ \t]*$"
-    r"|FAIL[ \t]+(?:\S+[ \t]+)?\S+\.(?:[cm]?[jt]sx?|vue|svelte)(?:[ \t]+\(\d+(?:\.\d+)? ?m?s\))?[ \t]*$"
+_TOTALS_FROM_A_WORD = (
+    ("jest",
+     r"(?:Test Suites|Tests):[ \t]+(?:\d+ (?!failed\b)\w+, )*+" + _SOME + r" failed, (?:\d+ \w+, )*+"
+     r"(?:\d+ of )?\d+ total" + _END,
+     r"(?:Test Suites|Tests):[ \t]+(?:(?:0 failed|\d+ (?!failed\b)\w+), )++(?:\d+ of )?\d+ total" + _END),
+    ("vitest",
+     r"(?:Test Files|Tests)[ \t]+(?:\d+ (?!failed\b)\w+ \| )*+" + _SOME + r" failed(?: \| \d+ \w+)*+ \(\d+\)" + _END
+     + r"|Errors[ \t]+" + _SOME + r" errors?" + _END,
+     r"(?:Test Files|Tests)[ \t]+(?:\d+ (?!failed\b)\w+ \| )*+\d+ (?!failed\b)\w+ \(\d+\)" + _END),
+    ("pest",
+     r"Tests:[ \t]+(?:\d+ (?!failed\b)\w+, )*+" + _SOME + r" failed(?:, \d+ \w+)*+ \(\d+ assertions?\)" + _END,
+     r"Tests:[ \t]+(?:\d+ (?!failed\b)\w+, )*+\d+ (?!failed\b)\w+ \(\d+ assertions?\)" + _END),
+    # surefire's TOTAL line. Its line for one class goes on with a time: a class that failed
+    # and passed on surefire's own rerun has a failure there and none in the total.
+    ("maven",
+     r"Tests run: \d+, (?:Failures: " + _SOME + r", Errors: \d+|Failures: \d+, Errors: " + _SOME + r"), "
+     r"Skipped: \d+(?:, Flakes: \d+)?" + _END,
+     r"Tests run: \d+, Failures: 0, Errors: 0, Skipped: \d+(?:, Flakes: \d+)?" + _END + r"|BUILD SUCCESS" + _END),
+    ("phpunit",
+     r"Tests: \d+, Assertions: \d+, (?:Errors: \d+, )?(?:Errors|Failures): " + _SOME
+     + r"(?:, [A-Z][\w ]{1,24}: \d+)*+\.?" + _END + r"|(?:ERRORS|FAILURES)!" + _END,
+     r"OK \(\d+ tests?, [^()\n]*\)" + _END + r"|OK, but [^\n]*$"),
+    # unittest's OK counts under its "Ran N tests in" line only (_RAN_TESTS)
+    ("unittest", r"FAILED \([a-z ]{1,30}=\d+(?:, [a-z ]{1,30}=\d+)*+\)" + _END,
+     r"OK(?: \([a-z ]{1,30}=\d+(?:, [a-z ]{1,30}=\d+)*+\))?" + _END),
+    ("xctest",
+     r"Executed \d+ tests?, with " + _SOME + r" failures?(?: \(\d+ unexpected\))?"
+     r"(?: in [\d.]+ \([\d.]+\) seconds)?" + _END,
+     r"Executed \d+ tests?, with 0 failures\b[^\n]*$"),
+    ("swift", r"Test run with \d+ tests?(?: in \d+ suites?)? failed after\b",
+     r"Test run with \d+ tests?(?: in \d+ suites?)? passed after\b"),
+    ("nextest",
+     r"Summary \[[^\[\]\n]*\][ \t]+\d+ tests? run: (?:\d+ (?!failed\b)\w+(?: \([^()\n]*\))?, )*+" + _SOME + r" failed\b",
+     r"Summary \[[^\[\]\n]*\][ \t]+\d+ tests? run: "
+     r"(?:\d+ (?!failed\b|timed\b|exec\b)\w+(?: \([^()\n]*\))?(?:, |[ \t]*$))++$"),
+    ("cargo", r"test result: FAILED\.", r"test result: ok\."),
+    ("rust", r"error(?:\[E\d+\]:|: (?:could not compile|test failed|aborting due to)\b)", None),
+    ("dotnet", r"Failed![ \t]+-[ \t]+Failed:[ \t]*" + _SOME + r"\b|Test Run (?:Failed|Aborted)\." + _END,
+     r"Passed![ \t]+-[ \t]+Failed:[ \t]*0\b|Test Run Successful\." + _END),
+    # ruff, mypy, tsc, eslint formatters: the count, then only the tool's own second count,
+    # file count, place or fixer's count (a fixer that left nothing is no failure)
+    ("found",
+     r"Found " + _SOME + r" errors?(?![ \t]*$)(?:(?:,| and) \d+ warnings?)?"
+     r"(?: in \d+ files?(?: \([^()\n]*\))?| in (?:(?! Found \d)[^\n])*?\.\w{1,6}:\d+"
+     r"| \(\d+ fixed, " + _SOME + r" remaining\))?\.?(?:[ \t]+Watching for file changes\.)?" + _END, None),
+    ("found_alone", r"Found " + _SOME + r" errors?" + _END, None),
+    ("coverage",
+     r"ERROR: Coverage (?:for \w+ \(|failure: )|Jest: \"[^\"\n]*\" coverage threshold for \w+ \("
+     r"|FAIL Required test coverage of\b", None),
+    ("go",
+     r"FAIL[ \t]+\S+[ \t]+(?:\d+(?:\.\d+)?s|\[(?:build|setup) failed\])" + _END
+     + r"|--- FAIL: \S+(?: \(\d+(?:\.\d+)?s\))?" + _END,
+     r"ok[ \t]+\S+[ \t]+(?:\d+(?:\.\d+)?s|\(cached\))"),
+    # jest's and vitest's FAIL line: a script file, or any file named after a test
+    ("jest_w",
+     r"FAIL[ \t]+(?:\S+[ \t]+)?\S+\.(?:[cm]?[jt]sx?|vue|svelte)"
+     r"(?:[ \t]+(?:\(\d+(?:\.\d+)? ?m?s\)|[>\u203a\[][^\n]*))?" + _END
+     + r"|FAIL[ \t]+(?=\S*(?:test|spec))\S*\.[a-z]\w{0,9}" + _END, None),
+    ("node",
+     r"#[ \t]+failed " + _SOME + r" of \d+ tests?\b|[#\u2139][ \t]+fail[ \t]+" + _SOME + _END
+     + r"|# FAIL:[ \t]+" + _SOME + _END,
+     r"[#\u2139][ \t]+fail[ \t]+0" + _END + r"|#[ \t]+failed 0 of \d+ tests?\b|# FAIL:[ \t]+0" + _END
+     + r"|# ok" + _END),  # tape's last line
+    ("gradle_w", r"BUILD FAILED(?: in [\w. ]{1,40})?" + _END, r"BUILD SUCCESSFUL\b"),
+    ("deno", r"FAILED \| \d+ passed(?: \([^()\n]*\))? \| " + _SOME + r" failed\b",
+     r"ok \| \d+ passed(?: \([^()\n]*\))? \| 0 failed\b"),
+    ("karma", r"Executed \d+ of \d+ \(" + _SOME + r" FAILED\)|TOTAL: " + _SOME + r" FAILED\b",
+     r"Executed \d+ of \d+ SUCCESS\b|TOTAL: \d+ SUCCESS\b"),
+    ("xcode", r"\*\* TEST FAILED \*\*", r"\*\* TEST SUCCEEDED \*\*"),
+    ("bazel", r"//\S+[ \t]+(?:\([^()\n]*\)[ \t]+)?FAILED in \d", None),
+    ("pytest_w", r"(?<!=)=+ ERRORS =+" + _END + r"|_+ ERROR collecting [^\n]*_" + _END, None),
+    ("cypress_w", None, r"All specs passed!"),
+    ("gtest", None, r"\[  PASSED  \] \d+ tests?\."),
 )
-_SUMMARY_BEHIND_ANY_PREFIX = re.compile(
-    _COUNTS_START + r"(?:" + _COUNT_SHAPES + r")"
-    r"|" + _SHAPE_START + r"(?:" + _WORD_SHAPES + r")"
-    # tap and node --test marks; go test's FAIL line for a test
-    r"|(?<!\S)#[ \t]+failed [1-9]\d* of \d+ tests?\b"
-    r"|(?<!\S)[#\u2139][ \t]+fail[ \t]+[1-9]\d*[ \t]*$"
-    r"|(?<![\w-])--- FAIL: \S+(?: \(\d+(?:\.\d+)?s\))?[ \t]*$"
-    r"|(?<![\w=])=+ ERRORS =+[ \t]*$"
-    # pytest's stop banner in its own words, and make's error line (each end is
-    # looked for once per line)
-    r"|^(?=[^\n]* !{3,}[ \t]*$)[^\n]*?(?<![!\w])!{3,} "
-    r"(?:[\w.]*Interrupted: |stopping after |KeyboardInterrupt\b|[\w.]*Exit: )"
-    r"|^(?=[^\n]*\bError [1-9])[^\n]*?(?<![\w.-])make(?:\[\d+\])?: \*\*\* ",
-    re.MULTILINE,
-)
-
-# A label is the leading part two neighbour lines share, up to a count (a word
-# of digits, never part of a label), with any digits inside a word read as any
-# digits (timestamps, "[1]", "app-1"), and ending in a part that ends in a mark
-# (":", "|", "]", ")", "}", ">", "#", a box bar) or holds a digit (a time). A
-# source location ("a_test.go:12: ") is where a test's own log line comes
-# from, not a label.
-_COUNT_WORD = re.compile(r"(?<!\S)\d+(?!\S)")
-_ANY_DIGIT = str.maketrans("123456789", "000000000")
-_LABEL_PART = re.compile(r"(\S+)[ \t]+")
-_LABEL_MARK = re.compile(r"[:|\])}>#\u2502]$|\d")
-_SOURCE_PLACE = re.compile(r"\.\w+:\d+(?::\d+)?:$")
 
 
-def _shared_length(a: str, b: str) -> int:
-    """How many leading characters a and b share."""
-    lo, hi = 0, min(len(a), len(b))
-    if a[:hi] == b[:hi]:
-        return hi
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        if a[:mid] == b[:mid]:
-            lo = mid
-        else:
-            hi = mid
-    return lo
+def _totals(side: int) -> re.Pattern[str]:
+    """One pattern for every failing (side 1) or clean (side 2) total, a named group per row."""
+    def rows(table):
+        return "|".join(f"(?P<{row[0]}>{row[side]})" for row in table if row[side])
+    return re.compile(_COUNTS_START + r"(?:" + rows(_TOTALS_FROM_A_COUNT) + r")"
+                      r"|" + _SHAPE_START + r"(?:" + rows(_TOTALS_FROM_A_WORD) + r")")
 
 
-def _label_end(key: str, shared: int) -> int:
-    """Where the label ends in the first `shared` characters of a line's key
-    (0 when they hold none)."""
-    end = 0
-    for part in _LABEL_PART.finditer(key, 0, shared):
-        if _LABEL_MARK.search(part.group(1)) and not _SOURCE_PLACE.search(part.group(1)):
-            end = part.end()
-    return end
-
-
-def _json_strings(text: str) -> list[str]:
-    """The lines of every string value in a JSON object line, terminal control
-    text dropped (a log line that carries a runner's line in a value)."""
-    try:
-        value = json.loads(text)
-    except (ValueError, RecursionError):
-        return []
-    found, todo = [], [value]
-    while todo:
-        item = todo.pop()
-        if isinstance(item, str):
-            found.extend(_lines(item))
-        elif isinstance(item, dict):
-            todo.extend(item.values())
-        elif isinstance(item, list):
-            todo.extend(item)
-    return found
+_FAILING_TOTAL, _CLEAN_TOTAL = _totals(1), _totals(2)
+# pytest's stop banner in its own words, and make's error line (each end is looked for once
+# per line, see _failing_total)
+_STOP_BANNER = re.compile(r"(?<![!\w])!{3,} (?:[\w.]*Interrupted: |stopping after |KeyboardInterrupt\b|[\w.]*Exit: )")
+_MAKE_STOP = re.compile(r"(?<![\w.-])g?make(?:\[\d+\])?: \*\*\* ")
+_MAKE_ERROR = re.compile(r"\bError [1-9]")
+# Runners print their totals at their first column, so an indented total is a title in a list
+# (unless the clean totals stand at that column too). These runners indent theirs, and print
+# the line named here right before or after it; a mark or a tab before the total does too.
+_STANDS_BESIDE = {
+    "vitest": re.compile(r"[ \t]*(?:Test Files|Tests|Errors)[ \t]"),
+    "pest": re.compile(r"[ \t]*Duration:"),
+    "msbuild": re.compile(r"[ \t]*\d+ Warning\(s\)"),
+    "nextest": re.compile(r"[ \t]*-{4}"),
+    "xctest": re.compile(r"[ \t]*(?:Test Suite '|Executed \d)"),
+    "cypress": re.compile(r"[ \t]*\u2514"),  # the table's last border
+}
+_MARKS_ONLY = re.compile(r"[^\w\"'`(\[{<+-]*")
+_OWN_MARK = re.compile(r"(?<![ \t])[ \t]+[^\w\s\"'`(\[{<+\-:|\])}>#\u2502]+$")  # a cross before a total
+_MAVEN_LEVEL = re.compile(r"\[(?:INFO|WARNING|ERROR)\]$")  # Maven's own mark on every line it writes
+_RAN_TESTS = re.compile(r"\bRan \d+ tests? in \d")
+# A wrapper's label starts at the first column and ends in a mark or a stamp (a time, a date,
+# a build step's seconds). A source place ("a_test.go:12:", "sync.py:42") is where a log
+# line comes from, not a label.
+_STAMP = r"\d+(?:[-:.,T/]\d+)+(?:Z|[+-]\d\d:?\d\d)?"
+_ANY_STAMP = re.compile(r"(?<![\w.])" + _STAMP + r"(?!\w)")
+_LABEL_END = re.compile(r"[:|\])}>#\u2502]$|(?<![^\s\[(])" + _STAMP + r"$")
+_SOURCE_PLACE = re.compile(r"\.[A-Za-z]\w*:\d+(?::\d+)?:?$")
+_INDENTED_PART = re.compile(r"\S[ \t]{3,}[^\s|\u2502]")  # past an indent the runner's own text begins ("web:   [a] ")
+_LABEL_MOST = 200  # characters
+_NAMES = re.compile(r"[\w@.~/-]+")
+_WORD = re.compile(r"\S+")
+# The first look at a line, so that a long log full of the word "error" is read fast: a
+# failure word beside a count, or one of the runners' own words. Nothing the patterns here
+# read as a failure lacks one of these.
+_FAILURE_WORDS = ("fail", "error", "!!!", "coverage threshold", "aborted")
+_FAILURE_CAPITALS = ("FAIL", "ERRORS", "ERROR collecting", "!!!")
+_FAILURE_SIGN = re.compile(  # read on the line in small letters
+    r"coverage threshold|test run aborted|error\[e\d|error: (?:could|test|aborting|coverage)"
+    r"|\d[ \t]+(?:tests?[ \t]+)?(?:fail|error)|(?:fail(?:ed|ing|ures?)?|errors?)[:=]?[ \t]*[1-9]"
+    r"|tests?[ \t]+failed|run[^\n]{0,60}failed")
+_PASS_WORD = re.compile(r"pass|\bok\b|success|succeeded|\b0 fail|fail(?:ed|ures)?:?[ \t]+0", re.IGNORECASE)
+# The line of a test that passed, or that only names the test about to run, in the runners'
+# own marks.
+_PASS_MARK = re.compile(r"(?:^|[ \t])(?:[\u2713\u2714\u221a\u2705]|\(pass\))(?=[ \t])")
+_FAIL_MARK = re.compile(r"[\u00d7\u2715\u2716\u2717\u2718\u274c]|\(fail\)")
+_ENDS_PASSED = re.compile(r"[ \t]PASSED(?:[ \t]+\[[ \d]+%\])?[ \t]*$|\.\.\.[ \t]*ok(?:[ \t]+\([^()\n]*\))?[ \t]*$")
+_STARTS_PASSED = re.compile(
+    r"[ \t]*ok[ \t]+(?:-[ \t]+)?[^\s\d]"
+    r"|(?:[^\n]{0,200}?[:|\])>\dZ][ \t]++|[ \t]*+)(?:ok[ \t]+\d+[ \t]+\S|PASSED[ \t]+\S+::|PASS[ \t]+\S*[\w-]\.\w"
+    r"|--- PASS: |=== (?:RUN|PAUSE|CONT|NAME)[ \t]|# Subtest: |\[ +OK +\]|\[ RUN +\])"
+    r"|[ \t]*Passed [^\n]*\[[^\[\]\n]*\][ \t]*$")
+# Forms the markers above read that are no whole total: which runner's, when one prints it.
+_BARE_FORM = re.compile(
+    r"[ \t]*(?:(?P<ava>[1-9]\d* tests? failed[ \t]*$)|(?P<playwright>[1-9]\d* failed[ \t]*$)"
+    r"|(?P<mocha>[1-9]\d* failing[ \t]*$)"
+    r"|(?P<jest>(?:Test Suites|Tests):[ \t])|(?P<vitest>(?:Test Files|Tests)[ \t])"
+    r"|(?P<go>FAIL[ \t]*$)|(?P<pytest>FAILED \S+\.py\b|\S+\.py::)|(?P<gtest>\[  FAILED  \]|[1-9]\d* FAILED TESTS?\b)"
+    r"|(?P<list>" + _HOLDS_PASSED + r"))")
+# Behind a label only these: one count with the runner's own indent past the label's blank
+# (mocha, playwright, ava), FAIL alone (go), "FAIL: name" (automake).
+_BARE_BEHIND_LABEL = re.compile(
+    r"(?<=[ \t]{3})[1-9]\d* (?:failed|failing|tests? failed)[ \t]*$|(?<=[ \t])FAIL(?:: \S+)?[ \t]*$")
+_MOCHA_FAILING = re.compile(r"(?<![\w.])[1-9]\d* failing[ \t]*$")
+_MOCHA_BEFORE = re.compile(r"(?<![\w.])\d+ (?:passing|pending)(?: \([^()\n]*\))?[ \t]*$")
+_BUN_FAIL = re.compile(r"(?<![\w.])[1-9]\d* fail[ \t]*$")
+_BUN_CLOSE = re.compile(r"(?<![\w.])Ran \d+ tests? across \d+ files?\.")
+_FAILED_COUNT = re.compile(r"(?<![\w.])[1-9]\d* (?:tests? )?failed[ \t]*$")
+_LISTED_TEST = re.compile(r"(?<!\S)\S+:\d+:\d+ [\u203a>] ")  # playwright: "a.spec.ts:3:1 > signs in"
+_TIMED_PASSED = re.compile(r"(?<![\w.])\d+ passed \(\d+(?:\.\d+)?(?:ms|s|m|h)\)[ \t]*$")
+_AVA_RULE = re.compile(r"(?:^|[ \t])\u2500[ \t]*$")
+# JSON log lines and reports: the keys that hold a printed line, and those that hold a test's
+# title (which may say anything).
+_MESSAGE_KEYS = frozenset({"msg", "message", "log", "line", "text", "output", "stdout", "stderr", "data", "body",
+                           "content"})
+_TITLE_KEYS = frozenset({"title", "fulltitle", "fullname", "name", "testname", "displayname", "ancestortitles",
+                         "description", "suite"})
+_NAMED_VALUE = re.compile(r"[ \t]*\"(\w+)\"[ \t]*:[ \t]*\"")  # one key and its text on a line of a report
+# The runner's own heading of what a test printed: pytest's captured blocks, vitest's and
+# jest's console blocks, dotnet's output messages.
+_CAPTURE_HEAD = re.compile(
+    r"^(?:(?P<rule>-{2,} Captured \w+ \w+ -{2,})|(?P<console>[ \t]+console\.\w+)"
+    r"|(?:stdout|stderr) \| (?:\S+\.\w+(?: > [^\n]*)?|unknown test)|[ \t]*Standard (?:Output|Error) Messages:)[ \t]*$",
+    re.MULTILINE)
+# Programs that print a file's lines as they are (`git show` too: a diff or a grep puts its
+# own mark or place before them).
+_FILE_PRINTERS = frozenset({"cat", "type", "gc", "get-content", "head", "tail", "less", "more", "bat",
+                            "sed", "awk", "jq"})
+_WRITTEN_FILE = re.compile(r"(?:>|\btee(?:-object)?[ \t]+(?:-a[ \t]+)?)[ \t]*[\"']?([^\s\"'|&;<>]+)", re.IGNORECASE)
 
 
 def _lines(text: str) -> list[str]:
@@ -322,48 +427,281 @@ def _lines(text: str) -> list[str]:
     return _TERMINAL_CONTROL.sub("", text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
-def _runner_view(output: str) -> tuple[str, str, str]:
-    """Three texts read once each: the output's lines (escapes gone, a carriage
-    return a line end); the rest of each line after a label that stands on the
-    line before or after it too, read with the line-start markers; and the
-    lines read only for a whole summary: a line that ends in a comma joined with
-    the next (a summary wrapped in two), and the string values of a JSON object
-    line."""
-    lines = _lines(output)
-    keys = []
+def _family(found: re.Match[str]) -> str:
+    """The runner whose form a total or a bare form is."""
+    return (found.lastgroup or "").removesuffix("_w")
+
+
+def _failing_total(line: str) -> tuple[re.Match[str], str] | None:
+    """The first whole failing total on the line, with its runner."""
+    found = _FAILING_TOTAL.search(line)
+    if found:
+        return found, _family(found)
+    if line.rstrip().endswith("!!!") and (found := _STOP_BANNER.search(line)):
+        return found, "pytest"
+    if _MAKE_ERROR.search(line) and (found := _MAKE_STOP.search(line)):
+        return found, "make"
+    return None
+
+
+def _suspect(line: str) -> bool:
+    """Whether the line can hold anything the patterns here read as a failure."""
+    low = line.lower()
+    return any(word in low for word in _FAILURE_WORDS) and (
+        any(word in line for word in _FAILURE_CAPITALS) or bool(_FAILURE_SIGN.search(low)))
+
+
+def _passed_test(line: str) -> bool:
+    """The line of a test that passed: its title may say anything."""
+    if _PASS_MARK.search(line) and not _FAIL_MARK.search(line):
+        return True
+    ends = _ENDS_PASSED.search(line)
+    if ends and ("::" in line or " > " in line or ends.group().startswith(".")):
+        return True
+    return bool(_STARTS_PASSED.match(line))
+
+
+def _label(lead: str) -> str | None:
+    """The wrapper's label the text before a runner's line is, its stamps read as one
+    stamp and its blanks as one blank, or None when that text is no label."""
+    if not lead or len(lead) > _LABEL_MOST or lead[0] in " \t" or not _LABEL_END.search(lead) \
+            or _SOURCE_PLACE.search(lead) or _INDENTED_PART.search(lead):
+        return None
+    return " ".join(_ANY_STAMP.sub("T", lead).split())
+
+
+def _place(lead: str, family: str) -> tuple[str | None, int, bool]:
+    """Where a runner's words stand behind `lead`: the label ("" for a line start, None for
+    any other text), the column past it, and whether the runner prints its totals there."""
+    text = _OWN_MARK.sub("", lead.rstrip(" \t="))  # a mark or a rule before the total is the runner's
+    if family == "maven":
+        text = _MAVEN_LEVEL.sub("", text).rstrip(" \t")
+    label = "" if _MARKS_ONLY.fullmatch(text) else _label(text)
+    rest = lead[len(text):] if label else lead
+    column = len(rest) - len(rest.lstrip(" \t"))
+    marked = bool(rest.strip(" \t=")) or "\t" in rest
+    return label, column, column <= (2 if label else 1) or marked and family in _STANDS_BESIDE
+
+
+def _labels(line: str) -> list[str]:
+    """Every label the line may start with (it ends at one of the line's first ten words)."""
+    if line[:1] in ("", " ", "\t"):
+        return []
+    ends = [part.end() for _, part in zip(range(10), _WORD.finditer(line, 0, _LABEL_MOST))]
+    return [label for end in ends if (label := _label(line[:end]))]
+
+
+def _shape(label: str) -> str:
+    """A label with every name in it read as any name: one wrapper labels each package."""
+    return _NAMES.sub("w", label)
+
+
+def _json_strings(text: str) -> list[tuple[str, str]] | None:
+    """Every line of every string value in a JSON object, at any depth, with its key (a
+    list's strings have the list's key), or None when the text is no JSON or too much of it."""
+    from .parser import loads  # here, not at the top: the parser imports this module
+    try:
+        value = loads(text)
+    except ValueError:
+        return None
+    found, todo = [], [("", value)]
+    while todo:
+        key, item = todo.pop()
+        if isinstance(item, str):
+            found.extend((key, line) for line in _lines(item))
+        elif isinstance(item, dict):
+            todo.extend((str(k).lower(), v) for k, v in item.items())
+        elif isinstance(item, list):
+            todo.extend((key, v) for v in item)
+    return found
+
+
+def _json_failure(key: str, text: str) -> re.Match[str] | None:
+    """A failing total that is the whole message, or a failed word outside a title."""
+    whole = _failing_total(text) if key in _MESSAGE_KEYS else None
+    if whole and _MARKS_ONLY.fullmatch(text[:whole[0].start()].rstrip(" \t=")):
+        return whole[0]
+    # two words before the text: only the markers that read anywhere on a line, none of a line start
+    return None if key in _TITLE_KEYS else _FAILURE_MARKERS.search("x x " + text)
+
+
+def _captured(lines: list[str]) -> list[bool]:
+    """Per line, whether the runner's own heading marks it as printed by a test. (A quiet
+    pytest run ends with its total right under the last captured text, so that last line is
+    its own word.)"""
+    flags, until, depth = [], "", 0
     for line in lines:
-        count = _COUNT_WORD.search(line)
-        keys.append(line[:count.start() if count else len(line)].translate(_ANY_DIGIT))
-    behind_label, whole_only = [], []
-    last = len(lines) - 1
-    for i, line in enumerate(lines):
-        key = keys[i]
-        shared = max(_shared_length(key, keys[i - 1]) if i else 0,
-                     _shared_length(key, keys[i + 1]) if i < last else 0)
-        end = _label_end(key, shared) if shared else 0
-        if end:
-            behind_label.append(line[end:])
-        bare = line.strip()
-        if bare.startswith("{") and bare.endswith("}"):
-            whole_only.extend(_json_strings(bare))
-        if bare.endswith(",") and i < last:
-            whole_only.append(line.rstrip() + " " + lines[i + 1].lstrip())
-    return "\n".join(lines), "\n".join(behind_label), "\n".join(whole_only)
+        head = _CAPTURE_HEAD.match(line)
+        if head:
+            until, depth = head.lastgroup or "blank", len(line) - len(line.lstrip(" \t"))
+        elif until == "rule" and line.startswith(("===", "___", "---")) or until == "blank" and not line.strip():
+            until = ""
+        elif until == "console" and line.strip() and len(line) - len(line.lstrip(" \t")) <= depth:
+            until = ""
+        flags.append(bool(until))
+    if until == "rule":
+        flags[max(i for i, line in enumerate(lines) if line.strip())] = False
+    return flags
+
+
+def _prints_a_file(command: str) -> bool:
+    """A statement of the call prints a file's lines, so a total in the output may be the
+    file's. (Such a call is no proof that the check passed: the clean total may be the
+    file's as well.) A log the call itself wrote is the check's own output, and a program
+    that edits in place prints nothing."""
+    for statement in split_statements(command) if command else []:
+        stages = [s for s in statement.stages if s]
+        words = command_words(normalize_stage(stages[0])) if stages else []
+        if len(words) > 1 and ">" not in stages[-1] and (
+                program(stages[0]) in _FILE_PRINTERS or program(stages[0]) == "git" and words[1] == "show") \
+                and not any(word.startswith(("-i", "--in-place")) for word in words[1:]) \
+                and words[-1] not in {found.group(1) for found in _WRITTEN_FILE.finditer(command)}:
+            return True
+    return False
+
+
+def _wrapped(lines: list[str], i: int) -> list[str]:
+    """The line, and the line joined with the next (or the one before it) at a comma that
+    ends the first of the two: a total wrapped in two. A label on both is read once."""
+    texts = [lines[i]]
+    for a in (i, i - 1):
+        if 0 <= a < len(lines) - 1 and lines[a].rstrip().endswith(","):
+            first, second = lines[a], lines[a + 1]
+            same = 0
+            for part in _WORD.finditer(first, 0, _LABEL_MOST):
+                if second[:part.end()] != first[:part.end()]:
+                    break
+                same = part.end() if _label(first[:part.end()]) else same
+            texts.append(first.rstrip() + " " + second[same:].lstrip())
+    return texts
+
+
+def _failure_block(lines: list[str], i: int) -> re.Match[str] | None:
+    """A bare failed count that the lines round it make the runner's own word."""
+    line = lines[i]
+    if found := _MOCHA_FAILING.search(line):  # right after its passing or pending count
+        lead = line[:found.start()].rstrip()
+        place = _place(line[:found.start()], "mocha")[0]
+        for j in range(i - 1, max(-1, i - 40), -1) if place is not None else ():
+            before = _MOCHA_BEFORE.search(lines[j])
+            if before and (j == i - 1 or _place(lines[j][:before.start()], "mocha")[0] == place):
+                return found
+            if lines[j].startswith(lead):  # another line of the same package stands between
+                break
+    elif found := _BUN_FAIL.search(line):
+        if _place(line[:found.start()], "bun")[0] is not None \
+                and any(_BUN_CLOSE.search(after) for after in lines[i + 1:i + 9]):
+            return found
+    elif (found := _FAILED_COUNT.search(line)) and _place(line[:found.start()], "playwright")[0] is not None:
+        if any(_LISTED_TEST.search(after) or _TIMED_PASSED.search(after) for after in lines[i + 1:i + 2]) \
+                or any(_AVA_RULE.search(before) for before in lines[max(0, i - 2):i]):
+            return found
+    return None
 
 
 class _FailureInOutput:
-    """A failure marker at a line start in the output as it is, in its runner
-    view, or behind a label that stands on the lines round it; or a runner's
-    whole summary anywhere on a line of the view: the view only adds, so every
-    line read as a failure at a line start before still is."""
+    """The failure a check's output reports: the runner's own failing total or failure
+    block, or a doubt that no clean total after it clears (see "whose word a failure is").
+    `command` is the call that printed the output, when it is known."""
 
     __slots__ = ()
 
-    def search(self, output: str) -> re.Match[str] | None:
-        view, behind_label, whole_only = _runner_view(output)
-        return (_FAILURE_MARKERS.search(output) or _FAILURE_MARKERS.search(view)
-                or _FAILURE_MARKERS.search(behind_label)
-                or _SUMMARY_BEHIND_ANY_PREFIX.search(view) or _SUMMARY_BEHIND_ANY_PREFIX.search(whole_only))
+    def search(self, output: str, command: str = "") -> re.Match[str] | None:
+        lines = _lines(output)
+        captured, printed, doubts = None, None, []
+        for i, line in enumerate(lines):
+            if not _suspect(line) or _passed_test(line):
+                continue
+            if "{" in line and line.rstrip().endswith("}") \
+                    and (strings := _json_strings(line[line.index("{"):])) is not None:
+                found = next((f for key, text in strings if (f := _json_failure(key, text))), None)
+                if found:
+                    doubts.append((i, found, "", "", 0, True))
+                continue
+            named = _NAMED_VALUE.match(line)
+            if named and named.group(1).lower() in _TITLE_KEYS:
+                continue
+            whole = next((w for text in _wrapped(lines, i) if (w := _failing_total(text))), None)
+            found, family = whole or (_failure_block(lines, i), "block")
+            if found:
+                label, column, own = _place(found.string[:found.start()], family)
+                if captured is None:
+                    captured = _captured(lines) if _CAPTURE_HEAD.search("\n".join(lines)) else ()
+                quoted = bool(label == "" and captured and captured[i])
+                if not own and family in _STANDS_BESIDE and label is not None:
+                    at = len(found.string[:found.start()].rstrip()) if label else 0
+                    own = any(_STANDS_BESIDE[family].match(other, at)
+                              for other in lines[max(0, i - 1):i] + lines[i + 1:i + 2])
+                if family == "found_alone" or label and family == "list":
+                    own = False  # as much a log line's words as a runner's
+                if (own or family == "block") and label is not None and not quoted:
+                    if printed is None:
+                        printed = _prints_a_file(command)
+                    if label or not printed:
+                        return found
+                    quoted = True
+                doubts.append((i, found, family, label, column, quoted))
+            elif found := _FAILURE_MARKERS.search(line):
+                form = _BARE_FORM.match(line)
+                doubts.append((i, found, _family(form) if form else "", "", len(line) - len(line.lstrip(" \t")), False))
+            elif found := _BARE_BEHIND_LABEL.search(line):
+                label, column, _ = _place(line[:found.start()], "")
+                if label:
+                    form = _BARE_FORM.match(found.group())
+                    doubts.append((i, found, _family(form) if form else "label", label, column, False))
+        return self._not_cleared(lines, doubts, captured, bool(printed)) if doubts else None
+
+    @staticmethod
+    def _not_cleared(lines, doubts, captured, printed) -> re.Match[str] | None:
+        """The first doubt that no clean total clears. One at a line start clears every doubt
+        before it (a wrapper's label stands on the runner's own clean total too, so a labelled
+        line before a clean total with no label is a print); one behind a label clears that label's
+        lines. A clean total in the doubt's own form and place is the same runner's next module
+        or package: then the doubt is a total of its own."""
+        if captured is None:
+            captured = _captured(lines) if _CAPTURE_HEAD.search("\n".join(lines)) else ()
+        first = next((i for i, line in enumerate(lines) if line.strip()), 0)
+        clean, forms = {}, {}  # label -> runner -> its last clean total; (label's shape, runner) -> columns
+        for i, line in enumerate(lines):
+            found = _CLEAN_TOTAL.search(line) if _PASS_WORD.search(line) else None
+            if not found or captured and captured[i]:
+                continue
+            if _family(found) == "unittest" and not any(_RAN_TESTS.search(line) for line in lines[max(0, i - 6):i]):
+                continue
+            label, column, own = _place(line[:found.start()], _family(found))
+            if label is None:
+                continue
+            forms.setdefault((_shape(label), _family(found)), set()).add(None if i == first else column)
+            if own or _family(found) in ("playwright", "mocha", "ava", "bun"):
+                clean.setdefault(label, {})[_family(found)] = i
+        shapes, labels = {shape for shape, _ in forms}, None
+
+        def cleared(place, after, only):
+            return any(i > after for name, i in clean.get(place, {}).items() if only in (None, name))
+
+        for i, found, family, label, column, quoted in doubts:
+            # what the runner marks as a test's print is one wherever the log puts it (a runner's two
+            # output streams may stand one after the other)
+            marked = label == "" and bool(captured) and captured[i]
+            quoted = quoted or marked
+            if label and family in ("label", "ava", "playwright", "mocha", "list") and _shape(label) not in shapes:
+                # no total stands behind such a label: a bare count is then as much a log line's; ava's
+                # words, a list of counts and a FAIL line are read when the label is on another line too
+                if labels is None:
+                    labels = collections.Counter(name for line in lines for name in set(_labels(line)))
+                if labels[label] < 2 or family in ("playwright", "mocha"):
+                    continue
+            columns = forms.get((_shape(label), family)) if label is not None and not quoted else None
+            # gtest's failed lines are its own words, and its passed line stands in a failing run
+            # too; only ctest, which starts it and may run it again, prints a clean total past them
+            only = "ctest" if family == "gtest" and column <= 1 else None
+            if columns and family not in ("gtest", "mocha") and (i == first or column in columns or None in columns):
+                return found
+            if cleared("", -1 if printed or marked else i, only) \
+                    or any(cleared(name, i, only) for name in _labels(lines[i])):
+                continue
+            return found
+        return None
 
 
 FAILURE_IN_OUTPUT = _FailureInOutput()
