@@ -731,6 +731,9 @@ class Event:
     t: float = float("-inf")
     source: "Source | None" = None  # None means the main session
     failure_hint: bool = False  # output reported failures (kept when output is dropped)
+    # Per kind of check claim, a printed line that may be a failure when nothing says whose it is
+    # (kept likewise): no contradiction, and no proof of a pass.
+    failure_doubts: dict = field(default_factory=dict)
     pass_hint: bool = False  # output shows a positive pass marker (kept likewise)
     passed_counts: frozenset = frozenset()  # passing-test totals the output shows (kept likewise)
     # A command that went to the background: its first result only says it
@@ -805,6 +808,7 @@ class Event:
         self.exit_code = None
         self.is_error = self.tool_action != SHELL
         self.failure_hint = self.pass_hint = False
+        self.failure_doubts = {}
         self.passed_counts = frozenset()
 
 

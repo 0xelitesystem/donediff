@@ -250,7 +250,17 @@ def _no_proof(run: Event, kind: ClaimType | None = None) -> str | None:
     skipped = _not_started(run, kind)
     if skipped:
         return f"{skipped}: `{_short(run.command)}`"
-    return None
+    return _whose_failure(run, kind)
+
+
+def _whose_failure(run: Event, kind: ClaimType | None = None) -> str | None:
+    """The reason, when the output holds a line that may be a failure of the check `kind` and nothing in the
+    log says whose it is (evidence, "whose word a failure is"); else None. No kind: of any check."""
+    line = run.failure_doubts.get(kind) if kind else next(iter(run.failure_doubts.values()), None)
+    if not line:
+        return None
+    line = _short(line).replace("`", "'")  # it is shown in backquotes
+    return f"the output has the line `{line}`, and donediff cannot tell whose failure it is: `{_short(run.command)}`"
 
 
 # Leading words that only shape control flow and print nothing themselves.
@@ -9314,6 +9324,9 @@ def _verify_command_ok(timeline: Timeline, claim: Claim, ctx: _Context) -> Findi
     if run.failure_hint:
         return _found(claim, ctx, Verdict.UNVERIFIED,
                       f"exit 0, but the output reports a failure: {shown}", run)
+    doubt = _whose_failure(run)
+    if doubt:
+        return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     if not evidence_of_success(run)[0]:
         return _found(claim, ctx, Verdict.UNVERIFIED, f"the run {_write_why(run)}: {shown}", run)
     rewound = next((r for k, r, _ in reversed(runs)

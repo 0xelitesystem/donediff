@@ -36,7 +36,7 @@ import os
 import re
 from pathlib import Path
 
-from .evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, log_int, passed_counts
+from .evidence import PASS_IN_OUTPUT, check_types, failure_hints, log_int, passed_counts
 from .models import (ARTIFACT_SAVE_KEYS, CLAUDE_CODE_ACTIONS, SAVE_TARGET_KEYS, SHELL, saving_input,
                      WRITE_INPUT_KEYS, Delivery, Event, EventKind, Session)
 
@@ -304,6 +304,7 @@ def complete_background(event: Event, code: int, when: float, timestamp: str) ->
     event.exit_code = code
     event.is_error = code != 0
     event.failure_hint = False
+    event.failure_doubts = {}
     event.pass_hint = False  # the output is in a file the transcript does not hold
     event.passed_counts = frozenset()
     event.t = when
@@ -507,7 +508,7 @@ def parse_transcript(path: str | Path) -> Session:
                     event.is_error = bool(block.get("is_error"))
                     event.output = text
                     exit_code_of(event)
-                    event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
+                    event.failure_hint, event.failure_doubts = failure_hints(event.output, event.command)
                     event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
                     if event.check_types:
                         event.passed_counts = passed_counts(event.output)

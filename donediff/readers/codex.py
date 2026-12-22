@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from ..evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, log_int, passed_counts
+from ..evidence import PASS_IN_OUTPUT, check_types, failure_hints, log_int, passed_counts
 from ..models import EDIT, MULTI_EDIT, OTHER, SHELL, WRITE, Event, EventKind, Session
 from ..parser import complete_background, epoch, kept_input, loads, over_edit_budget
 from ..parser import lines as _lines
@@ -553,7 +553,7 @@ class _Parse:
 
     @staticmethod
     def _hints(event: Event) -> None:
-        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
+        event.failure_hint, event.failure_doubts = failure_hints(event.output, event.command)
         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
         event.passed_counts = passed_counts(event.output) if event.check_types else frozenset()
         event.output_truncated = _TRUNCATED in event.output

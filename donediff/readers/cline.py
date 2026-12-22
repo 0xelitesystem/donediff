@@ -73,7 +73,7 @@ import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, log_int, passed_counts
+from ..evidence import PASS_IN_OUTPUT, check_types, failure_hints, log_int, passed_counts
 from ..models import EDIT, MULTI_EDIT, OTHER, SHELL, WRITE, Event, EventKind, Session
 from ..parser import kept_input, loads, over_edit_budget
 from ..shell import is_remote_path
@@ -458,7 +458,7 @@ class _Build:
         else:
             event.status = "unknown"
         event.output = output if success is not False or output else error
-        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
+        event.failure_hint, event.failure_doubts = failure_hints(event.output, event.command)
         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
         event.passed_counts = passed_counts(event.output) if event.check_types else frozenset()
 

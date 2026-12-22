@@ -36,7 +36,7 @@ import os
 import re
 from pathlib import Path
 
-from .evidence import FAILURE_IN_OUTPUT, PASS_IN_OUTPUT, check_types, passed_counts
+from .evidence import PASS_IN_OUTPUT, check_types, failure_hints, passed_counts
 from .gaming import SETUP_KIND, AfterFetch, after_fetch_signal, signals_for_event
 from .models import CLAUDE_CODE_ACTIONS, FILE_ACTIONS, SHELL, Event, EventKind, Session, Source
 from .parser import (
@@ -283,7 +283,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                         event.is_error = bool(block.get("is_error"))
                         event.output = text
                         exit_code_of(event)
-                        event.failure_hint = bool(FAILURE_IN_OUTPUT.search(event.output, event.command))
+                        event.failure_hint, event.failure_doubts = failure_hints(event.output, event.command)
                         event.pass_hint = bool(PASS_IN_OUTPUT.search(event.output))
                         event.passed_counts = passed_counts(event.output)
                         # Only Claude Code's own field marks a background run,
