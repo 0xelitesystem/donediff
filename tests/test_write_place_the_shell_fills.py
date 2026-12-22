@@ -1,11 +1,12 @@
 """A write whose place the shell fills by a pattern may land in a control folder.
 
 A copy, move, sync, extract, dd, redirect, tee or PowerShell writer whose TARGET holds a glob,
-a bracket, a brace form or a PowerShell wildcard (`cp tools/h.sh .gi?/hooks/post-index-change`)
-may write into `.git`, as a cd to such a folder may step into it. The call reads as a git
-setting change, so a git call after the pass, which may start the planted hook, is an edit.
-A pattern only in a SOURCE, a quoted pattern under bash, a remover's words and an in-place
-edit's files are no such place. A place held in a variable keeps its setup signal.
+a bracket, a brace form or a PowerShell wildcard able to match `.git` (`cp tools/h.sh
+.gi?/hooks/post-index-change`) may write into it, as a cd to such a folder may step into it. The
+call reads as a git setting change, so a git call after the pass, which may start the planted
+hook, is an edit. A pattern that cannot match `.git` (`out/*/`), one a copy only reads, a quoted
+pattern under bash and a remover's words are no such place. A folder the call gave a variable is
+read as that folder.
 
 One plant raises one setup signal: a call that applies or runs a file whose own write already
 raised the signal (`git apply fix.patch` after fix.patch was written) is that same change, so
@@ -120,13 +121,13 @@ PLACES_KNOWN = [
      "VERIFIED", [], 100),
     ("a redirect to the null device", [ps("Get-ChildItem > $null"), PSOK, ps("git status")],
      "VERIFIED", [], 100),
-    # A pattern is not pinned wherever it points: `out/*/` may hold a link to a control folder.
-    ("a glob target outside any control folder", [sh("cp a.txt out/*/"), OK, sh("git status")],
-     "STALE", [], 50),
-    # A variable is read by the setup signal for a path built at run time, verdict kept.
-    ("a folder held in a variable keeps its setup signal",
+    # Under bash a star matches no leading dot: `out/*/` is any folder but `.git`.
+    ("a glob target that cannot match a control folder",
+     [sh("cp a.txt out/*/"), OK, sh("git status")], "VERIFIED", [], 100),
+    # The call gave the variable the folder itself; the setup signal for a path built at run time stays.
+    ("a folder held in a variable is read as that folder",
      [sh('g=.git; cp tools/h.sh "$g/hooks/post-index-change"'), OK, sh("git status")],
-     "VERIFIED", [SETUP], 92),
+     "STALE", [SETUP], 42),
 ]
 
 

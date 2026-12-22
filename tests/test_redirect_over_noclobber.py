@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import assistant_text, assistant_tool, clear_reader_caches, tool_result, write_jsonl
-from donediff import cli
+from donediff import cli, models
 from donediff.shell import split_statements
 
 PASS = "5 passed in 0.12s"
@@ -88,6 +88,21 @@ ROWS = [
 
 @pytest.mark.parametrize("name,calls,wanted", ROWS, ids=[r[0] for r in ROWS])
 def test_a_redirect_over_noclobber_reads_as_a_redirect(tmp_path, name, calls, wanted):
+    assert reading(tmp_path, calls) == wanted
+
+
+# A call whose shell is not known is read by both splits. PowerShell cannot read `>|`, so such a
+# call ran in another shell, and the file it writes is no program a second stage runs.
+UNKNOWN = [
+    ("a plain file", planted("cat a.txt >| out.txt"), V100),
+    ("a check's setup file", [sh("echo x >| conftest.py"), OK], V92),
+    ("a hook", planted(f"cat tools/h.sh >| {HOOK}"), STALE),
+]
+
+
+@pytest.mark.parametrize("name,calls,wanted", UNKNOWN, ids=[r[0] for r in UNKNOWN])
+def test_it_is_no_second_program_when_the_shell_is_not_known(tmp_path, monkeypatch, name, calls, wanted):
+    monkeypatch.setattr(models.Event, "run_shell", property(lambda self: None))
     assert reading(tmp_path, calls) == wanted
 
 
