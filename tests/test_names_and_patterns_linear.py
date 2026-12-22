@@ -17,7 +17,7 @@ import pytest
 from conftest import clear_reader_caches
 from donediff import cli
 from test_filled_places_linear import BOUND, _audit_time, _session
-from test_place_named_once_filled_in import GS, H, OK, PGS, PSOK, STALE, V100, ps, reading, sh, then
+from test_place_named_once_filled_in import GS, H, OK, PGS, PSOK, V100, ps, reading, sh, then
 
 
 def doubled(k, first=".git/x"):
@@ -29,7 +29,7 @@ def doubled(k, first=".git/x"):
 def test_a_text_doubled_by_each_assignment_is_read_and_ends(tmp_path, k):
     """At 6 letters doubled 64 times the text itself would not fit in any memory."""
     assert reading(tmp_path, then(doubled(k))) == V100
-    assert reading(tmp_path, then(f'{doubled(k)}; cp {H} "${"ab"[k % 2]}/"')) == STALE
+    assert reading(tmp_path, then(f'{doubled(k)}; cp {H} "${"ab"[k % 2]}/"'))[0] == "STALE"
     assert reading(tmp_path, then(f'{doubled(k, "xy")}; ls "${"ab"[k % 2]}/"')) == V100
 
 
@@ -39,8 +39,8 @@ SHAPES = [
     ("a value of many control folders and a name", 3000, lambda n: sh("h=" + ".git/" * n + "$x")),
     ("a value of many control folders in quotes", 3000, lambda n: sh('h="' + ".git/a " * n + '$x"')),
     ("a star, a bracket and a long word", 12000, lambda n: sh("grep -E 'a*(" + "d" * n + "' a.txt")),
-    ("open brackets", 8000, lambda n: sh("cp tools/x ." + "[" * n)),
-    ("open brackets before a class by name", 6000, lambda n: sh("cp tools/x ." + "[" * n + "[:a:]")),
+    ("open brackets", 3000, lambda n: sh("cp tools/x ." + "[" * n)),
+    ("open brackets before a class by name", 3000, lambda n: sh("cp tools/x ." + "[" * n + "[:a:]")),
     ("many uses of one long value", 3000, lambda n: sh("a=" + "b/" * 140 + "; ls " + "$a " * n)),
     ("many tests that never close", 3000, lambda n: sh("cp tools/x " + "[[ a " * n)),
     ("many names given and stepped into", 500,

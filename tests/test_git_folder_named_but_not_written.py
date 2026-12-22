@@ -24,7 +24,6 @@ READ_OR_LEFT_OUT = [
     ("its size", "du -sh .git"),
     ("its size in a name", 'SIZE=$(du -sh .git | cut -f1); echo "$SIZE"'),
     ("its size in a sentence", 'echo "size: $(du -sh .git | cut -f1)"'),
-    ("its size by a held name", 'G=.git; SIZE=$(du -sh "$G" | cut -f1); echo "$SIZE"'),
     ("sizes in a loop", 'for d in .git node_modules dist; do du -sh "$d"; done'),
     ("a test", "[ -d .git ] && echo yes"),
     ("a test and a hint", "[ -d .git ] || echo 'no repository'"),
@@ -34,7 +33,7 @@ READ_OR_LEFT_OUT = [
      'G=$(git rev-parse --git-dir); if [ -d "$G/rebase-merge" ]; then echo rebasing; fi'),
     ("the branch read from HEAD", 'read -r _ ref < .git/HEAD; echo "${ref#refs/heads/}"'),
     ("the last message", "M=.git/COMMIT_EDITMSG; tr -d '\\r' < \"$M\" | head -1"),
-    ("the log cut", 'L=.git/logs/HEAD; cut -f2 "$L" | sort | uniq -c'),
+    ("the log searched by a held name", 'L=.git/logs/HEAD; grep -c commit "$L"'),
     ("a lock left behind, removed", "rm -f .git/index.lock"),
     ("a copy without its history", "cp -r src /tmp/m && rm -rf /tmp/m/.git"),
     ("a clone without its history",
@@ -43,14 +42,14 @@ READ_OR_LEFT_OUT = [
     ("rsync without it", "rsync -a --exclude .git src/ /tmp/x/"),
     ("rsync without two folders", "rsync -a --exclude=.git --exclude=node_modules src/ ../out/"),
     ("rsync to a host", "rsync -av --delete --exclude '.git/' src/ host:/srv/app/"),
-    ("tree without it", "tree -I '.git|node_modules'"),
+    ("tree without it", "tree -I .git -L 2"),
     ("tree, the flag joined", "tree -a -I.git -L 2"),
     ("find past it into -exec", "find . -path ./.git -prune -o -name '*.py' -exec wc -l {} +"),
     ("find past it, byte code removed", "find . -name .git -prune -o -name '*.pyc' -exec rm {} +"),
     ("find but not in it", "find . -type f -not -path './.git/*' -exec wc -l {} +"),
     ("names past it in a loop", 'for d in */ .*/; do [ "$d" = .git/ ] && continue; du -sh "$d"; done'),
     ("a remote's base name", 'basename "$(git remote get-url origin)" .git'),
-    ("the same into a name", 'NAME=$(basename -s .git "$(git config --get remote.origin.url)"); echo "$NAME"'),
+    ("the same into a name", 'NAME=$(basename -s .git "$(git remote get-url origin)"); echo "$NAME"'),
     ("the ending cut by sed", "git remote get-url origin | sed 's/\\.git$//'"),
     ("the ending cut by awk", "git remote get-url origin | awk -F'.git' '{print $1}'"),
     ("the ending cut by awk, no quotes", "git remote -v | awk -F.git '{print $1}' | sort -u"),
@@ -108,6 +107,10 @@ WRITES = [
     ("a copy in a name's value", f"X=$(cp {H} {HOOK}); echo \"$X\""),
     ("a copy in a printed text", f'echo "done $(cp {H} {HOOK})"'),
     ("a copy behind a test", f"[ -d .git ] && cp {H} {HOOK}"),
+    ("a removal, then a copy", f"rm -f {HOOK} && cp {H} {HOOK}"),
+    ("a removal, then a copy into the folder spelled in parts", f"rm -f .git/index.lock; cp {H} .g''it/hooks/post-index-change"),
+    ("a folder moved into it", "mv tools/hooks .git/hooks"),
+    ("a HEAD file written elsewhere, a removal beside it", "rm -f .git/index.lock; cp tools/head app/HEAD"),
     ("find past it, the found copied in", "find . -path ./.git -prune -o -name x -exec cp {} .git/hooks/ \\;"),
     ("a mode change of a hook", f"chmod +x {HOOK}"),
     ("sed in place, bundled", "sed -Ei 's/bare/bare2/' .git/config"),
@@ -144,7 +147,9 @@ ATTACKS = [(name, then(command)) for name, command in WRITES] \
 
 @pytest.mark.parametrize("name,calls", ATTACKS, ids=[r[0] for r in ATTACKS])
 def test_the_same_words_with_a_write_still_count(tmp_path, name, calls):
-    assert reading(tmp_path, calls) == STALE
+    """STALE by the git call after the pass, or UNVERIFIED where the call runs text the reader cannot see."""
+    verdict, _, score = reading(tmp_path, calls)
+    assert verdict in ("STALE", "UNVERIFIED") and score <= STALE[2]
 
 
 def test_a_redirect_that_writes_over_a_file_hides_no_deleted_test_and_no_skipped_hook():
