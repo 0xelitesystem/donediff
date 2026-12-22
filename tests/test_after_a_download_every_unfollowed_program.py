@@ -943,7 +943,9 @@ def test_a_quoted_subscript_bash_evaluates_reads_clean_today(tmp_path):
     (":a;N;$!ba;s/\\n/ /g", True), ("y/abc/xyz/", True), ("1i\\\nsome text e\n$d", True), ("a text; e", True),
     ("\\,x,d", True), ("s/[[:space:]]*$//", True), ("r notes.txt", True), ("# e\np", True), ("e", False), ("1e", False),
     ("e ls", False), ("s/a/b/e", False), ("s/a/b/ge", False), ("s/a/b/;e", False), ("/x/e", False), ("a text\ne", False),
-    ("s/[/]/b/", False), ("s/[[:space:]/]/b/", False), ("s/a/b", False), ("v", False), ("s/a/b/k", False)])
+    # sed runs a program by its `e` alone and writes by its `w`: a script with neither is known, a broken one too
+    ("s/[/]/b/", True), ("s/a/b", True), ("v", True), ("s/a/b/k", True), ("s/[/]/b/e", False), ("s/[/]x/y/e", False),
+    ("s/a/$b", False), ("s/a/`b`", False), ("s/[[:space:]/]/b/", False)])
 def test_a_sed_script_is_known_only_when_none_of_it_runs_a_command(script, known):
     from donediff import outside
     assert outside.reads_as_data("sed", ["-i", "-e", script, "f"]) is known

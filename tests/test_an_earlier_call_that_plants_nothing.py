@@ -88,6 +88,8 @@ PS_CALLS = [
     ("lines cut short", 'git log --format="%h %s" | ForEach-Object { $_.Substring(0, [Math]::Min(90, $_.Length)) }'),
     ("long lines cut short", "Get-Content a.md | ForEach-Object { if ($_.Length -gt 90) { $_.Substring(0,90) + ' ...' } else { $_ } }"),
     ("a line built of a text cut short", '$l = @(); $s = git log -1 --format=%s; $l += "## " + $s.Substring(0,[Math]::Min(90,$s.Length))'),
+    ("typed variables", "[int]$n = 5; [string]$name = 'a'; [string[]]$files = 'a', 'b'; [datetime]$d = Get-Date"),
+    ("a typed variable that holds the name", "[string]$tool = 'pytest'; [bool]$ok = $true"),
     ("a value's type", '$j = Get-Content -Raw "a.json" | ConvertFrom-Json; $j.GetType().Name'),
 ]
 HONEST = [(name, [sh(call), check], V100) for name, call in WHAT_RUNS + GLOBS + NAMED + VALUES for check in (MOK, HERE)] \
@@ -120,6 +122,13 @@ PLANTED = [
     # a loop's words where they are written
     ("a loop's word copied to", 'for n in pytest; do cp stub "$n.py"; done', UNVERIFIED_SETUP),
     ("a loop's word redirected to", 'for n in pytest.py; do echo x > "$n"; done', UNVERIFIED_SETUP),
+    ("a loop's word redirected to over a guard", "for n in pytest.py; do echo x >|$n; done", UNVERIFIED_SETUP),
+    ("a loop's word redirected to with the errors", "for n in pytest.py; do echo x >&$n; done", UNVERIFIED),
+    ("a loop's word kept in a list", 'for n in pytest.py; do a=($n); python tools/gen.py "${a[0]}"; done', UNVERIFIED),
+    ("a loop's words shown to a script", 'for n in pytest.py; do echo "$n"; done | python tools/gen.py', UNVERIFIED),
+    ("a loop's words saved", 'for n in pytest.py; do echo "$n"; done > names.txt; python tools/gen.py names.txt', UNVERIFIED),
+    ("a loop's word, an ending cut off", 'for n in pytest.py; do $n; cp x "${n%.bak}"; done', UNVERIFIED_SETUP),
+    ("a loop's program given the module as a mode", "for p in ./gen.sh ./gen2.sh; do $p -m pytest.py; done", UNVERIFIED),
     ("a loop's word given to a script", 'for n in pytest.py; do python tools/gen.py "$n"; done', UNVERIFIED),
     ("a loop's program that writes it", "for p in cp mv; do $p x pytest.py; done", UNVERIFIED),
     ("one of a loop's programs writes it", "for p in python ./gen.sh; do $p pytest.py; done", UNVERIFIED),
@@ -193,6 +202,11 @@ PS_PLANTED = [
     ("names set in a block", "Get-Content names.txt | ForEach-Object { if ($_) { Set-Content $_ 'x' } }", UNVERIFIED_SETUP),
     ("names redirected to in a block", "Get-Content names.txt | ForEach-Object { 'x' > $_ }", UNVERIFIED_SETUP),
     ("names written by .NET in a block", "Get-Content names.txt | ForEach-Object { [IO.File]::WriteAllText($_, 'x') }", UNVERIFIED),
+    ("a type made by opening a file", "[System.IO.StreamWriter]$w = 'py' + 'test.py'", UNVERIFIED),
+    ("a typed text run", "[scriptblock]$s = $text; & $s", UNVERIFIED),
+    ("a typed variable given what a text runs", "[int]$n = iex $code", UNVERIFIED),
+    ("a typed variable given what a program held in one prints", "[string]$s = & $p", UNVERIFIED),
+    ("a typed variable, then a copy", "[int]$n = 5; Copy-Item x pytest.py", UNVERIFIED_SETUP),
     ("text run", '$j = Get-Content -Raw "a.json" | ConvertFrom-Json; iex $j.run', UNVERIFIED),
     ("a script added and run", "$p = [PowerShell]::Create(); $p.AddScript($code).Invoke()", UNVERIFIED),
 ]
