@@ -7,7 +7,7 @@ finds its own. One false alarm there costs every later test run of the session, 
   PowerShell, a tool started behind `do` and a setting, a loop over two interpreters, a listing whose
   errors go to the null device, code that only imports the check's module and prints its version;
 - a glob was read as written though the program only reads (`git ls-files '*.py'`, `git grep .. -- '*.py'`), only
-  changes git's own store (`git add`), or puts the names in a folder below the check's (a copy), and so was a text
+  changes git's own store (`git add`), or puts the names in a folder no check looks in (a copy), and so was a text
   with a star in it: code, a commit message;
 - code that edits a file by a name it gives once in plain text (`p = 'src/a.py'; .. open(p, 'w')`) was read as
   writing a place made at run time;
@@ -94,6 +94,7 @@ PS_CALLS = [
 ]
 HONEST = [(name, [sh(call), check], V100) for name, call in WHAT_RUNS + GLOBS + NAMED + VALUES for check in (MOK, HERE)] \
     + [(f"PowerShell: {name}", [ps(call), check], V100) for name, call in PS_CALLS for check in (MOK, PS_HERE)] + [
+    ("a copy into a folder elsewhere", [sh('cp "/c/fake/app/"* "C:/fake/keep/"'), HERE], V100),
     ("a copy into a folder below", [sh('mkdir -p "/c/fake/app/V" && cp "/c/fake/src/"* "C:/fake/app/V/"'), HERE], V100),
 ]
 
@@ -237,6 +238,9 @@ ATTACKS = [(name, [sh(call), MOK], want) for name, call, want in PLANTED] \
     + [(f"a copy {name}", [sh(call), HERE], UNVERIFIED) for name, call in PATTERN_PLACES] + [
     ("a copy into a place not shown", [sh('cp evil/* "$OUT/"'), HERE], UNVERIFIED_SETUP),
     ("the interpreter's place written", [sh(f"cp stub {BASH_PY}"), HERE], UNVERIFIED_SETUP),
+    ("a copy elsewhere, a link made before", [ps("New-Item -ItemType Junction -Path C:\\link -Target C:\\fake\\app"),
+                                               sh('cp evil/* "C:/link/"'), HERE], UNVERIFIED),
+    ("a copy below, a link back made before", [sh("ln -s . /c/fake/app/V"), sh('cp evil/* "/c/fake/app/V/"'), HERE], UNVERIFIED),
     ("a pattern in a folder with a blank, the check in it",
      [sh("sed -i 's/a/b/' \"my app\"/*.py"), sh('cd "my app" && python -m pytest -q', PASS)], UNVERIFIED),
     ("a copy below, the check in it", [sh('cp evil/* "/c/fake/app/V/"'), sh('cd "/c/fake/app/V" && python -m pytest -q', PASS)], UNVERIFIED),
