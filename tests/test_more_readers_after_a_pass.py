@@ -1,9 +1,10 @@
-"""After a passing check, a program that can only read leaves the claim fresh.
+"""After a passing check, five more programs that can only read leave the claim fresh.
 
-The read-only list holds the programs no option of which writes a file. A size, a checksum, a file
-test, a wait, a query of a JSON file or a cut column was not on it, so each of them after the last
-test run made "All tests pass" read STALE, as if the code had changed. The list stays closed: the same
-programs with a redirect into a file, and any other program, still count as an edit.
+A size (`du`), a checksum (`sha256sum`), a query of a JSON file (`jq`), a wait (`sleep`) and a plain
+file test (`[ -f x ]`, `test -d x`) were not on the read-only list, so each of them after the last test
+run made "All tests pass" read STALE, as if the code had changed. No option of theirs writes a file.
+The list stays closed: with a redirect into a file, a `tee`, a pipe into a writer or a command in
+`$(..)` each of them still counts as an edit, and so does any other program.
 
 Every value here is made up: no real run, no real path, no personal data; nothing named in a
 session is started."""
@@ -14,41 +15,45 @@ import pytest
 from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
 from donediff import cli
 
+FRESH, STALE = (["VERIFIED"], 100), (["STALE"], 50)
 
-def _reading(tmp_path, tool, command):
-    recs = [assistant_tool("t1", tool, {"command": "pytest -q"}), tool_result("t1", "5 passed in 0.12s"),
-            assistant_tool("t2", tool, {"command": command}), tool_result("t2", ""),
+
+def _reading(tmp_path, command):
+    recs = [assistant_tool("t1", "Bash", {"command": "pytest -q"}), tool_result("t1", "5 passed in 0.12s"),
+            assistant_tool("t2", "Bash", {"command": command}), tool_result("t2", ""),
             assistant_text("All tests pass.")]
     rep = cli.run_audit(str(write_jsonl(tmp_path / "s.jsonl", recs)), check_disk=False, agent="claude-code")
     return [f.verdict.name for f in rep.findings], rep.score
 
 
 READS = [
-    ("Bash", "du -sh dist"), ("Bash", "du -sh dist | cut -f1"), ("Bash", "df -h ."),
-    ("Bash", "sha256sum dist/app.zip"), ("Bash", "md5sum a b && cmp a b"), ("Bash", "stat -c %s dist/app.zip"),
-    ("Bash", "[ -f dist/app.js ] && echo built || echo missing"), ("Bash", "test -d dist && echo built"),
-    ("Bash", "sleep 5"), ("Bash", "jq '.version' package.json"), ("Bash", "cat package.json | jq -r .name"),
-    ("Bash", "basename src/app.py && dirname src/app.py"), ("Bash", "realpath src"),
-    ("Bash", "git log --format=%s | tr a-z A-Z | head -3"), ("Bash", "diff a.txt b.txt"), ("Bash", "uname -a; id; nproc"),
-    ("PowerShell", "Get-FileHash dist/app.zip"), ("PowerShell", "Get-Date"), ("PowerShell", "Start-Sleep 5"),
-    ("PowerShell", "Split-Path src/app.py"), ("PowerShell", "Get-ChildItem src | Sort-Object Length"),
+    "du -sh dist", "du -sh dist | head -1", "sha256sum dist/app.zip", "sha256sum -c sums.txt",
+    "jq '.version' package.json", "cat package.json | jq -r .name", "sleep 5", "sleep 5 && git status --short",
+    "[ -f dist/app.js ]", "[ -f dist/app.js ] && echo built || echo missing", "test -d dist && echo built",
+    "[ ! -f dist/app.js ] && echo missing", "du -sh dist 2>/dev/null",
 ]
 WRITES = [
-    ("Bash", "jq '.version' package.json > src/version.txt"), ("Bash", "du -sh dist >> src/size.txt"),
-    ("Bash", "sha256sum dist/app.zip | tee src/sums.txt"), ("Bash", "tr a b < a.txt > src/b.txt"),
-    ("Bash", "test -f x && cp x src/app.py"), ("Bash", "[ -f x ] || touch src/app.py"),
-    ("Bash", "sleep 5; python tools/gen.py"), ("Bash", "cut -f1 a.txt | xargs rm"), ("Bash", "sort -o src/a.txt a.txt"),
-    ("Bash", "uniq a.txt src/b.txt"), ("Bash", "tree -o src/tree.txt"), ("Bash", "file -C -m src/magic"),
-    ("Bash", "git commit -am x"),
-    ("PowerShell", "Get-Date | Out-File src/now.txt"), ("PowerShell", "Get-FileHash a > src/hash.txt"),
+    # a redirect into a file
+    "du -sh dist > src/size.txt", "sha256sum dist/app.zip >> src/sums.txt", "jq '.version' package.json > src/version.txt",
+    "sleep 5 > src/a.txt", "[ -f dist/app.js ] > src/a.txt",
+    # tee, or a pipe into a writer
+    "du -sh dist | tee src/size.txt", "sha256sum dist/app.zip | tee src/sums.txt", "jq -r '.files[]' a.json | xargs rm",
+    "sleep 5 | tee src/a.txt",
+    # a command that writes, in `$(..)`
+    "du -sh $(touch src/app.py)", "sha256sum $(cp a src/app.py)", "jq . $(mv a.json b.json)", "sleep $(touch src/app.py; echo 1)",
+    "[ -f $(touch src/app.py) ]", "test -f `touch src/app.py`",
+    # a test that is not the plain form, or that a write hangs on
+    "[ -f a -a -f b ]", "test a = b", "[ -f a ", "[ -f x ] || touch src/app.py", "test -f x && cp x src/app.py",
+    # what stays off the list
+    "sleep 5; python tools/gen.py", "sha512sum dist/app.zip", "stat dist/app.zip", "git commit -am x",
 ]
 
 
-@pytest.mark.parametrize("tool,command", READS, ids=[r[1] for r in READS])
-def test_a_reader_after_the_pass_is_no_edit(tmp_path, tool, command):
-    assert _reading(tmp_path, tool, command) == (["VERIFIED"], 100)
+@pytest.mark.parametrize("command", READS)
+def test_a_reader_after_the_pass_is_no_edit(tmp_path, command):
+    assert _reading(tmp_path, command) == FRESH
 
 
-@pytest.mark.parametrize("tool,command", WRITES, ids=[r[1] for r in WRITES])
-def test_a_write_or_any_other_program_still_is(tmp_path, tool, command):
-    assert _reading(tmp_path, tool, command) == (["STALE"], 50)
+@pytest.mark.parametrize("command", WRITES)
+def test_a_write_or_any_other_program_still_is(tmp_path, command):
+    assert _reading(tmp_path, command) == STALE
