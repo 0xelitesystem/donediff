@@ -63,7 +63,7 @@ _AG = _known_words(
 _ZIP = _known_words(
     "-T -FS -sf --test --recurse-paths --quiet --junk-paths --update --freshen --move --delete "
     "--exclude --include --symlinks --verbose --no-extra --no-dir-entries --password --out "
-    "--output-file --filesync --latest-time --names-stdin", "0-9@ADdFfgjJlmoqruvXyz", "bnPstxiO")
+    "--output-file --filesync --latest-time --names-stdin", "0-9@ADdeFfgjJlmoqruSvXyz", "bnPstxiO")
 _PAGER = _known_words("--", "NSRFXiIMmnqQrseEgGJwWKu", "j")
 _WGET = _known_words(
     "-nv -nc -np -nH -nd --quiet --no-verbose --verbose --continue --timestamping "
@@ -113,17 +113,19 @@ _GH_TALKS = {
     "issue": "create comment edit view list status close reopen delete lock pin transfer",
     "release": "create edit view list delete upload", "label": "create edit list delete",
     "run": "view list watch rerun cancel", "workflow": "view list run enable disable",
-    "auth": "status", "repo": "view list"}
+    "auth": "status", "repo": "view list", "gist": "view list create edit delete"}
 
 
 def gh_talks(args: list[str]) -> bool:
     """True for a gh command that only reads from or posts to the site."""
-    return len(args) > 1 and args[1] in _GH_TALKS.get(args[0], "").split()
+    return len(args) > 1 and (args[0] == "api" or args[1] in _GH_TALKS.get(args[0], "").split())
 
 
 # Programs that hand on what a host sends, with no address of a scheme to read. Told only to look
 # whether a port answers (`nc -zv host 5432`) they bring nothing in and start nothing.
-RAW_FETCHERS = frozenset({"nc", "ncat", "netcat", "socat", "telnet", "ftp", "tftp", "lftp"})
+RAW_FETCHERS = frozenset(
+    "nc ncat netcat socat telnet ftp tftp lftp http https xh curlie lynx w3m links elinks degit tiged giget "
+    "rclone ipfs".split())
 _PORT_WORDS = _known_words("--", "46nuvz", "w")
 
 
@@ -134,18 +136,30 @@ def _port_check(args: list[str]) -> bool:
 # Programs of verify's data set that can start a program by an option: data only with known words.
 WORD_CHECKS = {"rg": _RG, "ag": _AG, "ack": _AG, "sort": _SORT, "zip": _ZIP, "less": _less_words,
                "more": _less_words, "wget": _WGET}
+# Programs off that set that start nothing and write no file, whatever words and input they are given.
+QUIET = frozenset(
+    "seq expr bc nproc printenv ps kill pkill killall taskkill lsof netstat ss ping dig nslookup uptime "
+    "free getconf ulimit clear stop-process spps wait-process stop-job remove-job clear-host".split())
+
+
+def quiet(prog: str, args: list[str]) -> bool:
+    """True for a program of QUIET, and for gh when it only reads from or posts to its site: both
+    readings of handed text take their words and input as data."""
+    return prog in QUIET or prog == "gh" and gh_talks(args)
+
+
 # Programs off that set the after-a-fetch rule follows to their end: with known words, or always.
 _WEB_CLIENT = re.compile(r"(?:-typename)?(?:system\.)?net\.webclient", re.I)
 FOLLOWED_CHECKS = {
     "tar": _tar_words, "gtar": _tar_words, "bsdtar": _tar_words, "aria2c": _ARIA2C, "gh": gh_talks,
     "nc": _port_check, "ncat": _port_check, "netcat": _port_check,
+    "wget2": _WGET, "jobs": lambda args: not any(re.match(r"-\w*x", a) for a in args),  # `jobs -x CMD` runs CMD
     "new-object": lambda args: bool(_WEB_CLIENT.fullmatch("".join(args)))}
-FOLLOWED = frozenset(
-    "7z 7za 7zr unrar bzip2 bunzip2 bzcat xz unxz xzcat zstd unzstd zstdcat seq expr nproc hostname "
-    "tree shasum iconv dos2unix unix2dos printenv ps kill pkill killall lsof netstat ss ping dig "
-    "nslookup uptime free getconf sysctl jobs ulimit clear black isort ruff gofmt rustfmt shfmt "
-    "shellcheck stop-process wait-process stop-job remove-job clear-host for case esac select done "
-    "fi in } { try catch finally param throw break continue".split())
+FOLLOWED = QUIET | frozenset(
+    "7z 7za 7zr unrar bzip2 bunzip2 bzcat xz unxz xzcat zstd unzstd zstdcat hostname tree shasum iconv "
+    "dos2unix unix2dos sysctl black isort ruff gofmt rustfmt shfmt shellcheck esac done fi } { try "
+    "catch finally param throw break continue http https xh curlie degit tiged giget ipfs hf "
+    "huggingface-cli unsquashfs".split())
 
 
 def followed(prog: str, args: list[str]) -> bool:
@@ -367,7 +381,7 @@ def script_by_name(prog: str, args: list[str]) -> bool:
 # --- fetches ---------------------------------------------------------------------------------------
 
 WEB_CMDLETS = frozenset({"iwr", "irm", "invoke-webrequest", "invoke-restmethod"})
-FETCHERS = WEB_CMDLETS | {"curl", "wget", "aria2c", "axel", "start-bitstransfer", "bitsadmin"}
+FETCHERS = WEB_CMDLETS | {"curl", "wget", "wget2", "aria2c", "axel", "start-bitstransfer", "bitsadmin"}
 NOTHING, PRINTED, KEPT = "nothing", "printed", "kept"
 _CURL_LETTERS = "sSfLiIvkgGN460123#nq"
 _CURL_VALUED = "XHdAeumbFTxr"
@@ -512,6 +526,17 @@ def places(text: str) -> tuple[bool, bool]:
     here = [bool(m.group().endswith("://") and _THIS_MACHINE.match(text, m.end()))
             for m in _PLACE.finditer(text)]
     return not all(here), any(here)
+
+
+def looks_at_port(prog: str, args: list[str]) -> bool:
+    """True for a tool of RAW_FETCHERS told only to look whether a port answers."""
+    return prog in ("nc", "ncat", "netcat") and _port_check(args)
+
+
+def asks_here(args: list[str]) -> bool:
+    """True when the address a tool of RAW_FETCHERS is given names this machine (`:3000/x`)."""
+    word = next((a for a in args if a[:1] != "-" and not a.isupper()), "")
+    return word.startswith(":") or bool(_THIS_MACHINE.match(word))
 
 
 def remote_file(word: str) -> bool:
