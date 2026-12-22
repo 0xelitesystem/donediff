@@ -9,7 +9,7 @@ read the rest of the input again from every start: a count of found errors with 
 links with no blank, many collecting lines on one line, and a call with many statements that print its own log. Two more did:
 many lines with a label, FAIL and a title (each searched the whole output for a PASS behind the same label), and one quoted
 line of addresses with no blank. The other groups hold the steps that ask what a line says and which program of the call
-printed it, the strict reading of a zero count with the lines round it, and the weaker words. A pattern that
+printed it, and the strict reading of a zero count with the lines round it. A pattern that
 can read a run of blanks or digits in more than one way tries every split of it when the rest of a short line does not fit:
 such a line would never end, so a few short lines with a run in them have a bound of their own.
 
@@ -88,14 +88,8 @@ READS = [
     ("many words after no", lambda n: "FAILED\n" + "no a-b c-d e-f " * (n // 15), 40000, 1),
     ("many passed counts that never end", lambda n: "FAILED\na: b: c: " + "5 passed, 5 total " * (n // 18) + "x", 40000, 1),
     ("many ratios on one line", lambda n: "FAILED\n" + "5 of 5 " * (n // 7) + "passed", 40000, 1),
-    ("many cells with the word", lambda n: "| failed " * (n // 9) + "|", 40000, 1),
-    ("many weaker lines, then a clean total", lambda n: "login failed\n" * (n // 13) + PASS, 40000, 1),
-    ("many crosses", lambda n: "\u2717 adds\n" * (n // 7) + PASS, 40000, 1),
-    ("many lines of TAP", lambda n: "not ok 1 - adds\n" * (n // 16), 40000, 1),
     ("many full ratios on lines", lambda n: "FAILED\n" + "5/5 tests passed\n" * (n // 17), 40000, 1),
-    ("many places of a compiler", lambda n: "a.c:3:5: error: x\n" * (n // 18), 40000, 1),
-    ("many heads of tables", lambda n: "| suite | passed | failed |\n" * (n // 28), 40000, 1),
-    ("a table of many rows", lambda n: "| suite | passed | failed |\n" + "| unit | 5 | 0 |\n" * (n // 17), 40000, 1),
+    ("many heads of tables", lambda n: "| suite | PASSED | FAILED |\n" * (n // 28), 40000, 1),
     ("many lines with a label, FAIL and a title", lambda n: "[ci] FAIL user can log in\n" * (n // 26), 40000, 1),
     ("one quoted line of addresses with no blank", lambda n: "FAILED x\n> " + "a@" * (n // 2), 40000, 1),
     ("many zero counts on lines of their own", lambda n: "PASSED: 5\nFAILED: 0\n" * (n // 20), 40000, 1),

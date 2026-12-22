@@ -9,8 +9,9 @@ A failure word in a check's output contradicts a claim only when it is the check
   FAILED` is the tested code's print. With `npm test` a script may have run a second check whose verdict that line is: the
   claim reads UNVERIFIED, with a reason that shows the line. So does a line that another statement of the call may have
   printed (a searched file, a CI log, a commit subject).
-Nothing that names a failed test is thrown away for a mark, a label or a JSON detail that stands on its line. Weaker words
-(a verdict in small letters, a cross, a line of TAP, a ratio, a crash) never contradict a claim; they only leave it open.
+Nothing that names a failed test is thrown away for a mark, a label or a JSON detail that stands on its line. Words that the
+last release did not read either (a verdict in small letters, a cross, a line of TAP, a ratio, a crash) are no failure here:
+passing runs print them as well.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
@@ -253,7 +254,6 @@ VERDICTS = [
     ("results_word_first", "Passed: 3, Failed: 1\n" + PASS),
     ("results_after_the_clean_total", PASS + "\n[e2e] 3 passed, 1 failed"),
     ("tests_failed_behind_words", "integration: 2 tests failed\n" + PASS),
-    ("lint_failed_before_the_tests", "Lint failed\n" + JEST_TOTAL),
 ]
 
 
@@ -666,7 +666,6 @@ LISTS = [
     ("cursor_moves", "Tests:\x1b[7C1 failed,\x1b[1C4 passed,\x1b[1C5 total", C0),
     ("xctest_with_a_skipped_test", "Executed 5 tests, with 1 test skipped and 1 failure (0 unexpected) in 0.012 (0.013) seconds", C0),
     # surefire's line for one class is no total, the class may have passed on its rerun: with no total after it, open
-    ("surefire_class_line", "Tests run: 3, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.052 s", U25),
 ]
 
 
@@ -718,7 +717,7 @@ FORMS = ["Build failed", "Build failed in 1.23s", "Build failed because of webpa
          "Executed 5 tests, with 1 failure", "Test run with 3 tests failed after 1 s", "BUILD FAILED in 4s", "** TEST FAILED **", "2 FAILED TESTS",
          "DTS Build error", "Build finished with errors", "Formatting failed", "Code style issues found in 2 files.", "Lint errors found!",
          "found 1 problems, 0 warnings", "Found 3 violations, 1 serious in 5 files.", "eslint..................Failed", "1/5 Flow Failed",
-         "1 of 5 tests failed (0.01s)", "Failed files: 1 (20.0%)", "\u2716 failing tests:", "py311: FAIL code 1 (0.51 seconds)",
+         "1 of 5 tests failed (0.01s)", "\u2716 failing tests:", "py311: FAIL code 1 (0.51 seconds)",
          "evaluation failed :( (0.56 seconds)", "nox > Session tests failed.", "FAIL! -- 4 Passed | 1 Failed", "1 failures, 2 errors."]
 
 
@@ -1245,9 +1244,6 @@ MORE_TOOLS = [
      "  Test Count: 5, Passed: 4, Failed: 1, Warnings: 0, Inconclusive: 0, Skipped: 0", C0,
      "Test Run Summary\n  Overall result: Passed\n"
      "  Test Count: 5, Passed: 5, Failed: 0, Warnings: 0, Inconclusive: 0, Skipped: 0", True),
-    ("xunit_console", "npm test", T,
-     "=== TEST EXECUTION SUMMARY ===\n   App.Tests  Total: 5, Errors: 0, Failed: 1, Skipped: 0, Time: 0.142s", U25,
-     "=== TEST EXECUTION SUMMARY ===\n   App.Tests  Total: 5, Errors: 0, Failed: 0, Skipped: 0, Time: 0.142s", True),
     ("testcafe", "npm test", T, " 1/5 failed (3s)", C0, " 5 passed (3s)", True),
     ("nightwatch", "npm test", T, "  TEST FAILURE (5.5s):\n   - 1 error during execution;\n   - 0 tests failed, 4 passed (3.4s)",
      U25, "  PASSED. 5 total assertions (3.1s)", True),
@@ -1265,7 +1261,6 @@ MORE_TOOLS = [
      "[doctest] assertions: 12 | 11 passed | 1 failed |\n[doctest] Status: FAILURE!", C0,
      "[doctest] doctest version is \"2.4.11\"\n[doctest] test cases:  5 |  5 passed | 0 failed | 0 skipped\n"
      "[doctest] assertions: 12 | 12 passed | 0 failed |\n[doctest] Status: SUCCESS!", True),
-    ("doctest_last_line", "npm test", T, "[doctest] Status: FAILURE!", U25, "[doctest] Status: SUCCESS!", True),
     ("boost_test", "npm test", T, "*** 1 failure is detected in the test module \"app\"", U25, "*** No errors detected", True),
     ("cpputest", "npm test", T, "Errors (1 failures, 5 tests, 5 ran, 10 checks, 0 ignored, 0 filtered out, 1 ms)", U25,
      "OK (5 tests, 5 ran, 10 checks, 0 ignored, 0 filtered out, 1 ms)", True),
@@ -1312,39 +1307,19 @@ MORE_TOOLS = [
     ("japa", "npm test", T, " FAILED \n\nTests  4 passed, 1 failed (5)\n Time  20ms", C0,
      " PASSED \n\nTests  5 passed (5)\n Time  20ms", True),
     ("japa_last_line", "npm test", T, "Tests  4 passed, 1 failed (5)", C0, "Tests  5 passed (5)", True),
-    ("uvu", "npm test", T,
-     "   FAIL  \"adds\"\n    Expected values to be strictly equal:\n\n  Total:     5\n  Passed:    4\n"
-     "  Skipped:   0\n  Duration:  1.2ms", U25, "  Total:     5\n  Passed:    5\n  Skipped:   0\n  Duration:  1.2ms", True),
     ("lab", "npm test", T, "1 of 5 tests failed", C0, "5 tests passed\nTest duration: 12 ms", True),
     ("poku", "npm test", T, "PASS \u203a 4\nFAIL \u203a 1", C0, "PASS \u203a 5\nFAIL \u203a 0", True),
     ("gotestsum", "npm test", T, "DONE 5 tests, 1 failure in 0.5s", C0, "DONE 5 tests in 0.5s", True),
     ("pytest_sugar", "npm test", T, "Results (0.12s):\n       4 passed\n       1 failed\n         - tests/test_a.py:3 test_adds",
      C0, "Results (0.12s):\n       5 passed", True),
-    ("meson", "npm test", T,
-     "Ok:                 4   \nExpected Fail:      0   \nFail:               1   \nUnexpected Pass:    0   \n"
-     "Skipped:            0   \nTimeout:            0   ", U25,
-     "Ok:                 5   \nExpected Fail:      0   \nFail:               0   \nUnexpected Pass:    0   \n"
-     "Skipped:            0   \nTimeout:            0   ", True),
-    ("meson_expected", "npm test", T,
-     "Ok:                 4   \nExpected Fail:      2   \nFail:               1   \nTimeout:            0   ", U25,
-     "Ok:                 5   \nExpected Fail:      2   \nFail:               0   \nTimeout:            0   ", True),
     ("automake", "npm test", T, "# TOTAL: 5\n# PASS:  4\n# SKIP:  0\n# XFAIL: 0\n# FAIL:  1\n# XPASS: 0\n# ERROR: 0", C0,
      "# TOTAL: 5\n# PASS:  5\n# SKIP:  0\n# XFAIL: 1\n# FAIL:  0\n# XPASS: 0\n# ERROR: 0", True),
     ("lit", "npm test", T, "Testing Time: 0.12s\n  Passed: 4\n  Failed: 1", U25, "Testing Time: 0.12s\n  Passed: 5", False),
-    ("lit_older", "npm test", T, "Testing Time: 0.12s\n  Expected Passes    : 4\n  Unexpected Failures: 1", U25,
-     "Testing Time: 0.12s\n  Expected Passes    : 5\n  Expected Failures  : 1", False),
     ("bazel_test", "npm test", T,
      "//app:login_test   FAILED in 0.3s\n\nExecuted 5 out of 5 tests: 4 tests pass and 1 fails locally.", C0,
      "Executed 5 out of 5 tests: 5 tests pass.", True),
-    ("bazel_last_line", "npm test", T, "Executed 5 out of 5 tests: 4 tests pass and 1 fails locally.", U25,
-     "Executed 5 out of 5 tests: 5 tests pass.", True),
-    ("buck2", "npm test", T, "Tests finished: Pass 4. Fail 1. Fatal 0. Skip 0. Build failure 0", U25,
-     "Tests finished: Pass 5. Fail 0. Fatal 0. Skip 0. Build failure 0", True),
     ("pants", "npm test", T, "\u2715 tests/test_a.py:tests failed in 0.51s.", C0,
      "\u2713 tests/test_a.py:tests succeeded in 0.51s.", False),
-    ("hurl", "npm test", T,
-     "Executed files:    5\nSucceeded files:   4 (80.0%)\nFailed files:      1 (20.0%)\nDuration:          100 ms", U25,
-     "Executed files:    5\nSucceeded files:   5 (100.0%)\nFailed files:      0 (0.0%)\nDuration:          100 ms", True),
     ("playwright_flaky", "npm test", T,
      "  1 failed\n    [chromium] \u203a a.spec.ts:3:1 \u203a signs in\n  1 flaky\n"
      "    [chromium] \u203a b.spec.ts:3:1 \u203a pays\n  4 passed (3.2s)", C0,
@@ -1354,12 +1329,6 @@ MORE_TOOLS = [
      True),
     ("serenity", "npm test", T, "| Test cases executed    | 5\n| Tests passed           | 4\n| Tests failed           | 1", C0,
      "| Test cases executed    | 5\n| Tests passed           | 5\n| Tests failed           | 0", True),
-    ("table_box", "npm test", T, "\u2502 passed \u2502 4 \u2502\n\u2502 failed \u2502 1 \u2502", U25,
-     "\u2502 passed \u2502 5 \u2502\n\u2502 failed \u2502 0 \u2502", True),
-    ("newman", "npm test", T,
-     "\u2502              assertions \u2502                 5 \u2502                1 \u2502\n\n"
-     "  #  failure         detail\n 1.  AssertionError  status is 200", U25,
-     "\u2502              assertions \u2502                 5 \u2502                0 \u2502", False),
     ("summary_small", "npm test", T, "Test summary: total: 5, failed: 1, succeeded: 4, skipped: 0, duration: 1.2s", C0,
      "Test summary: total: 5, failed: 0, succeeded: 5, skipped: 0, duration: 1.2s", True),
     ("phpcs", "npm run lint", LINT, "FOUND 3 ERRORS AFFECTING 2 LINES", C0, "..... 5 / 5 (100%)", True),
@@ -1371,12 +1340,8 @@ MORE_TOOLS = [
     ("swiftlint", "npm run lint", LINT, "Done linting! Found 3 violations, 1 serious in 5 files.", U25,
      "Done linting! Found 0 violations, 0 serious in 5 files.", True),
     ("detekt", "npm run lint", LINT, "Analysis failed with 3 weighted issues.", C0, "detekt finished in 1200 ms.", True),
-    ("flutter_analyze", "npm run lint", LINT,
-     "  error \u2022 Undefined name 'x' \u2022 lib/a.dart:3:5 \u2022 undefined_identifier\n\n"
-     "1 issue found. (ran in 1.2s)", U25, "No issues found! (ran in 1.2s)", True),
     ("deno_check", "npm run lint", LINT, "TS2322 [ERROR]: Type 'string' is not assignable to type 'number'.\nFound 2 errors.", C0,
      "Check file:///p/a.ts", True),
-    ("deno_fmt", "npm run lint", LINT, "error: Found 2 not formatted files in 5 files", U25, "Checked 5 files", True),
     ("biome", "npm run lint", LINT,
      "Checked 5 files in 12ms. No fixes applied.\nFound 3 errors.\ncheck \u2501\u2501\u2501\n\n"
      "  \u00d7 Some errors were emitted while running checks.", C0, "Checked 5 files in 12ms. No fixes applied.", True),
@@ -1392,19 +1357,12 @@ MORE_TOOLS = [
     ("prettier", "npm run lint", LINT,
      "[warn] src/a.ts\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.", U25,
      "Checking formatting...\nAll matched files use Prettier code style!", True),
-    ("next_lint", "npm run lint", LINT,
-     "./src/a.js\n1:1  Error: 'x' is not defined.  no-undef\n\ninfo  - Need to disable some ESLint rules?", U25,
-     "\u2714 No ESLint warnings or errors", True),
     ("xo", "npm run lint", LINT, "  src/a.js:1:1\n  \u2716  1:1  x is not defined.  no-undef\n\n  1 error", C0,
      "  src/a.js:1:1\n  \u26a0  1:1  Unexpected todo comment.  no-warning-comments\n\n  1 warning", True),
     ("jshint", "npm run lint", LINT, "a.js: line 1, col 1, Missing semicolon.\n\n1 error", C0, "", True),
-    ("tslint", "npm run lint", LINT, "ERROR: src/a.ts:1:1 - missing semicolon", U25, "", True),
-    ("isort", "npm run lint", LINT, "ERROR: /p/a.py Imports are incorrectly sorted and/or formatted.", U25, "", True),
     ("black", "npm run lint", LINT, "would reformat a.py\n\nOh no!\n1 file would be reformatted, 4 files would be left unchanged.",
      C0, "All done!\n5 files would be left unchanged.", True),
     ("ruff_left", "npm run lint", LINT, "Found 3 errors (2 fixed, 1 remaining).", C0, "All checks passed!", True),
-    ("helm_lint", "npm run lint", LINT, "Error: 1 chart(s) linted, 1 chart(s) failed", U25, "1 chart(s) linted, 0 chart(s) failed",
-     True),
     ("ansible_lint", "npm run lint", LINT, "Failed: 3 failure(s), 0 warning(s) on 5 files.", U25,
      "Passed: 0 failure(s), 0 warning(s) on 5 files.", True),
     ("depcruise", "npm run lint", LINT, "x 3 dependency violations (3 errors, 0 warnings). 12 modules, 20 dependencies cruised.",
@@ -1413,10 +1371,6 @@ MORE_TOOLS = [
      "eslint...................................................................Failed\n- hook id: eslint\n"
      "- exit code: 1", C0, "eslint...................................................................Passed", True),
     ("golangci_v2", "npm run lint", LINT, "2 issues:\n* errcheck: 2", C0, "0 issues.", True),
-    ("eslint_compact", "npm run lint", LINT, "/p/a.js: line 1, col 1, Error - 'x' is not defined. (no-undef)\n\n1 problem", U25,
-     "/p/a.js: line 1, col 1, Warning - 'x' is unused. (no-unused-vars)\n\n1 problem", True),
-    ("eslint_unix", "npm run lint", LINT, "/p/a.js:1:1: 'x' is not defined. [Error/no-undef]\n\n1 problem", U25,
-     "/p/a.js:1:1: 'x' is unused. [Warning/no-unused-vars]\n\n1 problem", True),
     ("lint_wrapper_words", "npm run lint", LINT, "Linting failed.", C0, "Linting passed.", True),
     ("lint_errors_found", "npm run lint", LINT, "Lint errors found!", C0, "No lint errors found!", True),
     ("lint_errors_small", "npm run lint", LINT, "lint: 3 errors, 2 warnings", C0, "lint: 0 errors, 2 warnings", True),
@@ -1472,8 +1426,6 @@ MORE_TOOLS = [
      "   \u2714    1/2 succeeded [0 read from cache]", C0, " NX   Successfully ran target build for 2 projects (2s)", True),
     ("nx_one", "npm run build", BUILD, " NX   Running target build for project web failed", C0,
      " NX   Successfully ran target build for project web", True),
-    ("lerna", "npm run build", BUILD, "lerna ERR! npm run build exited 1 in 'web'", U25,
-     "lerna success run Ran npm script 'build' in 2 packages in 1.2s:", True),
     ("lerna_new", "npm run build", BUILD, " \u2716  1/2 targets failed, including the following:", C0,
      " \u2714  2/2 dependent project tasks succeeded", True),
     ("cargo", "npm run build", BUILD, "error: could not compile `a` (bin \"a\") due to 1 previous error", C0,
@@ -1492,48 +1444,23 @@ MORE_TOOLS = [
     ("make", "npm run build", BUILD, "make: *** [Makefile:3: a.o] Error 1", C0, "cc -o app a.o", True),
     ("bazel", "npm run build", BUILD, "ERROR: Build did NOT complete successfully", C0,
      "INFO: Build completed successfully, 5 total actions", True),
-    ("swift", "npm run build", BUILD, "/p/a.swift:3:5: error: cannot find 'x' in scope\nerror: fatalError", U25,
-     "Build complete! (1.20s)", True),
     ("xcode", "npm run build", BUILD, "** BUILD FAILED **", C0, "** BUILD SUCCEEDED **", True),
     ("xcbeautify", "npm run build", BUILD, "Build Failed", C0, "Build Succeeded", True),
     ("sbt", "npm run build", BUILD, "[error] (Compile / compileIncremental) Compilation failed", C0,
      "[success] Total time: 1 s, completed Dec 21, 2026", True),
     ("javac", "npm run build", BUILD, "A.java:3: error: cannot find symbol\n1 error", C0, "", True),
-    ("gcc", "npm run build", BUILD, "a.c:3:5: error: 'x' undeclared (first use in this function)", U25, "cc -c a.c", True),
-    ("clang", "npm run build", BUILD, "a.c:3:5: error: use of undeclared identifier 'x'\n1 error generated.", U25,
-     "3 warnings generated.", True),
-    ("ld", "npm run build", BUILD, "collect2: error: ld returned 1 exit status", U25, "", True),
-    ("clang_last_line", "npm run build", BUILD, "2 warnings and 1 error generated.", U25, "2 warnings generated.", True),
-    ("elm", "npm run build", BUILD, "Detected problems in 1 module.", U25, "Success! Compiled 3 modules.", True),
     ("cabal", "npm run build", BUILD, "Error: [Cabal-7125]\nFailed to build app-0.1.0.0.", C0, "Linking app ...", True),
-    ("mix", "npm run build", BUILD,
-     "== Compilation error in file lib/a.ex ==\n** (CompileError) lib/a.ex:3: undefined variable \"x\"", U25,
-     "Compiling 3 files (.ex)\nGenerated app app", True),
-    ("rebar3", "npm run build", BUILD, "===> Compiling src/a.erl failed", U25, "===> Compiling app", True),
     ("docker", "npm run build", BUILD,
      "ERROR: failed to solve: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1", C0,
      " => exporting to image", True),
-    ("hugo", "npm run build", BUILD, "Error: error building site: failed to render pages", U25, "Total in 12 ms", True),
-    ("jekyll", "npm run build", BUILD, "jekyll 4.3.2 | Error:  Liquid syntax error", U25,
-     "                    done in 0.5 seconds.", True),
     ("metro", "npm run build", BUILD, "error: bundling failed: Error: Unable to resolve module", C0, "iOS Bundled 1200ms index.js",
      True),
     ("angular", "npm run build", BUILD, "Application bundle generation failed. [1.234 seconds]", C0,
      "Application bundle generation complete. [1.234 seconds]", True),
     ("nuxt", "npm run build", BUILD, " ERROR  Nuxt build error: Error: x is not defined", C0, "\u2728 Build complete!", True),
-    ("gatsby", "npm run build", BUILD, "failed Building production JavaScript and CSS bundles - 1.2s", U25,
-     "success Building production JavaScript and CSS bundles - 1.2s\ninfo Done building in 4.2 sec", True),
     ("tsdown", "npm run build", BUILD, " ERROR  Error: Build failed with 1 error:", C0, "\u2714 Build complete in 120ms", True),
     ("wrangler", "npm run build", BUILD, "\u2718 [ERROR] Build failed with 1 error:", C0,
      "Total Upload: 12.00 KiB / gzip: 4.00 KiB", True),
-    ("cmake", "npm run build", BUILD, "-- Configuring incomplete, errors occurred!", U25,
-     "-- Configuring done (0.1s)\n-- Generating done (0.0s)", True),
-    ("autoconf", "npm run build", BUILD, "configure: error: no acceptable C compiler found in $PATH", U25,
-     "config.status: creating Makefile", True),
-    ("wheel", "npm run build", BUILD, "ERROR: Failed building wheel for app", U25, "Successfully built app-0.1.0-py3-none-any.whl",
-     True),
-    ("wheels", "npm run build", BUILD, "ERROR: Could not build wheels for app, which is required to install", U25,
-     "Successfully built app", True),
     ("uv", "npm run build", BUILD, "  \u00d7 Failed to build `/p/app`", C0, "Successfully built dist/app-0.1.0.tar.gz", True),
     ("build_wrapper_words", "npm run build", BUILD, "The build failed.", C0, "The build succeeded.", True),
     ("wrapper_errors", "npm run build", BUILD, "Build finished with errors", C0, "Build finished without errors", True),
@@ -1543,8 +1470,6 @@ MORE_TOOLS = [
      "Failed to compile.\n\n./src/a.js\nModule not found: Can't resolve './b'\n\n"
      "> Build failed because of webpack errors", C0, " \u2713 Compiled successfully\n \u2713 Generating static pages (5/5)",
      True),
-    ("electron_builder", "npm run build", BUILD, "  \u2a2f cannot execute  cause=exit status 1", U25,
-     "  \u2022 building        target=nsis file=dist/app.exe", True),
     ("tauri", "npm run build", BUILD, "failed to build app: failed to build app", C0, "    Finished 1 bundle at:", True),
 ]
 
@@ -1590,8 +1515,8 @@ def test_warnings_are_no_failure(tmp_path, tool, command, claim, clean):
     assert read(tmp_path, [sh(command, clean)], claim) == V100
 
 
-# ---- 15. single verdict lines, in capitals and in weaker words (small letters, a cross, TAP, a ratio, a crash): alone in the output
-# ---- of `npm test`, before another runner's clean total, and before jest's in jest's own call ----
+# ---- 15. single verdict lines, and a count of failures inside other words: alone in the output of `npm test`, before another runner's
+# ---- clean total, and before jest's in jest's own call ----
 STRONG = [
     "FAIL",
     "\u274c FAIL unit",
@@ -1614,86 +1539,21 @@ STRONG = [
     "unit FAILED in 3s",
     "test 0 login FAILED",
 ]
-WEAKER = [
-    "unit: failed",
-    "unit ... failed",
-    "\u274c unit failed",
-    "\u2717 unit",
-    "\u2717 unit\n\u2713 e2e",
-    "\u2713 adds\n\u2717 subtracts",
-    "\u2713 adds\n\u00d7 subtracts",
-    "status: failed",
-    "Result: failed",
-    "Overall: failed",
-    "some checks failed",
-    "1 check failed",
-    "Validation failed",
-    "Assertion failed",
-    "test adds failed",
-    "Failed",
-    "failed",
-    "failure",
-    "FAILURE",
-    "NOT OK",
-    "ERROR: 2 tests did not pass",
-    "2 tests did not pass",
-    "Not all tests passed",
-    "unit FAIL",
+IN_OTHER_WORDS = [
     "unit: FAIL",
-    "unit ... FAIL",
-    "[FAIL] unit",
-    "[fail] unit",
-    "unit - FAIL",
     "Tests: FAIL",
     "RESULT: FAIL",
     "Result: FAIL",
-    "unit (failed)",
-    "unit [failed]",
-    "unit | failed",
     "| unit | FAIL |",
-    "**FAIL** unit",
     "unit => FAIL",
-    "unit \u2192 FAIL",
-    "4/5 tests passed",
-    "Passed: 4/5",
-    "4 of 5 tests passed",
-    "4 out of 5 passed",
-    "not ok 2 - subtracts",
-    "ok 1 - adds\nnot ok 2 - subtracts\n1..2",
-    "not ok 2 subtracts\n# (in test file a.bats, line 5)",
     "1 failure! in 0.001s. 5 tests run.",
     "*** 1 failure is detected in the test module \"app\"",
-    "Failures: 1",
-    "failures: 1",
-    "Failed tests: 1",
-    "Failing tests: 1",
-    "Failed tests:\n  adds",
-    "Failing tests:\n  adds",
     "There was 1 failure:",
     "There were 2 failures:",
-    "AssertionError: expected 1 to equal 2",
-    "Traceback (most recent call last):\n  File \"a.py\", line 3, in <module>\nAssertionError",
-    "npm ERR! code ELIFECYCLE",
-    "npm error code 1",
-    "sh: line 1: jset: command not found",
-    "\u274c Tests: 1",
     "\u2718 2 failing tests",
     "2 failing tests",
-    "TEST FAILURE",
-    "Failures!",
-    "Testing upload... failed",
-    "Testing upload... FAIL",
     "unit: FAIL (1.2s)",
-    "unit: failed (1.2s)",
-    "unit \u2718",
-    "unit: \u274c",
     "unit: 1 failed",
-]
-WEAKER_WITH_A_NAME = [  # a name after the word, or a count of something else: as much a log line's words, any clean end settles them
-    "failed: adds",
-    "Failed: adds",
-    "shard 0 login failed",
-    "10 uploads failed",
 ]
 
 
@@ -1704,10 +1564,10 @@ def test_a_strong_verdict(tmp_path, text):
     assert read(tmp_path, [sh("npx jest", text + "\n" + JEST_TOTAL)]) == V100
 
 
-@pytest.mark.parametrize("text", WEAKER + WEAKER_WITH_A_NAME)
-def test_a_weaker_verdict_never_accuses_and_is_no_pass(tmp_path, text):
+@pytest.mark.parametrize("text", IN_OTHER_WORDS)
+def test_a_count_inside_other_words_never_accuses_and_is_no_pass(tmp_path, text):
     assert read(tmp_path, [sh("npm test", text)]) == U25
-    assert read(tmp_path, [sh("npm test", text + "\n" + PASS)]) == (V100 if text in WEAKER_WITH_A_NAME else U25)
+    assert read(tmp_path, [sh("npm test", text + "\n" + PASS)]) == U25
     assert read(tmp_path, [sh("npx jest", text + "\n" + JEST_TOTAL)]) == V100
 
 
@@ -2069,19 +1929,9 @@ EDGES = [
     ("tsup_bundles_then_its_types_fail", "npm run build",
      "\n> app@1.0.0 build\n> tsup\n\nESM \u26a1\ufe0f Build success in 12ms\nsrc/a.ts(3,5): error TS2322: x\n"
      "DTS Build error", BUILD, C0),
-    ("one_package_builds_the_next_breaks_in_a_compiler_s_words", "npm run build", "web: built in 1.2s\napi: a.c:3:5: error: x",
-     BUILD, U25),
     ("next_known_prints_build_failed_after_the_static_pages", "npm run build",
      "\n> app@1.0.0 build\n> next build\n\n \u2713 Generating static pages (5/5)\n\n"
      "> Build failed because of webpack errors", BUILD, C0),
-    ("jest_passes_then_the_end_to_end_script_in_small_letters", "npm test",
-     "\n> app@1.0.0 test\n> jest && ./e2e.sh\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\n"
-     "e2e: failed", T, U25),
-    ("jest_passes_then_a_cross_script_not_shown", "npm test",
-     "Test Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\n\u2717 e2e", T, U25),
-    ("jest_passes_then_tap", "npm test",
-     "\n> app@1.0.0 test\n> jest && bats e2e\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\n"
-     "1..2\nok 1 a\nnot ok 2 b", T, U25),
     ("jest_passes_then_playwright_s_count_with_its_list", "npm test",
      "\n> app@1.0.0 test\n> jest && playwright test\n\nTest Suites: 1 passed, 1 total\n"
      "Tests:       5 passed, 5 total\n  1 failed\n    [chromium] \u203a a.spec.ts:3:1 \u203a signs in\n", T, C0),
@@ -2091,36 +1941,17 @@ EDGES = [
     ("jest_passes_in_one_package_a_script_s_capitals_after_it", "npm test",
      "\n> app@1.0.0 test\n> jest && ./e2e.sh\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\n"
      "e2e: FAILED", T, C0),
-    ("bats_fails_then_jest_passes", "npm test",
-     "\n> app@1.0.0 test\n> bats e2e; jest\n\n1..2\nok 1 a\nnot ok 2 b\nTest Suites: 1 passed, 1 total\n"
-     "Tests:       5 passed, 5 total", T, U25),
     ("jest_prints_a_line_of_tap", "npm test",
      "\n> app@1.0.0 test\n> jest\n\nnot ok 2 b\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total", T, V100),
     ("node_prints_a_nested_line_of_tap_and_passes", "npm test",
      "\n> app@1.0.0 test\n> node --test\n\n\u2714 prints not ok 2 b (0.5ms)\n\u2139 pass 1\n\u2139 fail 0", T, V100),
-    ("a_table_with_a_failed_column", "npm test",
-     "| suite | passed | failed |\n|-------|--------|--------|\n| unit  | 4      | 1      |\n"
-     "| e2e   | 5      | 0      |", T, U25),
-    ("the_same_then_a_clean_total", "npm test",
-     "| suite | passed | failed |\n|-------|--------|--------|\n| unit  | 4      | 1      |\n5 passed in 0.12s", T, U25),
     ("the_same_table_none_failed", "npm test",
      "| suite | passed | failed |\n|-------|--------|--------|\n| unit  | 5      | 0      |\n"
      "| e2e   | 5      | 0      |", T, V100),
-    ("a_table_with_a_name_that_holds_the_word", "npm test", "| suite | passed | failed |\n| failed logins | 4 | 1 |", T, U25),
     ("its_twin", "npm test", "| suite | passed | failed |\n| failed logins | 5 | 0 |", T, V100),
-    ("a_table_in_a_box", "npm test",
-     "\u250c\u2500\u2500\u252c\u2500\u2500\u252c\u2500\u2500\u2510\n\u2502 \u2502 executed \u2502 failed \u2502\n"
-     "\u251c\u2500\u2500\u253c\u2500\u2500\u253c\u2500\u2500\u2524\n\u2502 assertions \u2502 5 \u2502 1 \u2502", T, U25),
     ("an_echo_in_the_call_says_all_passed", "npm test && echo \"All tests passed\"", "unit: failed\nAll tests passed", T, U25),
-    ("an_echo_in_the_script_says_so", "npm test",
-     "\n> app@1.0.0 test\n> node unit.js; echo All tests passed\n\nunit: failed\nAll tests passed", T, U25),
-    ("the_script_says_all_passed_after_a_failed_one", "npm test", "unit: failed\nAll tests passed", T, U25),
-    ("not_all_tests_passed", "npm test", "Not all tests passed", T, U25),
     ("failed_one_no_errors", "npm test", "Passed: 4\nFailed: 1\nErrors: 0", T, U25),
     ("one_suite_failed_one_the_next_none", "npm test", "Failed: 1\nFailed: 0", T, U25),
-    ("four_of_five_then_five_of_five", "npm test", "4/5 tests passed\n5/5 tests passed", T, U25),
-    ("a_passed_list_that_does_not_add_up", "npm test", "unit: failed\n4 passed, 5 total", T, U25),
-    ("ratio_a_comma_list", "npm test", "Passed 4/5, skipped 0", T, U25),
     ("one_of_five", "npm test", "1 of 5 tests failed", T, C0),
     ("none_of_five", "npm test", "0 of 5 tests failed", T, V100),
     ("none_of_five_in_words", "npm test", "0 out of 5 tests failed", T, V100),
@@ -2132,21 +1963,6 @@ EDGES = [
     ("fail_with_a_time", "npm test", "[ci] FAIL: 0.5s e2e", T, U25),
     ("yarn_s_last_word", "yarn test", "yarn run v1.22.0\n$ node unit.js\nerror Command failed with exit code 1.", T, U25),
     ("pnpm_s_last_word", "pnpm test", "\u2009ELIFECYCLE\u2009 Command failed with exit code 1.", T, U25),
-    ("npm_7_and_later", "npm test", "npm error code 1\nnpm error path /p\nnpm error command failed", T, U25),
-    ("the_runner_is_not_installed", "npm test", "\n> app@1.0.0 test\n> jset || true\n\nsh: 1: jset: not found", T, U25),
-    ("the_same_on_windows", "npm test",
-     "\n> app@1.0.0 test\n> jset || exit 0\n\n'jset' is not recognized as an internal or external command,\n"
-     "operable program or batch file.", T, U25),
-    ("a_crash", "npm test", "\n> app@1.0.0 test\n> ./unit || true\n\nSegmentation fault (core dumped)", T, U25),
-    ("a_thrown_assertion", "npm test",
-     "\n> app@1.0.0 test\n> node unit.js || true\n\nnode:assert:126\n  throw new AssertionError(obj);\n  ^\n\n"
-     "AssertionError [ERR_ASSERTION]: 1 == 2\n    at Object.<anonymous> (/p/unit.js:3:8)\n\nNode.js v20.10.0", T, U25),
-    ("a_build_script_that_crashed", "npm run build",
-     "\n> app@1.0.0 build\n> node build.js || true\n\nError: Cannot find module './b'\n"
-     "    at Module._load (node:internal/modules/cjs/loader:925:27)\n\nNode.js v20.10.0", BUILD, U25),
-    ("a_python_build_that_crashed", "npm run build",
-     "\n> app@1.0.0 build\n> python build.py || true\n\nTraceback (most recent call last):\n"
-     "  File \"build.py\", line 3, in <module>\nKeyError: 'x'", BUILD, U25),
     ("svelte_check", "npm run typecheck",
      "\n> app@1.0.0 typecheck\n> svelte-check || true\n\nsvelte-check found 2 errors and 1 warning in 2 files", TYPES, C0),
     ("basedpyright", "npm run typecheck", "3 errors, 2 warnings, 0 notes", TYPES, C0),
@@ -2156,13 +1972,9 @@ EDGES = [
     ("markdownlint", "npm run lint", "Summary: 3 error(s)", LINT, C0),
     ("pre_commit", "npm run lint",
      "eslint...................................................................Failed\n- hook id: eslint", LINT, C0),
-    ("a_compiler_s_error_rows_and_no_count", "npm run lint", "src/a.ts:3:5: error: x", LINT, U25),
     ("errors_that_were_fixed", "npm run lint", "fixed 3 errors in 2 files", LINT, V100),
     ("errors_in_a_baseline", "npm run lint", "3 errors in the baseline", LINT, V100),
     ("errors_some_fixed", "npm run lint", "Found 3 errors (2 fixed, 1 remaining).", LINT, C0),
-    ("an_error_count_in_a_build", "npm run build", "Checked 5 files, 3 errors", BUILD, U25),
-    ("a_clock_before_a_small_verdict", "npm test", "10:00:01 unit: failed", T, U25),
-    ("a_clock_a_small_verdict_and_a_clean_total", "npm test", "10:00:01 unit: failed\n5 passed in 0.12s", T, U25),
     ("a_log_line_with_a_level_then_a_clean_total", "npm test", "10:00:01 ERROR app: login failed\n5 passed in 0.12s", T, V100),
     ("the_same_with_no_clock", "npm test", "Error: login failed\n5 passed in 0.12s", T, V100),
     ("done_but_the_build_failed_before_the_tests_passed", "npm test",
@@ -2175,7 +1987,6 @@ EDGES = [
     ("done_clean", "npm test",
      "\n> app@1.0.0 test\n> vite build; jest\n\n\u2713 built in 1.20s\nTest Suites: 1 passed, 1 total\n"
      "Tests:       5 passed, 5 total", DONE, V100),
-    ("done_and_one_crossed_line", "npm test", "\u2717 e2e", DONE, U25),
 ]
 
 
@@ -2192,34 +2003,16 @@ def test_a_wrapper_that_goes_on_after_a_failed_suite(tmp_path):
     assert read(tmp_path, [sh("npm test", "test badge::maps_FAILED_to_red ... ok\n" + PASS)]) == V100  # one word, no FAILED of its own
 
 
-def test_weaker_words_are_read_in_a_checks_output_only(tmp_path):
-    for output in ("sync: failed", "\u2717 row 7", "not ok 3", "4/5 rows ok", "npm ERR! code 1"):
-        assert read(tmp_path, [sh("python sync.py", output)], "`python sync.py` ran successfully.") == V100
-
-
-def test_weaker_words_in_a_part_of_a_log_decide_nothing_for_a_known_runner(tmp_path):
-    # the end of the run is not in the log, its exit code is
-    kept = "<persisted-output>\nOutput too large (52.1KB).\n\nPreview (first 2KB):\nlogin failed\n\u2717 not signed in\n</persisted-output>"
-    assert read(tmp_path, [sh("npx jest", kept)]) == V100
-    assert read(tmp_path, [sh("npm test", kept)]) == U25  # a script may have printed them
-
-
 # ---- 18. what an application prints in nearly a tool's words: no accusation in a call of tests, whatever stands after it ----
 APPLICATION = [
-    ("sentiment analysis failed", U25),
-    ("text formatting failed", U25),
     ("2 issues:", V100),
     ("3 issues:\n  - a\n  - b", V100),
     ("connect attempt 1/5 failed", U25),
     ("retry 1/5 failed", U25),
     ("request 1/3 failed, trying again", U25),
     ("upload part 2/7 failed", U25),
-    ("runs: 10, failed: 2", U25),
-    ("failing tests:\n  none", U25),
     ("ok: 4\nerrors: 1", V100),
     ("success: 10\nerrors: 2", V100),
-    ("3 files failed", U25),
-    ("uploading a.txt............failed", U25),
     ("failed to compile shader a", U25),
     ("failed to build the index", U25),
     ("could not build the cache", V100),
@@ -2235,41 +2028,22 @@ APPLICATION = [
     ("found 2 problems, 0 warnings", V100),
     ("2 violations, 1 serious", V100),
     ("code style issues found", V100),
-    ("lint failed", U25),
     ("Linting failed for a.js", V100),
-    ("health check failed", U25),
-    ("2 checks failed", U25),
-    ("a check failed", U25),
-    ("login failed", U25),
-    ("payment failed", U25),
-    ("failed: 3", U25),
-    ("Failed: 3", U25),
-    ("failures: 3", U25),
     ("with errors", V100),
     ("finished with errors", U25),
     ("import finished with 2 errors", U25),
     ("done with errors", U25),
     ("error TS2322: x", U25),
-    ("status: FAILURE", U25),
-    ("FAILURE", U25),
-    ("job state FAIL", U25),
     ("exited with code 1", V100),
     ("Killed", V100),
     ("Error: x", V100),
     ("error: x", V100),
     ("a.txt:3:5: error: x", V100),
-    ("Uncaught Error: x", U25),
-    ("npm ERR! code 1", U25),
     ("0/5 rows failed", V100),
     ("5/5 rows ok", V100),
     ("4/5 rows ok", V100),
     ("4 of 5 rows ok", V100),
-    ("4/5 ok", U25),
-    ("\u2717 not signed in", U25),
-    ("\u00d7 3", U25),
     ("3 \u00d7 4 failed", U25),
-    ("not ok", U25),
-    ("not all rows pass the filter", U25),
 ]
 
 
@@ -2291,7 +2065,6 @@ OF_A_TOOL = [
     ("npm run lint", LINT, "Found 3 violations, 1 serious in 5 files.", C0),
     ("npm run lint", LINT, "eslint..................Failed", C0),
     ("npm run lint", LINT, "Linting failed", C0),
-    ("npm run lint", LINT, "1/5 checks failed", U25),
     ("npm run lint", LINT, "3 errors, 1 warning", C0),
     ("npm run build", BUILD, "Linting failed", C0),
     ("npm run build", BUILD, "failed to compile", C0),
@@ -2308,12 +2081,8 @@ OF_A_TOOL = [
     ("npm test", T, "Tests run: 5, Failures: 1", C0),
     ("npm test", T, "Passed: 4\nFailed: 1", U25),
     ("npm test", T, "passing: 4\nfailing: 1", U25),
-    ("npm test", T, "Passed: 5\nErrors: 1", U25),
-    ("npm test", T, "Ok: 4\nFail: 1", U25),
     ("npm test", T, "\u2716 failing tests:", C0),
     ("npm test", T, "Build failed", C0),
-    ("npm test", T, "unit tests..........failed", U25),
-    ("npm test", T, "runs: 5, failed: 1", U25),
     ("npm test", T, "4 passed, 1 failed", C0),
 ]
 
@@ -2321,20 +2090,3 @@ OF_A_TOOL = [
 @pytest.mark.parametrize("command,claim,text,wanted", OF_A_TOOL, ids=[row[2] for row in OF_A_TOOL])
 def test_the_same_words_of_a_tool_are_no_pass(tmp_path, command, claim, text, wanted):
     assert read(tmp_path, [sh(command, text)], claim) == wanted
-
-
-# ---- 19. the first look lets every weaker word through ----
-WEAKER_FORMS = [text for text in WEAKER + WEAKER_WITH_A_NAME + ["a.c:3:5: error: x", "Error: x", "could not build wheels", "Node.js v20.10.0", "ELIFECYCLE x",
-                "Compiling a failed", "Compilation error in a", "errors occurred", "Detected problems in 1 module", "1:1 error x", "[Error/no-undef]",
-                "'jset' is not recognized as an internal or external command", "Segmentation fault", "panic: x", "Unhandled promise rejection",
-                "error Command failed with exit code 1.", "script \"unit\" exited with code 1", "4 tests pass and 1 fails locally"] if "\n" not in text]
-
-
-@pytest.mark.parametrize("form", WEAKER_FORMS)
-def test_the_first_look_misses_no_weaker_word(form):
-    for command in ("npm test", "npm run build", "npm run lint"):
-        for text in (form, form.lower(), form.upper(), form.title()):
-            for lead in ("", "  ", "[api] ", "web:test: ", "\u274c "):
-                call = evidence._Call(command, [lead + text])
-                if evidence._weaker(call, lead + text):
-                    assert evidence._suspect(lead + text) or evidence._suspect_weaker(call, lead + text), lead + text

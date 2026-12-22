@@ -257,6 +257,34 @@ def test_in_a_known_runners_output_the_same_words_are_a_print(tmp_path, line):
     assert read(tmp_path, "npm test", f"{NODE}{line}\n{PASS}") == U25
 
 
+# ---- 6. words that the last release did not read are no failure here either: passing runs print them as well ----
+VITEST = " Test Files  2 passed (2)\n      Tests  12 passed (12)\n   Start at  10:00:00\n   Duration  1.20s"
+MOCHA_PASS = "\n\n  5 passing (10ms)\n"
+OTHER_WORDS = [
+    ("a_script_counts_its_tests_up", "npm test", NODE + "Test 1/3 passed\nTest 2/3 passed\nTest 3/3 passed\n", T),
+    ("a_log_line_of_the_tested_code", "npm test", NODE + "server: connection failed\nreconnected\nAll good\n", T),
+    ("the_same_before_mocha_in_a_shell_script", "npm test", npm("bash scripts/test.sh") + f"payment failed\n    {TICK} rejects a bad card" + MOCHA_PASS, T),
+    ("an_error_after_the_totals_in_a_shell_script", "npm test", npm("bash scripts/test.sh") + VITEST + "\nError: Request failed with status code 500\n"
+     "    at settle (settle.js:19:12)\n", T),
+    ("a_dependency_named_failure", "cargo clippy", "    Checking failure v0.1.8\n    Checking app v0.1.0 (/p/app)\n    Finished `dev` profile [unoptimized + "
+     "debuginfo] target(s) in 1.20s\n", LINT),
+    ("nox", "nox -s tests", "nox > Running session tests\nnox > pytest -s\nlogin failed\n5 passed in 0.12s\nnox > Session tests was successful.\n", T),
+    ("an_error_that_a_test_wants", "npm test", NODE + "caught AssertionError: bad input\nok rejects bad input\nAll good\n", T),
+    ("a_cross_for_a_step_left_out", "npm test", NODE + f"{OK} api\n\u2717 screenshots (no browser here)\n{OK} cli\nAll good\n", T),
+    ("npm_kept_silent", "npm test --silent", "upload failed\n" + JEST + "\n", T),
+    ("an_importers_report_the_failed_row_first", "npm test", NODE + "Import report\nFailed: 1\nPassed: 4\nAll good\n", T),
+    ("a_table_with_a_failed_column", "npm test", NODE + "| file  | ok | failed |\n| a.csv |  4 |      1 |\nAll good\n", T),
+    ("yarn_with_the_script_line_not_shown", "yarn test", "login failed\n" + VITEST + "\n", T),
+    ("a_second_command_after_vitest", "npm test", npm("vitest run && node scripts/size.js") + "login failed\n" + VITEST + "\n12 kB, fine\n", T),
+]
+
+
+@pytest.mark.parametrize("rid,command,output,claim", OTHER_WORDS, ids=_ids(OTHER_WORDS))
+def test_words_that_passing_runs_print_too_are_no_failure(tmp_path, rid, command, output, claim):
+    assert not LAST_RELEASE.search(output)
+    assert read(tmp_path, command, output, claim) == V100
+
+
 def test_after_two_runners_a_late_line_is_open(tmp_path):
     # with one runner nothing can fail after its clean total; with two the second one may have stopped before its own
     assert read(tmp_path, "npx jest", f"{JEST}\nupload: FAILED") == V100
