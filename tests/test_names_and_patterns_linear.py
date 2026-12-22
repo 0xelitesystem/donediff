@@ -3,7 +3,8 @@
 A name keeps a text of bounded length, so a chain of assignments that doubles it each time (`b=$a$a;
 a=$b$b`) takes the time of its own letters, not of the text it would spell: 24 of them took minutes
 before. A pattern with many open brackets, a value of many folders and a star in front of a long word
-took time with the square of their length.
+took time with the square of their length, and so did a call that removes many files in git's own
+folder: the whole call was read again for each of them.
 
 The timing tests run one whole audit per shape at one and two times the input, every reader cache
 emptied before each run, the best of three at each size. Linear work takes about 2 times as long,
@@ -51,6 +52,9 @@ SHAPES = [
     ("many words that leave it out", 2500, lambda n: sh("rsync -a " + "--exclude .git " * n + "src/ out/")),
     ("a sed script of slashes", 8000, lambda n: sh("sed 's" + "/" * n + "' .git/x")),
     ("many steps by one name under PowerShell", 900, lambda n: ps("$d = 'C:\\a'; " + "Set-Location $d; " * n)),
+    ("many removals in the folder", 120, lambda n: sh("; ".join(f"rm -f .git/a{i}" for i in range(n)))),
+    ("many removals in the folder under PowerShell", 120,
+     lambda n: ps("; ".join(f"Remove-Item .git\\a{i}" for i in range(n)))),
 ]
 
 

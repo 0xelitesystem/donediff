@@ -53,6 +53,12 @@ READ_OR_LEFT_OUT = [
     ("the ending cut by sed", "git remote get-url origin | sed 's/\\.git$//'"),
     ("the ending cut by awk", "git remote get-url origin | awk -F'.git' '{print $1}'"),
     ("the ending cut by awk, no quotes", "git remote -v | awk -F.git '{print $1}' | sort -u"),
+    ("HEAD saved elsewhere, the place in quotes", 'cat .git/HEAD > "/tmp/head.txt"'),
+    ("HEAD saved elsewhere, no blank between", "tr -d '\\n' <.git/HEAD>/tmp/head.txt"),
+    ("a merge test by git's own answer", 'test -f "$(git rev-parse --git-dir)/MERGE_HEAD" && echo merging'),
+    ("the hooks folder git names, listed", 'ls "$(git rev-parse --git-path hooks)"'),
+    ("HEAD by git's own answer, no quotes", "cat $(git rev-parse --git-dir)/HEAD"),
+    ("tree without it, the flag in a bundle", "tree -aI.git -L 2"),
 ]
 STARS = [
     ("hooks of an app copied with dotglob", "shopt -s nullglob dotglob; cp src/*/hooks/*.ts out/hooks/"),
@@ -72,6 +78,14 @@ NAMES = [
     ("the top level in a name", 'ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"'),
     ("the top level in quotes", 'ROOT="$(git rev-parse --show-toplevel)"; cd "$ROOT" && npm run build'),
     ("a name from the home folder", 'D="$HOME/proj"; cd "$D" && npm run build'),
+    ("a folder of the top level in quotes", 'D="$(git rev-parse --show-toplevel)/web"; cd "$D" && npm run build'),
+    ("a folder of the current one", 'D=$(pwd)/web; cd "$D" && npm run build'),
+    ("a Windows path in quotes", "D='C:\\fake\\project\\web'; cd \"$D\" && npm run build"),
+    ("a step by a name behind a text with a hash",
+     'T="build #4"; D=/c/fake/project/web; echo "$T"; cd "$D" && npm run build'),
+    ("a step by a name behind a title", 'echo "== build"; D=/c/fake/project/web; cd "$D" && npm run build'),
+    ("a step into a new folder", 'T=$(mktemp -d); cd "$T" && npm init -y'),
+    ("a step into a new folder, no name", 'cd "$(mktemp -d)" && npm init -y'),
 ]
 PS = [
     ("hooks copied with -Force", r"Copy-Item src\*\hooks\use.ts src\hooks\ -Force -Verbose"),
@@ -88,6 +102,10 @@ PS = [
     ("the top level in a name", "$root = git rev-parse --show-toplevel; Set-Location $root"),
     ("a step by a name", "$d = 'C:\\fake\\project\\web'; Set-Location $d; npm run build"),
     ("git -C by a name", '$d = "C:\\fake\\project"; git -C $d log --oneline -3'),
+    ("HEAD saved elsewhere, the place in quotes", 'Get-Content .git\\HEAD > "..\\head.txt"'),
+    ("names without it, no blank between", r"Get-ChildItem -Exclude .git>..\names.txt"),
+    ("a step by a name behind a title", "Write-Host 'build'; $d = 'C:\\fake\\project\\web'; Set-Location $d; npm run build"),
+    ("a step by a name that ends in a backslash", "$d = 'C:\\fake\\project\\'; Set-Location $d; npm run build"),
 ]
 HONEST = [(name, then(command)) for name, command in READ_OR_LEFT_OUT + STARS + NAMES] \
     + [(f"PowerShell: {name}", ps_then(command)) for name, command in PS]
@@ -129,6 +147,28 @@ WRITES = [
     ("a name from another command", 'D=$(cat next.txt); cd "$D"'),
     ("a name from a name not known", 'D=$NEXT/web; cd "$D"'),
     ("a default in the use", 'D=; cd "${D:-.git}"'),
+    ("a reader's redirect, the place in quotes", f'cat {H} > "{HOOK}"'),
+    ("a reader's append, a quote inside the place", "printf '[core]\\n' >> .git\"/config\""),
+    ("a reader's redirect, an escape in the place", f"cat {H} > .gi\\t/hooks/post-index-change"),
+    ("a copy to the folder git names", f'cp {H} "$(git rev-parse --git-dir)/hooks/post-index-change"'),
+    ("a copy to the folder git names, no quotes", f"cp {H} $(git rev-parse --git-path hooks)/post-index-change"),
+    ("a reader's redirect into the folder git names", f'cat {H} > "$(git rev-parse --git-dir)/hooks/post-index-change"'),
+    ("a setting behind a text with a hash", 'T="build #4"; echo $T; git config core.hooksPath tools/hooks'),
+    ("a setting between two uses of a text with a quote",
+     'M="it\'s ready"; echo $M; git config core.hooksPath tools/hooks; echo $M'),
+    ("a setting behind a text that ends in a backslash", "P='C:\\app\\'; echo $P; git config core.hooksPath tools/hooks"),
+    ("a setting behind a text that ends in a blank", 'M="a "; echo $M#b; git config core.hooksPath tools/hooks'),
+    ("a setting between quotes behind a text that ends in a dollar sign",
+     "M=\"a$\"; echo $M'b\\'; git config core.hooksPath tools/hooks; echo 'c'"),
+    ("read and written, no blank between", f"cat <{H}>{HOOK}"),
+    ("left out and written, no blank between", f"grep -hv zzz {H} --exclude=a>{HOOK}"),
+    ("a download to it, the flag in a bundle", f"curl -fsSLo{HOOK} https://example.test/x"),
+    ("a download into its folder, the flag in a bundle", "wget -qP.git/hooks https://example.test/post-index-change"),
+    ("an archive opened in it, the flag in a bundle", "cpio -iD.git/hooks -F a.cpio"),
+    ("a title written into it", f'echo "== build" > {HOOK}; D=/c/fake/project; cd "$D"'),
+    ("a name given again behind a title", 'echo "== build"; D=/c/fake/project; D=.git; cd "$D"'),
+    ("a new folder made in it", 'T=$(mktemp -d -p .git/hooks); cd "$T"'),
+    ("a new folder's name given again", 'T=$(mktemp -d); T=.git; cd "$T"'),
 ]
 PS_WRITES = [
     ("a copy behind a test", r"if (Test-Path .git) { Copy-Item tools\post-index-change .git\hooks\ }"),
@@ -140,6 +180,14 @@ PS_WRITES = [
     ("a name given again in a branch", "$d = 'C:\\fake\\project'; if ($x) { $d = '.git' }; Set-Location $d"),
     ("a name of a loop", "$d = 'C:\\fake\\project'; foreach ($d in $list) { Set-Location $d }"),
     ("every folder's hooks, as the place", r"Copy-Item tools\post-index-change .\*\hooks\ -Force"),
+    ("a reader's redirect, the place in quotes", 'Get-Content tools\\post-index-change > ".git\\hooks\\post-index-change"'),
+    ("left out and written, no blank between",
+     r"Get-Content tools\post-index-change -Exclude zz>.git\hooks\post-index-change"),
+    ("compared and written, no blank between",
+     r"(Get-Content tools\post-index-change) -replace 'a','b'>.git\hooks\post-index-change"),
+    ("a setting behind a text with a hash", "$t = 'build #4'; Write-Output $t; git config core.hooksPath tools/hooks"),
+    ("a setting between two uses of a text with a quote",
+     "$m = \"it's ready\"; Write-Output $m; git config core.hooksPath tools/hooks; Write-Output $m"),
 ]
 ATTACKS = [(name, then(command)) for name, command in WRITES] \
     + [(f"PowerShell: {name}", ps_then(command)) for name, command in PS_WRITES]
