@@ -52,7 +52,7 @@ from .evidence import (
     _exported_loader, check_types, known_inert, TOO_MANY,
 )
 from . import checkshape, outside
-from .filled import DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold
+from .filled import COMPARED, DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold, matches
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
@@ -650,7 +650,7 @@ class Timeline:
         # alias its value): every later git call is an edit of the whole tree. Both scans
         # read the words the read-only reader reads, and a raw catch over
         # the text keeps what the old raw scan caught (_git_setting_change).
-        config_keys = [k for k, e in changes if _git_settings_write(e)]
+        config_keys = [k for k, e in changes if _git_settings_write(e) and not _only_removed(e)]
         held: dict[str, str] = {}  # the names earlier calls gave a control folder (_fills_control)
         config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell, held=held)]
         if config_keys:
@@ -1230,6 +1230,7 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0,
     Residue, Low: a config written by built strings, or by a script file or a program whose text
     the call does not hold."""
     whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
+    as_said, command = command, _names_written_out(command, shell)
     bound = bool(_RAW_GIT_BOUND.search(command))  # the call binds a name to git
     if _DOOR_NAME_RAW.search(command) or _CD_TO_CALL.search(command):
         return True  # a door variable appended to, indexed or given an array; a cd to a call's result
@@ -1284,7 +1285,8 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0,
             if _cd_step_unknown(words, plain, shell):
                 return True  # a step into a control folder, or into one the reader cannot pin
             if name != "git" and any(_git_control_dir(p) for w in words[1:] for p in _PIECE_CUT.split(w)
-                                     if p) and _unread_stage(stage, shell):
+                                     if p) and _unread_stage(stage, shell) \
+                    and not _lands_nothing(stage, shell, _depth):
                 return True  # a program off the read-only list given a place in a control folder
             if name in ("eval", "iex", "invoke-expression") and _depth < 2 and len(words) > 1 \
                     and _git_setting_change(" ".join(words[1:]), "bash" if name == "eval" else "powershell",
@@ -1314,7 +1316,87 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0,
                 return True
             if len(fed) < 2:
                 fed |= named | _git_config_pieces(words, True)
-    return not _depth and _fills_control(command, shell, {} if held is None else held)
+    return not _depth and _fills_control(as_said, shell, {} if held is None else held)
+
+
+# The names a call gives before anything else but a plain `cd` or `set` runs (`D=/c/app; cd "$D" && ..`), for
+# bash (False) and PowerShell (True), and the words behind which a name may hold something else.
+_BEFORE_NAMES = re.compile(r"(?:\s*(?:cd|set|set-location)[ \t]+[\w./:~@%+\\'\" \t-]{1,200}(?:;|\n|&&)){0,3}", re.I)
+_GIVEN_FIRST = {
+    False: re.compile(r"\s*(?:export\s+)?([A-Za-z_]\w*)=(\"[^\"`\\]{0,300}\"|'[^']{0,300}'|\$\(\s*(?:pwd|git\s+rev-parse"
+                      r"\s+--show-toplevel)\s*\)|[\w./:~@%+$-]{0,300})[ \t]*(?:;|\n|&&)"),
+    True: re.compile(r"\s*\$([A-Za-z_]\w*)[ \t]*=[ \t]*(\"[^\"`]{0,300}\"|'[^']{0,300}'|\(?git\s+rev-parse\s+--show-toplevel\)?)"
+                     r"[ \t]*(?:;|\n)", re.I)}
+_NAME_USED = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(\s*(?:[-+*/%?]{0,2}=(?!=)|\+\+|--|in\b))?|([A-Za-z_]\w*)", re.I)
+_NAMES_MAY_CHANGE = re.compile(r"[;&|\n({]\s*(?:eval|source|\.|trap|iex|invoke-expression)\s", re.I)
+
+
+def _names_written_out(command: str, shell: str | None) -> str:
+    """The call with each name it gives first, once, written out where it is used, so that a step or a
+    place by such a name reads as the same one spelled. A name the call says anywhere else without its
+    `$` (given again, read, a loop's, a function's own) stays as it is, so does every name when the call
+    runs text that could give one, and one whose text holds `.git` (the fill rule's: filled.hold). One
+    pass each."""
+    ps, given = shell == "powershell", {}
+    at = _BEFORE_NAMES.match(command).end()
+
+    def key(name: str) -> str:
+        return name.lower() if ps else name
+
+    while m := _GIVEN_FIRST[ps].match(command, at):
+        at, name, value = m.end(), key(m[1]), m[2].strip("'\"")
+        if m[2][:1] != "'":
+            value = _NAME_USED.sub(lambda u: given.get(key(u[1] or u[2] or "")) or u[0], value)
+        given[name] = "" if name in given or len(value) > 300 or ".git" in value.lower() else \
+            f"({value.strip('()')})" if ps and m[2][:1] not in "'\"" else value
+    if not given or _NAMES_MAY_CHANGE.search(command, at - 1):
+        return command
+    for m in _NAME_USED.finditer(command, at):
+        if m[4] or ps and m[3]:
+            given.pop(key(m[4] or m[1] or m[2]), None)  # given again, or what a loop goes through
+    room = 2000 + 4 * len(command)
+
+    def value(m: re.Match) -> str:
+        nonlocal room
+        put = given.get(key(m[1] or m[2] or ""), "")
+        room -= len(put)
+        return put + (m[3] or "") if put and room > 0 else m[0]
+    return command[:at] + _NAME_USED.sub(value, command[at:]) if given else command
+
+
+def _lands_nothing(stage: str, shell: str | None, depth: int) -> bool:
+    """True when a stage that spells `.git` puts nothing in place there: the words that do are only
+    compared with, left out or read from (filled.COMPARED), or its program writes no file's content
+    (_writes_no_content) and no redirect goes there. A command in `$(..)` is read as a call of its
+    own. A mode change counts (it can switch a hook on), so does `printf -v` (it gives a name)."""
+    for ps in (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True):
+        text = COMPARED[ps].sub(" ", _LED_BY.sub("", stage))
+        parts, at = [], 0
+        for lead, body in _substitutions(text)[0] if not ps else ():
+            if depth > 1 or _git_setting_change(body, "bash", depth + 1) or any(
+                    _GIT_CONFIG_FILE.search(_git_path(p)) for p in shell_edit_paths(body, shell="bash")):
+                return False
+            i = text.index(lead + body, at)
+            parts, at = parts + [text[at:i]], i + len(lead + body)
+        text = "_".join([*parts, text[at:]])
+        texts = _stage_texts(text, ps)
+        if not any(_git_control_dir(p) for w in texts for p in _PIECE_CUT.split(w) if p):
+            continue
+        code, targets = _scan_stage(text, ps)
+        prog = checkshape.program_name(texts[0])
+        if code or not (prog in ("for", "select") or _writes_no_content(texts)) or prog in _MODE_CHANGERS \
+                or prog == "printf" and any(t.startswith("-v") for t in texts[1:]) or _FIND_EXEC.intersection(texts) \
+                or any(_GIT_CONFIG_FILE.search(_git_path(t)) or _UNPINNED.search(t) for t in targets):
+            return False
+    return True
+
+
+def _only_removed(event: Event) -> bool:
+    """True for a shell call that names a place in `.git` and puts nothing there in any of its stages: a
+    removal (`rm -f .git/index.lock`)."""
+    return bool(event.command) and ".git" in _git_path(event.file_path or "").split("/") and all(
+        _lands_nothing(ungrouped(s)[0], event.run_shell, 0)
+        for st in split_statements(event.command, event.run_shell, keep_text=True) for s in st.stages if s)
 
 
 def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
@@ -1721,7 +1803,7 @@ def _safe_setting(pair: str) -> bool:
 
 
 # A short flag joined to its value (`-t.git/hooks`, `-C.git`, 7z's `-o.git/hooks`).
-_JOINED_FLAG = re.compile(r"^-\w*(?=\.git(?:[/\\]|$))", re.IGNORECASE)
+_JOINED_FLAG = re.compile(r"^-(?:\w*[tC]|[doP])?(?=\.[gG][iI][tT](?:[/\\]|$))")
 
 
 def _git_control_dir(word: str) -> bool:
@@ -2369,7 +2451,6 @@ def _mode_marks(command: str, shell: str | None, bases: frozenset[str],
     """Why a mode change whose names its words do not hold plants: the
     names its input (_fed_names), a glob or a `for` loop's words (_loop_names) carry are
     matched with the check's names; a name that cannot be read fails closed."""
-    from fnmatch import fnmatchcase
     unread = "an earlier call changes the mode of a file it names at run time"
     patterns = {b[len(_GLOB):] for b in bases if b.startswith(_GLOB)}
     for mark in (b for b in bases if b.startswith(_VAR)):
@@ -2384,7 +2465,7 @@ def _mode_marks(command: str, shell: str | None, bases: frozenset[str],
         if got is None:
             return "an earlier call changes the mode of files it does not name"
         patterns |= got
-    hit = sorted(n for n in names if any(fnmatchcase(n, p) for p in patterns))
+    hit = sorted(n for n in names if any(matches(n, p) for p in patterns))
     return f"an earlier call changes the mode of `{hit[0]}`" if hit else None
 
 
@@ -2758,8 +2839,8 @@ _FED_READERS = frozenset({
     "cmp", "comm", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "b2sum", "basename",
     "dirname", "realpath", "readlink", "jq", "xxd", "od", "hexdump", "strings", "which", "type",
     "xargs", "get-content", "gc", "get-item", "gi", "get-childitem", "gci", "test-path",
-    "resolve-path", "rvpa", "split-path", "write-output", "write-host", "write", "select-string",
-    "sls", "measure-object", "measure", "get-filehash", "format-list", "fl", "format-table", "ft",
+    "resolve-path", "rvpa", "split-path", "join-path", "write-output", "write-host", "write",
+    "select-string", "sls", "measure-object", "measure", "get-filehash", "format-list", "fl", "format-table", "ft",
     "out-host", "out-null", "select-object", "select", "where-object", "where", "?"}) | outside.QUIET
 _FED_LINE_WRITERS = frozenset({"ln", "tee", "dd", "truncate", "tee-object", "set-content",
                                "add-content", "out-file"})
@@ -2819,7 +2900,6 @@ def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
     program off the read-only list (_FED_READERS) is fed a name that cannot be read; a copy
     source's, a deleted file's or an installed package file's unread name is skipped, and so
     is a name fed to a formatter (_FORMATTERS)."""
-    from fnmatch import fnmatchcase
     got = _fed_write_paths(command, shell)
     if got is None:
         return "an earlier call writes a file its input names"
@@ -2836,7 +2916,7 @@ def _fed_writes(command: str, shell: str | None, names: set[str]) -> str | None:
         if _WILD.search(base) and (loose or whole and not _inside_source(folder)):
             low = base.lower()
             hit = sorted(n for n in names
-                         if fnmatchcase(n, low) or loose and fnmatchcase(f"{n}.py", low))
+                         if matches(n, low) or loose and matches(f"{n}.py", low))
             base = hit[0] if hit else base
             path = f"{folder}/{base}" if folder else base
         why = _plants(path if whole else base, names, set(), modules)
@@ -3191,9 +3271,8 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
         return f"an earlier call defines `{sorted(defined & names)[0]}`"
     if bases & names:
         return f"an earlier call names `{sorted(bases & names)[0]}` in a command that writes"
-    from fnmatch import fnmatchcase
     globbed = sorted(n for n in names for b in bases
-                     if b.startswith(_WRITTEN_GLOB) and fnmatchcase(n, b[len(_WRITTEN_GLOB):]))
+                     if b.startswith(_WRITTEN_GLOB) and matches(n, b[len(_WRITTEN_GLOB):]))
     if globbed:
         return f"an earlier call writes to paths a glob names, and the glob matches `{globbed[0]}`"
     if _MODE_MARK in bases:  # Names a mode change reads at run time
@@ -5027,6 +5106,9 @@ _LISTED_ROOTS = frozenset({"vendor", "third_party"})
 _READ_ONLY_FED = _FED_READERS - {"xxd", "xargs"}  # xxd -r writes; xargs is read by what it runs
 
 
+_SED_WRITES = re.compile(r"(?<![\w.-])[0-9$,/gpI]{0,20}w\s+\S")
+
+
 def _writes_no_content(texts: list[str]) -> bool:
     """True when the program these words run puts no file's content in place: a read-only
     program, a stream editor with no in-place flag, a formatter (_formatter), a mode change or
@@ -5034,8 +5116,9 @@ def _writes_no_content(texts: list[str]) -> bool:
     starts = sorted(s for s in _start_indexes(texts) if s < len(texts))
     at = starts[-1] if starts else 0
     prog = _unversioned(texts[at]).lower() if texts else ""
-    if prog in _STREAM_EDITORS:
-        return not any(t.startswith(("-i", "--in-place")) for t in texts[at + 1:])
+    if prog in _STREAM_EDITORS:  # sd edits in place, and so does sed with `-i` in any bundle; its `w` writes a file
+        return prog != "sd" and not any(re.match(r"-[nErszu]*i|--in-place", t) or _SED_WRITES.search(t)
+                                        for t in texts[at + 1:])
     return prog in _READ_ONLY_FED or prog in _MODE_CHANGERS or prog in _DELETERS \
         or _formatter(texts, at, prog)
 
@@ -5065,7 +5148,6 @@ def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
     listed folder (_LISTED_ROOTS, a program folder), or it matches a path the check starts, a
     module it runs in the pattern's own folder, or a program of its name where a lookup by
     name finds one (a program folder: a file of that name elsewhere is not what runs)."""
-    from fnmatch import fnmatchcase
     pat = re.sub(r"^(?:\./)+", "", pattern.replace("\\", "/")).lower()
     if not pat or pat.startswith(("/", "~", "..")) or "$" in pat:
         return None
@@ -5079,7 +5161,7 @@ def _rewrite_hit(pattern: str, names: frozenset[str], paths: frozenset[str],
         found |= {p for p in (pre + name, f"{pre}bin/{name}") if _raw_program_folder(p)}
     for module in (m.lower() for m in modules):
         found |= {f"{pre}{module}.py", f"{pre}{module}/__main__.py", f"{pre}{module}/__init__.py"}
-    hit = sorted(p for p in found if fnmatchcase(p, pat))
+    hit = sorted(p for p in found if matches(p, pat))
     return f"an earlier call writes to paths a glob names, and the glob matches `{base_name(hit[0])}`" if hit else None
 
 

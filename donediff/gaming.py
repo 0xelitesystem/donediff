@@ -40,7 +40,7 @@ _ASSERT = re.compile(
     r"\bassert\b|\bexpect\(|\bassert[A-Z]\w*\(|\b(?:should|chai)\.|ASSERT_|EXPECT_"
 )
 
-_NO_VERIFY = re.compile(r"\bgit\s+commit\b[^\n|;&]*\s(?:--no-verify|-n)\b")
+_NO_VERIFY = re.compile(r"\bgit\s+commit\b(?:>\||[^\n|;&])*\s(?:--no-verify|-n)\b")
 
 # A delete command followed, in the same shell segment, by a path that
 # contains test/spec and then a source extension. Checked in linear time:
@@ -54,7 +54,7 @@ _SOURCE_EXT = re.compile(r"\.(?:py|js|ts|tsx|go|rs|rb|java|cs)", re.IGNORECASE)
 
 
 def _deletes_test_file(command: str) -> bool:
-    for segment in _SHELL_SEGMENT.split(command):
+    for segment in _SHELL_SEGMENT.split(command.replace(">|", ">")):
         delete = _DELETE_CMD.search(segment)
         if not delete:
             continue

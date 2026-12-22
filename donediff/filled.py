@@ -98,6 +98,15 @@ def _given_out(m: re.Match) -> str:
 # How the text of a stage is opened, step by step, for bash (False) and for PowerShell (True). A call
 # whose shell is not known is read both ways, so both drop bash's `[[ .. ]]` and the arm of a `case`.
 _TEST = r"(?<!\S)\[\[\s.*?(?:\s\]\](?!\S)|$)|(?<!\S)case\s+\S+\s+in\s+[^()\s]*\)"
+# Words a program or the shell only compares names with, leaves out or reads from: no place it writes.
+# For bash (False) and for PowerShell (True).
+COMPARED = {
+    False: re.compile(_TEST + r"|(?<!\S)--(?:exclude|include|filter)[\w-]*(?:=|\s+)\S+|(?<![<&\d])<(?![<(&])\s*\S+"
+                      r"|(?<!\S)-i?(?:path|wholename|name)\s+\S+\s+-prune(?!\S)"
+                      r"|(?<!\S)(?:-not|\\?!)\s+-i?(?:path|wholename|name)\s+\S+|(?<!\S)-I\s+(?!\{)\S+", re.S),
+    True: re.compile(_TEST + r"|(?<![\w-])--?(?:[ci]?(?:not)?(?:match|like|replace|split|in|contains)|[ci]?(?:eq|ne)"
+                     r"|exc\w*|inc\w*|filt\w*)(?![\w-])[:=]?\s*[^\s,;|(){}]+(?:\s*,\s*[^\s,;|(){}]+)*"
+                     r"|(?<!\S)/x[df](?:\s+[^\s/;|][^\s;|]*)+|\(\s*test-path\s+[^(){};|]*\)", re.I | re.S)}
 _STEPS = {
     False: (
         (re.compile(r"(?<!\\)`([^`\\]*(?:\\.[^`\\]*)*)`", re.S), r"$(\1)"),
@@ -106,8 +115,7 @@ _STEPS = {
         (re.compile(r"\$'([^'\\]*(?:\\.[^'\\]*)*)'", re.S), _decoded),
         (re.compile(r"\$\{[^}]{0,200}\}|\$(?:\w+|[@*#?$!-])"), _ANY),
         (_BASH_QUOTED, _unquoted),
-        # Words a program or the shell only compares names or text with are no place.
-        (re.compile(_TEST + r"|(?<!\S)--(?:exclude|include|filter)[\w-]*(?:=|\s+)\S+", re.S), " "),
+        (COMPARED[False], " "),
         (re.compile(r"[@+?*!]\([^()\s]*\)?"), "*"),  # an extglob group: any text
         (re.compile(r"\$\("), _ANY + "("), (re.compile(r"\)(?=[^\s/()<>|;&])"), ")" + _ANY),
         (re.compile(r"\{[^{},\s.]*\.\.[^{},\s.]*\}"), _ANY),  # a brace range
@@ -118,10 +126,7 @@ _STEPS = {
         (re.compile(r"\$\{[^}]{0,200}\}|\$(?:env:)?[\w?^$]+", re.I), _ANY),
         (re.compile(r"\$\("), _ANY + "("),
         (_PS_QUOTED, _ps_unquoted),
-        # The same words here: a comparison's operand, the names a cmdlet leaves out or picks.
-        (re.compile(_TEST + r"|(?<![\w-])--?(?:[ci]?(?:not)?(?:match|like|replace|split|in|contains)|[ci]?(?:eq|ne)"
-                    r"|exc\w*|inc\w*|filt\w*)(?![\w-])[:=]?\s*[^\s,;|(){}]+(?:\s*,\s*[^\s,;|(){}]+)*",
-                    re.I | re.S), " "),
+        (COMPARED[True], " "),
         (re.compile(r"\\"), "/"), (re.compile(r"\)(?=[^\s/(){}<>|;&,])"), ")" + _ANY))}
 FILL_HINT = re.compile(r"[=*?\[{$`]|[@+!]\(|['\"]\s*\+")  # text with none of these holds nothing to fill in
 _PATH_PART = {False: re.compile(r"[^/\s<>&|;()=]+"), True: re.compile(r"[^/\s<>&|;(){}=,:@]+")}
@@ -129,18 +134,27 @@ _PATH_PART = {False: re.compile(r"[^/\s<>&|;()=]+"), True: re.compile(r"[^/\s<>&
 # zsh's globdots, or `*(D)`) and under PowerShell. There a folder part of wildcards alone, which
 # stands for every folder (`src\*`), counts only in front of a name a control folder holds: and
 # under PowerShell only with -Force, as the folder is hidden.
-DOT_GLOBS = re.compile(r"\b(?:dotglob|glob_?dots|globignore|fignore)\b|[*?]\(\w*D\w*\)", re.I)
+DOT_GLOBS = re.compile(r"\b(?i:dotglob|glob_?dots|globignore|fignore)\b|[*?]\([A-Za-z]{0,8}D[A-Za-z]{0,8}\)")
 _FORCED = re.compile(r"(?<!\S)-fo\w*", re.I)
 _BARE = r"(?<![^\s/=<>(])(?=[*?.]*[*?])[*?.]+/(?=(?:hooks|config|info|modules|worktrees)(?![^\s/])"
 _BARE_FOLDER = {False: re.compile(_BARE + r"|(?!\S))", re.I), True: re.compile(_BARE + ")", re.I)}
-_OWN_TEXT = re.compile(r"\[[^\]]*\]|[*?\2]")  # all but the letters a path part spells itself
+# All but the letters a path part spells itself.
+_OWN_TEXT = re.compile(r"\[(?:[^\[\]]|\[:\w{1,9}:\])*\]|[*?\2]")
+
+
+def matches(name: str, pattern: str) -> bool:
+    """fnmatchcase, but for a pattern longer than any an agent writes: that one may match anything
+    (toward caution; an open bracket is looked for to the end of the text from each one)."""
+    return len(pattern) > 300 or fnmatch.fnmatchcase(name, pattern)
 
 
 def _fits(name: str, low: str) -> bool:
     """True when a path part in lower case, opened by _STEPS, can be `name` once filled in; a longer
     pattern than the reader matches may be any (toward caution)."""
+    if len(low) > 64:
+        return True
     low = re.sub(r"\[(?:[^\]]*\[:\w+:\])+[^\]]*\]", "?", low) if "[:" in low else low
-    return len(low) > 64 or fnmatch.fnmatchcase(name, low.replace("[^", "[!").replace(_ANY, "?*"))
+    return fnmatch.fnmatchcase(name, low.replace("[^", "[!").replace(_ANY, "?*"))
 
 
 def _may_be_git(part: str, loose: bool) -> bool:
@@ -195,8 +209,18 @@ def as_filled(stage: str, ps: bool, dots: bool, held: dict[str, str]) -> str:
     spell itself; else "" (the rules for `.git` written out have read it). A `.git` that only a list
     of dot names gives has the mark LISTED behind it. `held`: the values the session gave names
     (hold); `dots`: a wildcard may match a leading dot (DOT_GLOBS)."""
+    from .verify import _PS_ASSIGN_HEAD
+    head = _PS_ASSIGN_HEAD.match(stage) if ps and held else None
+    start, room = head.end() if head else 0, 600 + 8 * len(stage)  # names hold each other: a bound on what goes in
+
     def value(m: re.Match) -> str:
+        nonlocal room
+        if m.start() < start:
+            return m.group()  # the name a PowerShell assignment gives is no use of it
         put = held.get((m[1] or m[2] or m[3]).lower(), m.group())
+        room -= len(put)
+        if room < 0:
+            return ".git" if ".git" in put.lower() else "_"
         if put.endswith(LISTED) and _IN_FOLDER.search(stage, max(0, m.start() - 2), m.start()) \
                 and not _WITH_PATH.match(stage, m.end()):
             return "_"  # `cp "$f" "../x/$f"`: one name of a list behind another folder is a copy by name
@@ -209,14 +233,18 @@ def as_filled(stage: str, ps: bool, dots: bool, held: dict[str, str]) -> str:
     for pattern, put in _STEPS[ps]:
         text = pattern.sub(put, text)
     if dots or ps and _FORCED.search(stage):
-        text = _BARE_FOLDER[ps].sub(".git/", text)
-    spelled, takes, filled = ".git" in stage.lower(), _TAKES.search(stage), []
+        text = _BARE_FOLDER[ps].sub(".git" + LISTED * 2 + "/", text)
+    # A `.git` the stage spells is the other rule's, but one it only compares with or leaves out is no place.
+    spelled, takes, filled = ".git" in COMPARED[ps].sub(" ", stage).lower(), _TAKES.search(stage), []
     into = _INTO.search(text) if takes and takes[1] else None
 
     def part(m: re.Match) -> str:
         word, end = m.group(), m.end()
         if not _may_be_git(word, ps or dots):
             return word
+        if word.endswith(LISTED * 2):  # `src/*/hooks/x`: every folder, so one of a list; a move's own words are none
+            filled.append(True)
+            return "_" if takes and takes[1] and _taken(text, m.start(), end, into) else ".git" + LISTED
         if "*" in word or LISTED in word or not re.search("[git]", word, re.I):  # a list of dot names
             behind = _BEHIND.match(text, end)
             if not _in_control(behind[1].lower()) if behind else takes and (
@@ -238,7 +266,8 @@ _GIVEN = re.compile(r"(?<![\w$.{-])([A-Za-z_]\w*)(\+?)=(\([^()]*(?:\([^()]*\)[^(
 _LOOP = re.compile(r"(?:for|select)\s+([A-Za-z_]\w*)\s+in\s+(.*)", re.S)
 _READ = re.compile(r"(?:while\s+|until\s+)?(?:IFS=\S*\s+)?read\s(.*)", re.S)
 _PLAIN_VALUE = re.compile(r"[\w./\\*?\[\]{},:~%@+\x03-]{1,300}")
-_CONTROL_TAIL = re.compile(r"(?<![^\s/\\'\"(=])\.git\x03?(?:[/\\][\w./\\-]*)?(?![^\s)'\"])", re.I)
+_CONTROL_TAIL = re.compile(r"(?<![^\s/\\'\"(=])\.git\x03?(?:[/\\][\w./\\-]{0,300}+(?![^\s)'\"\w./\\-])|(?![^\s)'\"]))",
+                           re.I)
 
 
 def hold(stage: str, ps: bool, dots: bool, held: dict[str, str], maybe: bool, handed: str) -> None:
@@ -264,5 +293,8 @@ def hold(stage: str, ps: bool, dots: bool, held: dict[str, str], maybe: bool, ha
             text = tail[0] if tail else ".git" if _GIT_DIR_TEXT.search(value) else ""
             text = ".git" + LISTED if text.rstrip("/\\" + LISTED).lower() == ".git" else text
         text = old if maybe and _git_control_dir(old.replace(LISTED, "")) else old + text if more and old else text
+        if len(text) > 300:  # names that hold each other double: kept from the control folder on, or not
+            tail = _CONTROL_TAIL.search(text)
+            text = tail[0] if tail else ""
         if text:
             held[name.lower()] = text
