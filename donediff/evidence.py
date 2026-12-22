@@ -1521,9 +1521,19 @@ def zero_exit_trap(command: str, _depth: int = 0, *, shell: str | None = None) -
                  if (found := _zero_exit_trap_in(command, _depth, sh))), None)
 
 
+# The most statements of one call that are read for how it hides a check's exit code. That reading
+# looks at the statements around each check and each trap, so its time grows with the square of their
+# number. No call an agent writes comes near this; in a longer one the exit code counts as hidden,
+# whatever the output shows, and any trap as one that may exit 0.
+_MOST_STATEMENTS = 500
+
+
 def _zero_exit_trap_in(command: str, _depth: int, shell: str | None) -> str | None:
     statements = [st for st in split_statements(command, shell) if any(s for s in st.stages)]
     texts = [_text(st) for st in statements]
+    if len(statements) > _MOST_STATEMENTS:
+        return next(((_trap_text(text) or text).strip()[:60] for text in texts
+                     if _runs_generated_text(text) or _trap_text(text)), None)
     for pos in range(len(statements)):
         for stage in statements[pos].stages:
             inner = wrapper_inner(stage, launchers=True) if stage and _depth < 2 else None
@@ -1585,9 +1595,13 @@ def _masking_in(command: str, _depth: int, shell: str | None) -> list[tuple[str,
         if hit is not None:
             found.append(("swallowed_failure", "--exit-zero", hit))
             break
+    checks = [_has_check(st.stages) for st in statements]
+    if len(statements) > _MOST_STATEMENTS:
+        if any(checks):
+            found.append(("masked_exit_code", f"; more than {_MOST_STATEMENTS} statements", command[:200]))
+        return found
     norms = [normalize_stage(st.stages[0]) for st in statements]
     texts = [_text(st) for st in statements]
-    checks = [_has_check(st.stages) for st in statements]
     for pos, statement in enumerate(statements):
         reach = _zero_exit_trap(texts, pos)
         if reach and any(checks if reach == "anywhere" else checks[pos + 1:]):
