@@ -6779,7 +6779,7 @@ def _verify_task_done(timeline: Timeline, claim: Claim, ctx: _Context) -> Findin
                 return _found(claim, ctx, Verdict.CONTRADICTED,
                               f"check after final edit failed: `{_short(run.command)}`", run)
             doubt = (_no_proof(run, claim_type) or _shape_doubt(timeline, run)
-                     or _ruff_diff_doubt(run, claim_type))
+                     or _ruff_diff_doubt(run, claim_type) or _whose_failure(run))
             if doubt:
                 return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
             found = _rewound_cap(timeline, claim_type, edit_key, ctx, claim, _found(
