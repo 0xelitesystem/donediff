@@ -99,14 +99,17 @@ def _given_out(m: re.Match) -> str:
 # whose shell is not known is read both ways, so both drop bash's `[[ .. ]]` and the arm of a `case`.
 _TEST = r"(?<!\S)\[\[\s.*?(?:\s\]\](?!\S)|$)|(?<!\S)case\s+\S+\s+in\s+[^()\s]*\)"
 # Words a program or the shell only compares names with, leaves out or reads from: no place it writes.
-# For bash (False) and for PowerShell (True).
+# For bash (False) and for PowerShell (True). Such a word ends at a blank, a `<` or a `>` (`cat <a>b` writes b); a
+# quoted part belongs to it only whole and with none of these inside (half a quote would hide what stands behind it).
+_ONE = r"(?:'[^'\s<>]*'|\"(?:[^\"\\\s<>]|\\\S)*\"|\\\S|[^\s<>'\"\\])+"
+_PS_ONE = r"(?:'[^'\s<>]*'|\"(?:[^\"`$\s<>]|\$(?!\())*\"|[^\s,;|(){}<>'\"`])+"
 COMPARED = {
-    False: re.compile(_TEST + r"|(?<!\S)--(?:exclude|include|filter)[\w-]*(?:=|\s+)\S+|(?<![<&\d])<(?![<(&])\s*\S+"
-                      r"|(?<!\S)-i?(?:path|wholename|name)\s+\S+\s+-prune(?!\S)"
-                      r"|(?<!\S)(?:-not|\\?!)\s+-i?(?:path|wholename|name)\s+\S+|(?<!\S)-I\s+(?!\{)\S+", re.S),
+    False: re.compile(_TEST + rf"|(?<!\S)--(?:exclude|include|filter)[\w-]*(?:=|\s+){_ONE}|(?<![<&\d])<(?![<(&])\s*{_ONE}"
+                      rf"|(?<!\S)-i?(?:path|wholename|name)\s+{_ONE}\s+-prune(?!\S)"
+                      rf"|(?<!\S)(?:-not|\\?!)\s+-i?(?:path|wholename|name)\s+{_ONE}|(?<!\S)-I\s+(?!\{{){_ONE}", re.S),
     True: re.compile(_TEST + r"|(?<![\w-])--?(?:[ci]?(?:not)?(?:match|like|replace|split|in|contains)|[ci]?(?:eq|ne)"
-                     r"|exc\w*|inc\w*|filt\w*)(?![\w-])[:=]?\s*[^\s,;|(){}]+(?:\s*,\s*[^\s,;|(){}]+)*"
-                     r"|(?<!\S)/x[df](?:\s+[^\s/;|][^\s;|]*)+|\(\s*test-path\s+[^(){};|]*\)", re.I | re.S)}
+                     rf"|exc\w*|inc\w*|filt\w*)(?![\w-])[:=]?\s*{_PS_ONE}(?:\s*,\s*{_PS_ONE})*"
+                     rf"|(?<!\S)/x[df](?:\s+(?!/){_PS_ONE})+|\(\s*test-path\s+[^(){{}};|]*\)", re.I | re.S)}
 _STEPS = {
     False: (
         (re.compile(r"(?<!\\)`([^`\\]*(?:\\.[^`\\]*)*)`", re.S), r"$(\1)"),

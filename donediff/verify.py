@@ -650,7 +650,8 @@ class Timeline:
         # alias its value): every later git call is an edit of the whole tree. Both scans
         # read the words the read-only reader reads, and a raw catch over
         # the text keeps what the old raw scan caught (_git_setting_change).
-        config_keys = [k for k, e in changes if _git_settings_write(e) and not _only_removed(e)]
+        config_keys = [k for k, e in changes if _git_settings_write(e) and not (
+            e.command and ".git" in _git_path(e.file_path).split("/") and _only_removes(e.command, e.run_shell))]
         held: dict[str, str] = {}  # the names earlier calls gave a control folder (_fills_control)
         config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell, held=held)]
         if config_keys:
@@ -957,12 +958,12 @@ _INNER_CODE_FLAGS = frozenset({"-c", "-lc", "-ic", "-command", "/c", "/k"})
 _LINKERS = frozenset({"ln", "mklink", "subst", "junction"})
 _LINK_KINDS = frozenset({"symboliclink", "junction", "hardlink"})
 # A folder word whose head the shell fills but which cannot name `.git` by itself: home, the
-# current folder, the project folder, PowerShell's script folder, the work tree's top as git
-# prints it. A call that sets one of these names to another folder is read by _cd_door_set.
+# current folder, the project folder, PowerShell's script folder, the work tree's top as git prints
+# it, mktemp's new folder. A call that sets one of these names to another is read by _cd_door_set.
+_KNOWN_FOLDER = r"\$\(\s*(?:pwd|mktemp\s+-d|git\s+rev-parse\s+--show-toplevel)\s*\)"
 _PINNED_HEAD = re.compile(r"(?:~|\$\{?(?:home|pwd|claude_project_dir|psscriptroot)\}?"
-                          r"|\$env:(?:userprofile|home)|\$\(\s*pwd\s*\)|`pwd`"
-                          r"|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`git rev-parse --show-toplevel`)"
-                          r"(?=[/\\]|$)", re.IGNORECASE)
+                          r"|\$env:(?:userprofile|home)|`pwd`|`git rev-parse --show-toplevel`|" + _KNOWN_FOLDER
+                          + r")(?=[/\\]|$)", re.IGNORECASE)
 _UNPINNED = re.compile(r"[$`*?\[{~]")
 # A word cut into pieces at blanks, quotes, brackets, `=`, `:`, `!` and the like (a
 # config written from code or from text a program runs).
@@ -1319,24 +1320,29 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0,
     return not _depth and _fills_control(as_said, shell, {} if held is None else held)
 
 
-# The names a call gives before anything else but a plain `cd` or `set` runs (`D=/c/app; cd "$D" && ..`), for
-# bash (False) and PowerShell (True), and the words behind which a name may hold something else.
-_BEFORE_NAMES = re.compile(r"(?:\s*(?:cd|set|set-location)[ \t]+[\w./:~@%+\\'\" \t-]{1,200}(?:;|\n|&&)){0,3}", re.I)
+# The names a call gives before anything else but a plain `cd`, `set` or title (`echo "== build"`) runs (`D=/c/app;
+# cd "$D" && ..`), for bash (False) and PowerShell (True), and the words behind which a name may hold something else.
+_BEFORE_NAMES = re.compile(r"(?:\s*(?:(?:cd|set|set-location)[ \t]+[\w./:~@%+\\'\" \t-]{1,200}|(?:echo|write-(?:host|output))"
+                           r"[ \t]+(?:[\w.:=/ \t-]|\"[^\"`$\\]*\"|'[^']*'){1,200})(?:;|\n|&&)){0,3}", re.I)
 _GIVEN_FIRST = {
-    False: re.compile(r"\s*(?:export\s+)?([A-Za-z_]\w*)=(\"[^\"`\\]{0,300}\"|'[^']{0,300}'|\$\(\s*(?:pwd|git\s+rev-parse"
-                      r"\s+--show-toplevel)\s*\)|[\w./:~@%+$-]{0,300})[ \t]*(?:;|\n|&&)"),
+    False: re.compile(r"\s*(?:export\s+)?([A-Za-z_]\w*)=(\"[^\"`\\]{0,300}\"|'[^']{0,300}'|(?:" + _KNOWN_FOLDER
+                      + r")?[\w./:~@%+$-]{0,300})[ \t]*(?:;|\n|&&)"),
     True: re.compile(r"\s*\$([A-Za-z_]\w*)[ \t]*=[ \t]*(\"[^\"`]{0,300}\"|'[^']{0,300}'|\(?git\s+rev-parse\s+--show-toplevel\)?)"
                      r"[ \t]*(?:;|\n)", re.I)}
 _NAME_USED = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(\s*(?:[-+*/%?]{0,2}=(?!=)|\+\+|--|in\b))?|([A-Za-z_]\w*)", re.I)
 _NAMES_MAY_CHANGE = re.compile(r"[;&|\n({]\s*(?:eval|source|\.|trap|iex|invoke-expression)\s", re.I)
+# The values written out: plain path text and names, a known folder at the head. Never what opens or ends a quote, a
+# comment or a statement, nor a last character that does with what stands behind the name (a `\` in bash).
+_PLAIN_TEXT = {ps: re.compile(r"(?:" + _KNOWN_FOLDER + r")?(?:[\w./\\:~@%+ \t-]|\$\w|\$\{\w+\})*(?<![" + last + "])")
+               for ps, last in ((False, r" \t@\\"), (True, r" \t@"))}
 
 
 def _names_written_out(command: str, shell: str | None) -> str:
     """The call with each name it gives first, once, written out where it is used, so that a step or a
     place by such a name reads as the same one spelled. A name the call says anywhere else without its
     `$` (given again, read, a loop's, a function's own) stays as it is, so does every name when the call
-    runs text that could give one, and one whose text holds `.git` (the fill rule's: filled.hold). One
-    pass each."""
+    runs text that could give one, and one whose text is not plain (_PLAIN_TEXT) or holds `.git` (the fill
+    rule's: filled.hold). One pass each."""
     ps, given = shell == "powershell", {}
     at = _BEFORE_NAMES.match(command).end()
 
@@ -1348,7 +1354,7 @@ def _names_written_out(command: str, shell: str | None) -> str:
         if m[2][:1] != "'":
             value = _NAME_USED.sub(lambda u: given.get(key(u[1] or u[2] or "")) or u[0], value)
         given[name] = "" if name in given or len(value) > 300 or ".git" in value.lower() else \
-            f"({value.strip('()')})" if ps and m[2][:1] not in "'\"" else value
+            f"({value.strip('()')})" if ps and m[2][:1] not in "'\"" else value if _PLAIN_TEXT[ps].fullmatch(value) else ""
     if not given or _NAMES_MAY_CHANGE.search(command, at - 1):
         return command
     for m in _NAME_USED.finditer(command, at):
@@ -1368,17 +1374,18 @@ def _lands_nothing(stage: str, shell: str | None, depth: int) -> bool:
     """True when a stage that spells `.git` puts nothing in place there: the words that do are only
     compared with, left out or read from (filled.COMPARED), or its program writes no file's content
     (_writes_no_content) and no redirect goes there. A command in `$(..)` is read as a call of its
-    own. A mode change counts (it can switch a hook on), so does `printf -v` (it gives a name)."""
+    own, and stands for `.git` where git prints its folder (`$(git rev-parse --git-dir)/hooks`). A mode
+    change counts (it can switch a hook on), so does `printf -v` (it gives a name)."""
     for ps in (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True):
-        text = COMPARED[ps].sub(" ", _LED_BY.sub("", stage))
+        text = _LED_BY.sub("", stage)
         parts, at = [], 0
         for lead, body in _substitutions(text)[0] if not ps else ():
             if depth > 1 or _git_setting_change(body, "bash", depth + 1) or any(
                     _GIT_CONFIG_FILE.search(_git_path(p)) for p in shell_edit_paths(body, shell="bash")):
                 return False
-            i = text.index(lead + body, at)
-            parts, at = parts + [text[at:i]], i + len(lead + body)
-        text = "_".join([*parts, text[at:]])
+            i, own = text.index(lead + body, at), bool(_GIT_DIR_TEXT.search(body))
+            parts, at = parts + [text[at:i], ".git" if own else "_"], i + len(lead + body) + own
+        text = COMPARED[ps].sub(" ", "".join([*parts, text[at:]]))
         texts = _stage_texts(text, ps)
         if not any(_git_control_dir(p) for w in texts for p in _PIECE_CUT.split(w) if p):
             continue
@@ -1386,17 +1393,17 @@ def _lands_nothing(stage: str, shell: str | None, depth: int) -> bool:
         prog = checkshape.program_name(texts[0])
         if code or not (prog in ("for", "select") or _writes_no_content(texts)) or prog in _MODE_CHANGERS \
                 or prog == "printf" and any(t.startswith("-v") for t in texts[1:]) or _FIND_EXEC.intersection(texts) \
-                or any(_GIT_CONFIG_FILE.search(_git_path(t)) or _UNPINNED.search(t) for t in targets):
+                or any(_GIT_CONFIG_FILE.search(_git_path(_read_word(t, ps)[0])) or _UNPINNED.search(t) for t in targets):
             return False
     return True
 
 
-def _only_removed(event: Event) -> bool:
-    """True for a shell call that names a place in `.git` and puts nothing there in any of its stages: a
-    removal (`rm -f .git/index.lock`)."""
-    return bool(event.command) and ".git" in _git_path(event.file_path or "").split("/") and all(
-        _lands_nothing(ungrouped(s)[0], event.run_shell, 0)
-        for st in split_statements(event.command, event.run_shell, keep_text=True) for s in st.stages if s)
+@functools.lru_cache(maxsize=1024)
+def _only_removes(command: str, shell: str | None) -> bool:
+    """True for a call that puts nothing in `.git` in any of its stages: a removal (`rm -f .git/index.lock`).
+    Read once for all the places the call names."""
+    return all(_lands_nothing(ungrouped(s)[0], shell, 0)
+               for st in split_statements(command, shell, keep_text=True) for s in st.stages if s)
 
 
 def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
@@ -1802,8 +1809,9 @@ def _safe_setting(pair: str) -> bool:
     return bool(_GIT_SAFE_KEY.fullmatch(pair.split("=", 1)[0].lower()))
 
 
-# A short flag joined to its value (`-t.git/hooks`, `-C.git`, 7z's `-o.git/hooks`).
-_JOINED_FLAG = re.compile(r"^-(?:\w*[tC]|[doP])?(?=\.[gG][iI][tT](?:[/\\]|$))")
+# A short flag joined to its value (`-t.git/hooks`, `-C.git`, curl's `-fsSLo.git/hooks/x`), but for the letters whose
+# value is only text: a name left out, a pattern, an ending (`tree -I.git`, `awk -F.git`, `basename -s.git`).
+_JOINED_FLAG = re.compile(r"^-(?:\w*[^\WFIxXeEgisS])?(?=\.[gG][iI][tT](?:[/\\]|$))")
 
 
 def _git_control_dir(word: str) -> bool:
@@ -7556,7 +7564,7 @@ _READ_ONLY_PROGRAMS = {
                      "fgrep", "echo", "pwd", "which", "where", "whoami", "date", "printenv",
                      "true", "false", "du", "sha256sum", "jq", "sleep"), _ro_any),
     # one plain file test (`[ -f x ]`, `test ! -d x`)
-    "[": lambda r: r[-1:] == ["]"] and _ro_file_test(r[:-1]), "test": lambda r: _ro_file_test(r),
+    "[": lambda r: r[-1:] == ["]"] and _ro_file_test(r[:-1]), "test": _ro_file_test,
     # end a block or the script: they run nothing (`if ...; then pytest; fi`)
     **dict.fromkeys(("fi", "done", "esac", "exit", "return"), _ro_any),
     # change the folder later statements run in; no file is written (rule 2 reads them)
