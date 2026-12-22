@@ -130,7 +130,7 @@ FAILURES = [
      "succeeded: 5, skipped: 0, duration: 2.1s\n", T, U25),
     ("a_failed_build_then_passing_tests_of_a_script", "npm test", "Build failed\n" + JEST, T, U25),
     ("another_program_tries_again", "npm run build", npm("node build-all.js", "build") + "Build failed: missing export\nBuilding docs...\n"
-     "Retrying font download (2/3)\nBuild completed in 3s\n", BUILD, U25),
+     "Retrying font download (2/3)\nBuild completed in 3s\n", BUILD, C0),
     ("a_task_of_gradle_that_is_no_test", "./gradlew test", "> Task :smoke\nsmoke: FAILED\n\nBUILD SUCCESSFUL in 3s\n3 actionable tasks: 3 executed\n", T, U25),
     ("a_plugin_of_maven", "mvn test", "[INFO] --- exec:3.1.0:exec (smoke) @ app ---\nsmoke: FAILED\n[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n"
      "[INFO] BUILD SUCCESS\n", T, U25),

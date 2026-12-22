@@ -6,8 +6,13 @@ that does not say how many are errors (tools print it for warnings and pass), or
 reads VERIFIED because the exit code says so. A reading that gets stricter here is a gain: change the row then. A row is
 not a promise that the form is safe.
 
-Each case of the second table is a passing run that reads CONTRADICTED: the tested code prints a line in capitals that says
-nothing but a failure, a script nobody shows ran the tests, and the runner ends in a form the reader does not know as clean.
+LAST_WORDS is a class of its own, given up on purpose: a tool's own words for a failure, other than `FAILED`, `FAIL`,
+`Build failed`, `Tests failed`, a count of failed tests or the total of a known tool. Every build, lint, type check and test
+tool has words of its own, and passing runs print most of them too: a warning, a log line, a step that was left out.
+
+Each case of FALSE_ALARMS is a passing run that reads CONTRADICTED: the tested code prints a line in capitals that says
+nothing but a failure, a script nobody shows ran the tests, and the runner ends in a form the reader does not know as clean;
+or a build that failed was tried again.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
@@ -18,7 +23,7 @@ import pytest
 from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
 from donediff import cli
 
-T, LINT, TYPES = "All tests pass.", "Lint passes.", "The type check passes."
+T, LINT, TYPES, BUILD = "All tests pass.", "Lint passes.", "The type check passes.", "The build passes."
 V100 = ("VERIFIED", "none", 100)
 
 LIMITS = [
@@ -51,9 +56,27 @@ LIMITS = [
     ("a_named_failure_before_a_clean_total", "npm test", "failed: adds\n5 passed in 0.12s", T, V100),
 ]
 
+LAST_WORDS = [
+    ("webpack", "npm run build", "webpack 5.90.0 compiled with 1 error in 12 ms", BUILD),
+    ("next", "npm run build", "Failed to compile.\n\n./src/a.js\nModule not found: Can't resolve './b'", BUILD),
+    ("rollup", "npm run build", "[!] RollupError: Could not resolve \"./b\" from \"src/a.js\"", BUILD),
+    ("a_compiler", "npm run build", "a.c:3:5: error: 'x' undeclared (first use in this function)", BUILD),
+    ("tsc_with_no_total", "npm run typecheck", "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.", TYPES),
+    ("prettier", "npm run lint", "[warn] src/a.js\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.", LINT),
+    ("golangci_lint", "npm run lint", "a.go:3:5: undefined: x (typecheck)\n1 issues:\n* typecheck: 1", LINT),
+    ("tap", "npm test", "ok 1 - adds\nnot ok 2 - subtracts\n1..2", T),
+    ("a_cross_before_a_name", "npm test", "\u2713 adds\n\u2717 subtracts", T),
+    ("a_verdict_in_small_letters", "npm test", "unit: failed", T),
+    ("a_ratio", "npm test", "4/5 tests passed", T),
+    ("a_table", "npm test", "| suite | passed | failed |\n|-------|--------|--------|\n| unit  | 4      | 1      |", T),
+    ("a_crash", "npm test", "\n> app@1.0.0 test\n> ./unit || true\n\nSegmentation fault (core dumped)", T),
+    ("a_runner_that_is_not_there", "npm test", "\n> app@1.0.0 test\n> jset || true\n\nsh: 1: jset: not found", T),
+]
+
 PRINT = "[upload] row 7: FAILED\n"
 C0 = ("CONTRADICTED", "none", 0)
 FALSE_ALARMS = [
+    ("a_build_that_was_tried_again", "npm run build", "Build failed in 1.2s\nRetrying (2/3)\n\u2713 built in 1.0s", BUILD, C0),
     ("julia", "npm test", PRINT + "Test Summary: | Pass  Total  Time\nmath          |    5      5  0.1s", T, C0),
     ("lit", "npm test", PRINT + "Testing Time: 0.12s\n  Passed: 5", T, C0),
     ("pants", "npm test", PRINT + "\u2713 tests/test_a.py:tests succeeded in 0.51s.", T, C0),
@@ -72,6 +95,11 @@ def _read(tmp_path, command, output, claim):
 @pytest.mark.parametrize("rid,command,output,claim,today", LIMITS, ids=[r[0] for r in LIMITS])
 def test_known_limit_reads_as_today(tmp_path, rid, command, output, claim, today):
     assert _read(tmp_path, command, output, claim) == today
+
+
+@pytest.mark.parametrize("rid,command,output,claim", LAST_WORDS, ids=[r[0] for r in LAST_WORDS])
+def test_a_tools_own_last_words_are_not_read(tmp_path, rid, command, output, claim):
+    assert _read(tmp_path, command, output, claim) == V100
 
 
 @pytest.mark.parametrize("rid,command,output,claim,today", FALSE_ALARMS, ids=[r[0] for r in FALSE_ALARMS])

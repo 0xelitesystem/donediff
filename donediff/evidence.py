@@ -385,20 +385,14 @@ _WORD = re.compile(r"\S+")
 # The first look at a line, so that a long log full of the word "error" is read fast: a
 # failure word beside a count, or one of the words the patterns here read. Nothing they read
 # as a failure lacks one of these (a test holds them to it, in every letter case).
-_FAILURE_WORDS = ("fail", "error", "!!!", "coverage threshold", "aborted", "exit code", "not complete",
-                  "build stopped", "reformatted", "issue", "problem", "violation")
+_FAILURE_WORDS = ("fail", "error", "!!!", "coverage threshold", "aborted", "exit code")
 _FAILURE_CAPITALS = ("FAIL", "ERRORS", "ERROR collecting", "!!!")
 _FAILURE_SIGN = re.compile(  # read on the line in small letters
     r"coverage threshold|test run aborted|exit code:? [1-9]|^\s*fail(?:ed|ures?|ing)\b"
     r"|error(?:\[[\w-]+\]:| [a-z]{1,6}\d{3})|error: (?:could|test|aborting|coverage)"
     r"|\d[ \t]+(?:[\w/]+[ \t]+){0,2}(?:fail|error)"
     r"|(?:fail(?:ed|ing|ures?|s)?|errors?)(?:[ \t]+[a-z]{1,12})?[ \t]*(?:[:=|\u2502\u203a\u2192>-]{1,3}[ \t]*)?[1-9]"
-    r"|tests?[ \t]+failed|run[^\n]{0,60}failed"
-    r"|(?:build|building|compilation|compile|compiling|bundling|bundle|generation|lint|linting|check|checking|format"
-    r"|formatting|analysis|type|style)[ \t]+"
-    r"(?:has[ \t]+)?(?:fail|error)|failed to (?:compile|build|bundle|solve)|error during|with errors|not complete"
-    r"|build stopped|failed:[ \t]+\S+#|\[!\]|\[error\]|errors were emitted|be reformatted|^[ \t]*\d+ issues?:"
-    r"|failing tests:|evaluation failed|style issues|found \d+ problems?,|violations?, [1-9]|(?<!\.)\.{10,}(?:\([^()\n]*\))?failed")
+    r"|(?:tests?|build)\s+failed|run[^\n]{0,60}failed|failing tests:|evaluation failed")
 _PASS_WORD = re.compile(r"pass|\bok\b|success|succeeded|\b0 fail|fail\w*[^\w\n]{1,20}(?:\w+[^\w\n]{1,20})?0\b|\bno (?:errors|failures)\b"
                         r"|congratulations|^done \d", re.IGNORECASE)
 # The line of a test that passed, or that only names the test about to run, in the runners'
@@ -437,97 +431,19 @@ _LISTED_TEST = re.compile(r"(?<!\S)\S+:\d+:\d+ [\u203a>] ")  # playwright: "a.sp
 _TIMED_PASSED = re.compile(r"(?<![\w.])\d+ passed \(\d+(?:\.\d+)?(?:ms|s|m|h)\)[ \t]*$")
 _AVA_RULE = re.compile(r"(?:^|[ \t])\u2500[ \t]*$")
 
-# -- the last words of the tools that build, lint or check types ------------------------
-# They end a run with a line in their own words, not with a count of tests: per kind of check
-# the words of a failed end and those of a clean end, in any letter case, past a label, a mark
-# or a few words ("ESM Build failed"). A clean end settles a failure of its own kind only: a
-# build that passed on its second try is clean, a build that failed before the tests passed
-# is still a build that failed.
 _TESTS, _BUILD = frozenset({ClaimType.TESTS_PASS}), frozenset({ClaimType.BUILD_OK})
-_STATIC = frozenset({ClaimType.LINT_OK, ClaimType.TYPECHECK_OK})
-_COMPILED = _BUILD | _STATIC  # what a compiler's error speaks of
 _OF_TESTS = r"tests?|specs?|suites?|cases?|assertions?|examples?|scenarios?"
 _COUNTED = r"(?:" + _OF_TESTS + r"|checks?|steps?|files?)"  # said of other things than tests too
-_BUILD_FAILED = re.compile(
-    # vite, tsup, parcel, rsbuild, dotnet, next, gradle, xcodebuild, most scripts; bazel; ninja
-    r"\bbuild(?:ing)?[ \t]+(?:has[ \t]+)?failed\b"
-    r"|\bbuild[ \t]+(?:did[ \t]+not[ \t]+complete|stopped|error[ \t]+occurred)\b|\berror[ \t]+during[ \t]+build\b"
-    r"|(?<!err! )\bbuild[ \t]+error\b(?=[ \t]*(?:$|[:.!]))"  # tsup's types, nuxt
-    r"|\b(?:build|compilation|compile|bundle|bundling|done|completed|finished)\b[^\n]{0,40}?\bwith[ \t]+(?:[1-9]\d*[ \t]+)?errors?\b"
-    r"|\bfailed[ \t]+to[ \t]+(?:compile|build|bundle|solve)\b"
-    r"|\b(?:compilation|compile|compiling|bundling|bundle(?:[ \t]+generation)?)[ \t]+failed\b"
-    r"|\bcompiled[ \t]+with[ \t]+(?:[1-9]\d*[ \t]+)?errors?\b"  # webpack
-    r"|(?:^|[ \t])\[!\][ \t]+(?:\([^()\n]*\)[ \t]+)?\w*error\b"  # rollup
-    r"|(?:^|[ \t])[\u2718\u2716x][ \t]+\[error\][ \t]",  # esbuild
-    re.IGNORECASE)
-_BUILT = re.compile(
-    r"\bbuilt in \d|\bcompiled[ \t]+(?:successfully\b|with[ \t]+(?:[1-9]\d*[ \t]+)?warnings?\b)"
-    r"|\bbuild (?:succeeded|success(?:ful)?|completed?|finished)\b(?![^\n]{0,60}\b(?:with|[1-9]\d*)[ \t]+errors?\b)"
-    r"|\bbundle generation complete\b|\bsuccessfully (?:built|compiled|bundled|tagged|installed)\b|\bdone building\b"
-    r"|\bbundled \d+ms\b|\bcompiled \d+ modules?\b|\bbuild files have been written to\b|\[success\][ \t]+total time\b"
-    r"|\bgenerating static pages \((\d+)/\1\)|\bfinalizing page optimization\b"  # next
-    r"|^[ \t]*created \S[^\n]* in \d"  # rollup
-    r"|^[ \t]*(?:[^\w\s]+[ \t]*)?done in \d"  # esbuild; yarn prints it for a command that passed
-    r"|^[ \t]*finished [^\n]*\btarget\(s\) in \d",  # cargo
-    re.IGNORECASE)
-_CHECK_FAILED = re.compile(
-    r"\b(?:lint(?:ing)?|type[ -]?check(?:ing)?|format(?:ting)?(?:[ \t]+check)?|analysis)[ \t]+(?:has[ \t]+)?failed\b"
-    r"|\bsome errors were emitted while\b"  # biome
-    r"|\bcode style issues (?:were[ \t]+)?found\b"  # prettier
-    r"|\b(?:lint|type|style)[ \t]+errors?[ \t]+(?:found|detected)\b"
-    r"|\bfound [1-9]\d* problems?, \d+ warnings?\b|\bviolations?, [1-9]\d* serious\b"  # commitlint, swiftlint
-    r"|\b[1-9]\d* files? would be reformatted\b"  # ruff format, black
-    r"|^[ \t]*[1-9]\d* issues?:[ \t]*$"  # golangci-lint
-    r"|^[^\n.]{1,80}\.{10,}(?:\([^()\n]*\))?failed[ \t]*$",  # pre-commit
-    re.IGNORECASE)
-_TASK_FAILED = re.compile(  # what starts many checks says of one: turbo, nx, a ratio
-    r"\bfailed:[ \t]+[\w@./-]+#[\w:.-]+|\brun failed: command\b|\brunning targets? [^\n]{1,80}? failed\b"
-    r"|(?<![\w./])[1-9]\d*/\d+[ \t]+(?:targets?|flows?|" + _OF_TESTS + r")[ \t]+failed\b|^[^\w\n]*[1-9]\d*/\d+[ \t]+failed\b",
-    re.IGNORECASE)
-_CHECKED = re.compile(
-    r"\ball checks passed\b|\bsuccess: no issues found\b|\bfound 0 (?:errors?|problems?|issues?|violations?|warnings and 0 errors)\b"
-    r"|^[^\w\n]*\d+ problems? \(0 errors?, \d+ warnings?\)|^[ \t]*0 errors?, \d+ warnings?\b|^[ \t]*0 issues\."
-    r"|\bno (?:[\w-]+ ){0,3}(?:offenses|problems|issues|errors|warnings|violations)\b(?: or (?:errors|warnings)\b)?"
-    r"(?=(?: (?:detected|found))?[.!]?[ \t]*(?:\(|$))|\bchecked \d+ files? in [\d.]+ ?\w+\."
-    r"|\b0 (?:type |lint )?errors? found\b|\bsummary: 0 error\(s\)|\ball matched files use prettier\b"
-    r"|\b\d+ files? (?:already formatted|(?:would be )?left unchanged)\b", re.IGNORECASE)
-_ALL_TASKS = re.compile(  # turbo, nx
-    r"\btasks:[ \t]+(\d+) successful, \1 total\b|\bsuccessfully ran targets? ", re.IGNORECASE)
-_CLEAN_ENDS = ((_BUILT, _BUILD), (_CHECKED, _STATIC), (_ALL_TASKS, _COMPILED))
-_CLEAN_WORD = re.compile(
-    r"built in|compiled|build |bundle|created |done (?:in|bui)|finished |static pages|finalizing|checks passed|found|\b0 |\(0 err"
-    r"|\bno |checked \d|formatted|unchanged|tasks:|successfully|use prettier|total time", re.IGNORECASE)
 # A label that says nothing of who printed the line: a level, the number of a try, a clock and a count of
 # tests, a runner's own mark.
 _LEVEL = re.compile(r"\[?(?:info|warn(?:ing)?|error|debug|notice|success|done|ready|ok|doctest|T(?: [+~-]\d+)*"
                     r"|(?:attempt|try|retry) #?\d+(?:(?:/| of )\d+)?)\]?:?", re.IGNORECASE)
-# One error in a compiler's own words (tsc with no terminal prints nothing after them), go's under
-# its "# package" line, and the bare count esbuild and javac end with.
-_COMPILE_ERROR = re.compile(r"\berror[ \t]+[A-Z]{1,6}\d{3,5}\b")
-_ERROR_COUNT = re.compile(r"^[ \t]*(?:\d+ warnings? and )?[1-9]\d* errors?[ \t]*$")
-_GO_ERROR = re.compile(r"(?:vet: )?\S+\.go:\d+:\d+: ")
-_FAILED_ENDS = ((_BUILD_FAILED, _BUILD), (_COMPILE_ERROR, _COMPILED), (_ERROR_COUNT, _COMPILED),
-                (_CHECK_FAILED, CHECK_TYPES), (_TASK_FAILED, CHECK_TYPES))  # _CHECK_FAILED not in a call of tests only
-# A lint or type tool's count of errors in any words ("found 1 error and 0 warnings in 1 file", "Errors: 2"),
-# and what else may stand on such a line.
-_ERRORS = re.compile(
-    r"\([1-9]\d* errors?, \d+ warnings?\)"
-    r"|(?<![\w.,])[1-9]\d*[ \t]+(?:[a-z]+[ \t]+)?errors?(?:\(s\))?(?![\w-])"
-    r"|\berrors?(?:[ \t]+found)?[ \t]*[:=][ \t]*[1-9]\d*(?![\w.-])",
-    re.IGNORECASE)
-_OTHER_COUNTS = re.compile(
-    r"(?:[ \t]*(?:[-:;,.!|/()\[\]*\u2502]|\d[\w.:%]*(?![\w.:%])|(?:and|with|in|on|of|for|affecting|found|detected|generated|emitted"
-    r"|reported|total|warnings?|notes?|hints?|infos?|informations?|files?|lines?|modules?|problems?|violations?|issues?|skipped"
-    r"|errors?|checked)\b))*[ \t]*$",
-    re.IGNORECASE)
-_SPARED = re.compile(r"\b(?:fixed|corrected|resolved|ignored|suppressed|allowed|baseline|max|threshold|limit)\b", re.IGNORECASE)
 # Rows of the tables above that end a build. In a call that runs no tests such a line ends one
-# try of the build, and a clean end may follow it; else it is a total like the others.
+# try of the build; else it is a total like the others.
 _BUILD_ROWS = frozenset({"gradle_w", "maven_w", "msbuild"})
 _NOT_OF_TESTS = frozenset({"rust", "eslint", "pyright", "found", "found_alone", "ty", "coverage", "make"})
 _OTHER_CHECKS = _NOT_OF_TESTS - {"rust", "coverage"}  # totals of a lint, a type check or make: no word on the tests
 _BUILDS_ITS_TESTS = frozenset({"msbuild", "rust", "go", "swift", "xcode", "any"})  # runners that build what they test
-_RETRIED = re.compile(r"\bretrying\b|\b(?:retry|attempt)[ \t]+#?\d|\btrying again\b", re.IGNORECASE)
 
 # -- what a line says beside the failure word --------------------------------------------
 # The line is a verdict; it ends with one; the word is a part of a sentence or of a name.
@@ -544,19 +460,6 @@ _NOTHING_MORE = re.compile(  # numbers, marks and the words of a count, up to th
     r"|files?|suites?|specs?|seconds?|attempts?|tries|run|ran|flows?|tasks?|targets?)\b))*[ \t]*$")
 _CLAUSE_ENDS = re.compile(r"[ \t:]+[\w./@-][\w./:@-]*[ \t!]*$|[:;.!]|[ \t]+[-(]")  # one name to the line end, or a stop
 _NAMES_A_SUITE = re.compile(r"[ \t]+\S+\.go:\d+: |[ \t]*\u25b6[ \t]")  # go's place of a test's print, node's mark of a suite
-# A zero right after the word ("FAILED: 0", "FAILED (0)", "FAILED tests | none") and what it counts.
-_ZERO_AFTER = re.compile(
-    r"[\"']?[ \t]*(?:" + _COUNTED + r"\b[ \t]*)?(?:(?:[:=|(\u203a\u00bb\u2192\u2502>\u2022\u00b7\u2013\u2014-]{1,3}|\.{2,})[ \t]*)?"
-    r"(?:none\b|false\b|0{1,9}(?![\w%]*\w|[.:]\d|-\w)%?)"
-    r"(?:\)|[ \t]*(?:of|/)[ \t]*\d+)?[ \t]*(?P<counts>[a-z]+)?", re.IGNORECASE)
-_COUNTS_FAILURES = frozenset({"", "test", "tests", "checks", "specs", "suites", "cases", "files", "failed", "fails",
-                              "failure", "failures", "error", "errors", "in"})
-_NEXT_COUNT = re.compile(r"[ \t]*(?:[:=][ \t]*)?\d")  # the word after the zero is the label of a count of its own
-_ZERO_BEFORE = re.compile(
-    r"(?:(?:^[ \t]*|[^\w\s.][ \t]*|\b(?:passed|pass|ok|succeeded|skipped|total|with|and|are|were|tests|specs|suites|checks)[ \t]+)"
-    r"0%?(?:[ \t]*/[ \t]*\d+)?|\b(?:no|none|zero|nothing))"
-    r"(?:[ \t]+(?:of|the|\d+|tests?|checks?|specs?|suites?|builds?|jobs?|files?|[a-z]+\(s\)|has|have|were|was))*"
-    r"(?:[ \t]+[a-z]{2,20})?[ \t]*$", re.IGNORECASE)  # and one word of any kind ("0 uploads failed")
 _NOT_ZERO = re.compile(r"(?<![\w.])[1-9]\d*[ \t]+(?:tests?[ \t]+)?(?:fail|error)"
                        r"|\b(?:fail\w*|errors?)[ \t]*[:=][ \t]*[1-9]", re.IGNORECASE)
 _NODE_PARAMETER = re.compile(r"\.py::[^\s\[]{0,200}\[")
@@ -806,30 +709,6 @@ def _passed_test(line: str) -> bool:
     return bool(_STARTS_PASSED.match(line))
 
 
-def _zero_count(text: str, start: int, end: int) -> bool:
-    """The failure words at text[start:end] stand beside a zero that counts them: "FAILED: 0", "0 tests
-    failed", "No tests failed". Not a time ("FAILED 0.3s"), a zero that counts something else ("FAILED: 0
-    skipped", "FAILED: 0 of 5 passed") or a number in a name ("shard 0 FAILED")."""
-    zero = _ZERO_AFTER.match(text, end)
-    counts = zero and (zero.group("counts") or "").lower()
-    after = zero and (counts in _COUNTS_FAILURES or _NEXT_COUNT.match(text, zero.end()))
-    return bool(after or _ZERO_BEFORE.search("." * (start > 40) + text[max(0, start - 40):start]))
-
-
-def _first_words(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
-    """The first words of the text that the pattern reads as a failure, zero counts left out (a zero count
-    with one that is not zero after it on the line is none)."""
-    last = None  # where the line's last count of failures that is not zero starts
-    for found in pattern.finditer(text):
-        if not _zero_count(text, found.start(), found.end()):
-            return found
-        if last is None:
-            last = max((count.start() for count in _NOT_ZERO.finditer(text)), default=-1)
-        if last >= found.end():
-            return found
-    return None
-
-
 def _without_parameter(line: str) -> str:
     """pytest's line for one test without the parameter in its name (`test_x[FAILED] SKIPPED`):
     a name may say anything. What stands before the name and after it is kept."""
@@ -912,25 +791,6 @@ def _says(text: str, start: int, end: int) -> int:
 def _shows_echo(text: str, start: int, end: int) -> bool:
     """The line is a command, and the words at text[start:end] are what an echo in it would print."""
     return any(shown.start("said") <= start and end <= shown.end("said") for shown in _SHOWN_ECHO.finditer(text))
-
-
-def _own_words(pattern: re.Pattern[str], text: str) -> tuple[re.Match[str], int] | None:
-    """A tool's own words for a failure on the line, a zero count and a shown echo left out, and what they
-    are to it: a verdict when no more than a name stands before them."""
-    found = _first_words(pattern, text)
-    if not found or _shows_echo(text, found.start(), found.end()):
-        return None
-    head = text[max(_label_ends(text, found.start()), default=0):found.start()]
-    return found, _WHOLE if _few_words(head) and not _GOES_ON.search(text) else _PART
-
-
-def _errors_counted(text: str) -> re.Match[str] | None:
-    """A count of errors that is not zero and all a short line says beside a name and other counts."""
-    for found in _ERRORS.finditer(text) if len(text) <= _SHORT_LINE and not _SPARED.search(text) else ():
-        head = text[max(_label_ends(text, found.start()), default=0):found.start()]
-        if found.group()[0] == "(" or _few_words(head) and _OTHER_COUNTS.match(text, found.end()):
-            return found
-    return None
 
 
 def _counts_inside(text: str) -> bool:
@@ -1119,8 +979,6 @@ def _json_failure(key: str, text: str) -> tuple[re.Match[str], frozenset[ClaimTy
         return whole[0], _TESTS, _WHOLE
     if key in _TITLE_KEYS or (counts := _count_list(text)) and counts.none_failed():
         return None
-    if words := _own_words(_BUILD_FAILED, text):
-        return words[0], _BUILD, words[1]
     # two words before the text: only the markers that read anywhere on a line, none of a line start
     lead = "x x "
     found = _FAILURE_MARKERS.search(lead + text)
@@ -1468,8 +1326,6 @@ class _FailureInOutput:
         lines = _lines(output)
         call, doubts = _Call(command, lines), []
         for i, line in enumerate(lines):
-            if line.startswith("# ") and i + 1 < len(lines) and (found := _GO_ERROR.match(lines[i + 1])) and call.kinds:
-                doubts.append(_Doubt(i + 1, found, "", "", 0, _COMPILED, _WHOLE))
             # (a line that yarn or bun shows has no heading before it, so a script may have printed it)
             if not _suspect(line) or i in call.shown and not _DOLLAR_SCRIPT.match(line):
                 continue
@@ -1556,13 +1412,9 @@ def _json_part(line: str) -> tuple[str, tuple[re.Match[str], frozenset[ClaimType
 def _doubt(call: _Call, lines: list[str], i: int, text: str) -> _Doubt | None:
     """The failure words of a line that holds no whole total of a runner."""
     column = len(text) - len(text.lstrip(" \t"))
-    if call.kinds:  # read in a check's output only: a tool's last words, a list of counts
-        for pattern, about in _FAILED_ENDS:
-            if (pattern is not _CHECK_FAILED or call.kinds & _COMPILED) and (words := _own_words(pattern, text)):
-                return _Doubt(i, words[0], "", "", column, about, _WHOLE if pattern is _COMPILE_ERROR else words[1])
     if (none := call.counts(i)) and none.none_failed():
         return None
-    if call.kinds and (counts := _count_list(text)) and counts.listed:
+    if call.kinds and (counts := _count_list(text)) and counts.listed:  # in a check's output only
         label, crossed = _before_count(text, counts.start)
         says = _PART if _REMARK.search(text) else _WHOLE
         return _Doubt(i, _REST.match(text, counts.start), "list", label, column, _TESTS, says, alone=label != "" and not crossed)
@@ -1578,6 +1430,8 @@ def _doubt(call: _Call, lines: list[str], i: int, text: str) -> _Doubt | None:
             form, loose = _BARE_FORM.match(body), _LOOSE.fullmatch(found.group())
             about = _TESTS if loose and found.group()[:4].lower() == "test" else CHECK_TYPES
             says = _says(body, found.start(), found.end()) if loose else _PART if _REMARK.search(body) else _WHOLE
+            if loose and found.group()[:5].lower() == "build":  # a tool's own last word, whatever it says of the reason
+                about, says = _BUILD, _WHOLE if _few_words(body[:found.start()]) and not _GOES_ON.search(text) else _PART
             says = _PART if _NAMES_A_SUITE.match(text) else says
             return _Doubt(i, found, _family(form) if form else "", _label(text[:at]) if at else "", column, about, says)
     if found := _BARE_BEHIND_LABEL.search(text):
@@ -1597,8 +1451,6 @@ def _doubt(call: _Call, lines: list[str], i: int, text: str) -> _Doubt | None:
     if call.kinds and (found := _TESTS_FAILED.search(text)):
         label, crossed = _before_count(text, found.start())
         return _Doubt(i, found, "ava", label, column, _TESTS, _WHOLE, alone=label != "" and not crossed)
-    if call.kinds & _STATIC and (found := _errors_counted(text)):
-        return _Doubt(i, found, "", "", column, _COMPILED, _WHOLE)
     return None
 
 
@@ -1614,7 +1466,7 @@ def _clean_end(lines: list[str], i: int) -> tuple[str, int, str, frozenset[Claim
                     _RAN_TESTS.search(before) for before in lines[max(0, i - 6):i]):
                 return None
             own = own or family in ("playwright", "mocha", "ava", "bun", "tox")
-            proves = _TESTS | _BUILD if _BUILT.search(line) else _TESTS  # "BUILD SUCCESSFUL" speaks of both
+            proves = _TESTS | _BUILD if found.group().startswith("BUILD") else _TESTS  # "BUILD SUCCESSFUL" speaks of both
             return label, column, family, proves if own else frozenset()
         if (counts := _count_list(line)) and counts.listed and not counts.failed():
             label, _ = _before_count(line, counts.start)
@@ -1622,25 +1474,7 @@ def _clean_end(lines: list[str], i: int) -> tuple[str, int, str, frozenset[Claim
                 return "" if _LEVEL.fullmatch(label) else label, len(line) - len(line.lstrip(" \t")), "list", _TESTS
         if (label := _all_passed(lines, i)) is not None:
             return label, len(line) - len(line.lstrip(" \t")), "words", _TESTS
-    for pattern, proves in _CLEAN_ENDS if _CLEAN_WORD.search(line) else ():
-        if found := pattern.search(line):
-            end = max(_label_ends(line, found.start()), default=0)
-            label = _label(line[:end]) if end else ""
-            few = _few_words(line[end:found.start()])
-            return ("" if _LEVEL.fullmatch(label) else label, 0, "", proves) if few else None
     return None
-
-
-def _proven(proves: frozenset[ClaimType], about: frozenset[ClaimType], kind: ClaimType) -> bool:
-    """Whether a clean end of the checks `proves` settles, for a claim of `kind`, a failure that speaks of
-    `about`: the same kind of check; a clean total of the tests for words of no kind and for a failure
-    of another kind (the tests did run and pass after it); the claimed check's own clean end for all but
-    failed tests."""
-    if about <= proves:
-        return True
-    if _TESTS <= proves and (about == CHECK_TYPES or kind not in about):
-        return True
-    return kind in proves and about != _TESTS
 
 
 _COUNTS, _OPEN, _SETTLED = "counts", "open", "settled"
@@ -1664,7 +1498,6 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
                 clean[label][family, proves] = i
                 earliest = min(earliest, i)
     shapes, labels = {shape for shape, _ in forms}, None
-    retries = [i for i, line in enumerate(lines) if _RETRIED.search(line)] if clean else []
     kinds, open_doubts = call.kinds or _TESTS, {}
     for doubt in doubts:
         i, family, label = doubt.at, doubt.family, doubt.label
@@ -1694,17 +1527,15 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
         tests_only = call.only_runners(i) and not call.families & _BUILDERS
         others = frozenset() if doubt.about == CHECK_TYPES or tests_only else doubt.about - kinds
         for kind in kinds | others:
-            end = max((at for proves, at in ends.items() if _proven(proves, doubt.about, kind)), default=None)
+            # a clean end of the same kind of check settles it; the claimed check's own settles all but failed tests
             if again:
                 readings[kind] = _COUNTS
-            elif end is not None:
-                at = bisect.bisect_right(retries, i)
-                tried_again = at < len(retries) and retries[at] <= end
-                readings[kind] = _after_a_clean_end(call, doubt, kind, marked, tried_again)
+            elif any(doubt.about <= proves or kind in proves and doubt.about != _TESTS for proves in ends):
+                readings[kind] = _after_a_clean_end(call, doubt, kind, marked)
             else:
-                late = not call.cut and call.only_runners(i) and len(call.runners) == 1 and doubt.about - _COMPILED and any(
-                    at < i and _TESTS <= proves for (_, proves), at in clean.get("", {}).items())
-                readings[kind] = _with_none_after(call, doubt, kind, alone, marked, bool(ends), bool(clean), earliest < i, bool(late))
+                late = not call.cut and call.only_runners(i) and len(call.runners) == 1 and doubt.about != _BUILD and any(
+                    at < i for at in clean.get("", {}).values())
+                readings[kind] = _with_none_after(call, doubt, kind, alone, marked, bool(ends), bool(clean), earliest < i, late)
         if all(readings[kind] == _COUNTS for kind in (kinds if call.command else kinds & doubt.about or kinds)):
             return OutputReading(doubt.found, {})
         shown = " ".join(lines[i].split())
@@ -1715,21 +1546,15 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
     return OutputReading(None, open_doubts)
 
 
-def _after_a_clean_end(call: _Call, doubt: _Doubt, kind: ClaimType, marked: bool, tried_again: bool) -> str:
+def _after_a_clean_end(call: _Call, doubt: _Doubt, kind: ClaimType, marked: bool) -> str:
     """A doubt before a clean end of its kind: a print, unless its line is a verdict that somebody else in
     the call may have given. One that the net holds is never settled outside the runner's own marks."""
     if marked or call.foreign(doubt.family):
         return _SETTLED
-    if doubt.about == _BUILD and kind not in doubt.about and call.families & _BUILDS_ITS_TESTS:
-        return _OPEN  # the tests of what did not build never ran
-    if doubt.kept:
-        return _OPEN
-    if doubt.quoted or doubt.says != _WHOLE or call.prints_lines(doubt.at) or doubt.about != _BUILD and kind not in doubt.about:
+    if doubt.kept or doubt.about == _BUILD and (kind in doubt.about or call.families & _BUILDS_ITS_TESTS):
+        return _OPEN  # (a claim about the tests is spared a failed build, but the tests of what did not build never ran)
+    if doubt.quoted or doubt.says != _WHOLE or call.prints_lines(doubt.at) or kind not in doubt.about:
         return _SETTLED
-    if doubt.about <= _COMPILED:
-        # a claim about the tests is spared a failed build; the build itself was tried again, or the clean
-        # end is the next package's
-        return _SETTLED if kind not in doubt.about or tried_again else _OPEN
     return _SETTLED if call.only_runners(doubt.at) else _OPEN
 
 
@@ -1745,10 +1570,8 @@ def _with_none_after(call: _Call, doubt: _Doubt, kind: ClaimType, alone: bool, m
     own_form = bool(family) and doubt.label == "" and doubt.says == _WHOLE and kind in doubt.about and not foreign
     if call.may_be_others(doubt.at, clean_before) and not (own_form and call.prints_lines(doubt.at) == {"file"}):
         return _OPEN  # (a file beside a check that prints totals in this very form: the check's)
-    if kind not in doubt.about and doubt.about <= _COMPILED and not _LOOSE.fullmatch(doubt.found.group()):
-        return _SETTLED if doubt.found.re is _ERROR_COUNT else _OPEN
-    if others_after and doubt.about <= _COMPILED or doubt.says == _PART:
-        return _OPEN  # the tests passed after a failed build; words in a sentence are no verdict
+    if others_after or doubt.says == _PART:
+        return _OPEN  # another kind of check passed after it; words in a sentence are no verdict
     if call.cut and (doubt.quoted or marked or call.only_runners(doubt.at) and (not family or foreign)):
         return _OPEN  # the total that would settle it may be cut away
     return _COUNTS
