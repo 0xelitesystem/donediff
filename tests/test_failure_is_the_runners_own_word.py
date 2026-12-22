@@ -20,6 +20,8 @@ from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
 from donediff import cli, parser
 from donediff.evidence import FAILURE_IN_OUTPUT
 
+# With `npm test` a script may have run a second check, so a line that says nothing but a failure leaves the claim open
+# (UNVERIFIED) when another runner's clean total follows: see test_whose_failure_it_is.py.
 T, LINT, TYPES, BUILD = "All tests pass.", "Lint passes.", "The type check passes.", "The build passes."
 PASS = "5 passed in 0.12s"
 JEST = "PASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total"
@@ -443,7 +445,7 @@ PRINTED = [
     ("cat_of_the_runs_own_log",
      [sh("npm test > out.txt 2>&1; cat out.txt", JEST_FAILED + "\n" + JEST)], C0M),
     ("sed_in_place_then_two_packages", [sh("sed -i s/a/b/ src/a.js && npm test", JEST_FAILED + "\n" + JEST)], C0),
-    # a log, a diff or a grep puts its own mark before each line, so a total at a line start is the runner's
+    # a one-line log puts a commit id before each line and a changed line of a diff has its own mark, so a total at a line start is the runner's
     ("git_log_then_two_packages", [sh("git log --oneline -5; npm test", "1a2b3c4 fix\n" + JEST_FAILED + "\n" + JEST)], C0),
     ("git_diff_of_a_fixture", [sh("git diff tests && pytest -q", "+" + JEST_FAILED.replace("\n", "\n+") + "\n" + PASS)], U25),
     # the file comes after the run: its clean total is no proof, and the call's exit code is not the run's
@@ -454,9 +456,9 @@ PRINTED = [
 # ---- the edges of the rule, today's reading and its reason ----
 EDGES = [
     # ONE package's bare count behind its label, then another runner's clean total with no label: the text of a log line
-    # of that run ("[sync]   1 failed"), so it is missed; with a second total of its own form it is read
+    # of that run ("[sync]   1 failed"), so it is open; with a second total of its own form it is read
     ("ava_alone_behind_a_label_then_a_clean_total",
-     [sh("npm test", "packages/api test:   1 test failed\npackages/api test: Done\n" + PASS)], T, V100),
+     [sh("npm test", "packages/api test:   1 test failed\npackages/api test: Done\n" + PASS)], T, U25),
     ("ava_in_two_packages_then_a_clean_total",
      [sh("npm test", "packages/web test:   9 tests passed\npackages/api test:   1 test failed\n" + PASS)], T, C0),
     ("mocha_behind_a_label_then_a_clean_total",
@@ -465,10 +467,10 @@ EDGES = [
      [sh("npm test", PASS + "\npackages/api test:   4 passing (12ms)\npackages/api test:   1 failing")], T, C0),
     ("clean_total_then_ava_behind_a_label",
      [sh("npm test", PASS + "\npackages/api test:   1 test failed\npackages/api test: Done")], T, C0),
-    # a wrapper that labels only the failing line: a whole total is read, a bare count is not
+    # a wrapper that labels only the failing line: a whole total is read, a bare count is open
     ("whole_total_behind_a_label_on_one_line", [sh("npm test", "[err] Tests: 1 failed, 4 passed, 5 total\n" + PASS)], T, C0),
     ("bare_count_behind_a_label_on_one_line",
-     [sh("npm test", "[err]   1 failed\ndone in 3 s\n  4 passed (3.2s)")], T, V100),
+     [sh("npm test", "[err]   1 failed\ndone in 3 s\n  4 passed (3.2s)")], T, U25),
     ("bare_counts_side_by_side_one_behind_a_label", [sh("npm test", "[err]   1 failed\n  4 passed (3.2s)")], T, C0),
     ("mocha_counts_side_by_side_one_behind_a_label", [sh("npm test", "  4 passing (12ms)\n[err]   1 failing")], T, C0),
     # one line of counts, passed and failed among them: a hand-written runner's total at a line start; behind a label
@@ -477,23 +479,24 @@ EDGES = [
     ("counts_of_passed_and_failed_behind_a_label", [sh("npm test", "[api] 4 passed, 1 failed\n[api] done")], T, C0),
     ("counts_of_passed_and_failed_behind_a_label_then_a_clean_total",
      [sh("pytest -q -s", "[sync] 4 passed, 1 failed\n[sync] done\n" + PASS)], T, V100),
-    # a total wrapped in a JSON message, then a clean total that is not: a quoted text
+    # a total wrapped in a JSON message, then a clean total that is not: a quoted text, or another check's
     ("json_total_then_a_clean_total",
-     [sh("npm test", "{\"msg\":\"Tests: 1 failed, 4 passed, 5 total\"}\n" + PASS)], T, V100),
+     [sh("npm test", "{\"msg\":\"Tests: 1 failed, 4 passed, 5 total\"}\n" + PASS)], T, U25),
     # a total indented by a tool that indents what it runs: read when that tool's clean totals stand there too
     ("indented_total_then_a_clean_total_at_the_first_column",
-     [sh("npm test", "    5 examples, 1 failure\n" + PASS)], T, V100),
+     [sh("npm test", "    5 examples, 1 failure\n" + PASS)], T, U25),
     ("indented_totals_of_two_packages",
      [sh("npm test", "    5 examples, 1 failure\n    7 examples, 0 failures")], T, C0),
     # a script's own words before a runner's clean total are the same text as a test's print
-    ("script_words_then_a_clean_total", [sh("npm test", "unit: FAILED\n" + PASS)], T, V100),
-    ("script_count_then_a_clean_total", [sh("npm test", "1 failed\n" + JEST)], T, V100),
-    ("fail_line_behind_a_label_then_a_clean_total", [sh("npm test", "[c] PASS: a.sh\n[c] FAIL: b.sh\n" + PASS)], T, V100),
+    ("script_words_then_a_clean_total", [sh("npm test", "unit: FAILED\n" + PASS)], T, U25),
+    ("script_count_then_a_clean_total", [sh("npm test", "1 failed\n" + JEST)], T, U25),
+    ("fail_line_behind_a_label_then_a_clean_total", [sh("npm test", "[c] PASS: a.sh\n[c] FAIL: b.sh\n" + PASS)], T, U25),
     ("script_words_after_a_clean_total", [sh("npm test", PASS + "\nunit: FAILED")], T, C0),
     ("script_words_and_no_total", [sh("npm test", "unit: FAILED\ndone")], T, C0),
-    # a tool that prints another runner's whole total at the first column, with no heading of the runner round it:
-    # the same text as two runners in one script, so the catch wins
-    ("whole_total_printed_at_a_line_start", [sh("pytest -q -s", "Tests:       1 failed, 4 passed, 5 total\n" + PASS)], T, C0),
+    # another runner's whole total at the first column, with no heading of the runner round it: a script may have run that
+    # runner too, so the catch wins; a call that starts pytest alone can only have printed it
+    ("whole_total_at_a_line_start_of_a_script", [sh("npm test", "Tests:       1 failed, 4 passed, 5 total\n" + PASS)], T, C0),
+    ("whole_total_printed_at_a_line_start", [sh("pytest -q -s", "Tests:       1 failed, 4 passed, 5 total\n" + PASS)], T, V100),
 ]
 
 

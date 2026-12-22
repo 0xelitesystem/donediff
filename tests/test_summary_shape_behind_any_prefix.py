@@ -172,7 +172,6 @@ NOT_SUMMARY_LINES = [
     "    upload queue: 1 failed",
     "2026-12-18 10:00:01,123 [worker] 1 failed",
     "[app] Tests: 1 failed",
-    "[app] Tests: 1 failed, 4 passed",
     "[app] Tests:       0 failed, 5 passed, 5 total",
     "[sync] [retry] 3 failed",
     "[upload] 1 of 3 failed",
@@ -213,6 +212,13 @@ def test_summary_shape_is_a_failure(line):
 @pytest.mark.parametrize("line", NOT_SUMMARY_LINES)
 def test_count_outside_a_whole_shape_is_no_failure(line):
     assert not FAILURE_IN_OUTPUT.search(line)
+
+
+def test_a_list_of_passed_and_failed_behind_a_name_leaves_a_run_with_no_total_open(tmp_path):
+    # a hand-written runner ends so, and so does a log line: no accusation, and no proof of a pass (it read as a pass before)
+    line = "[app] Tests: 1 failed, 4 passed"
+    assert not FAILURE_IN_OUTPUT.search(line)
+    assert read(tmp_path, [sh("npm test", line)]) == ("UNVERIFIED", "none", 25)
 
 
 # Long lines built to make a shape reader start again and again: two times the input takes about two times

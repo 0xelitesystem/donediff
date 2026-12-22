@@ -4,7 +4,10 @@ The reader runs on the output of every tool call, so a line or a list that makes
 an audit. Two expressions did: the parts of a label were looked for from every character of a lead that two lines share
 (a long line with no blank, twice), and the counts after an rspec total were read again from every total on the line.
 The shapes below hold those two, long log lines that are JSON objects, and the reader's own steps: many lines that only
-look like a failure, many clean totals, many labels, many wrapped lines, long titles, long runs of marks.
+look like a failure, many clean totals, many labels, many wrapped lines, long titles, long runs of marks. Four more spots
+read the rest of the input again from every start: a count of found errors with no blank before the next one, a list of
+links with no blank, many collecting lines on one line, and a call with many statements that print its own log. The last
+group holds the steps that ask what a line says and which program of the call printed it.
 
 Each shape is read whole (one audit) or by the reader alone, at one and two times the input, the best of a few runs;
 linear work takes about 2 times as long, square work about 4 times, and the bound is 2.2. A try over it is taken again,
@@ -59,6 +62,35 @@ READS = [
     ("one long blank run after a count", lambda n: "1 failing" + " " * n + "x", 80000, 1),
     ("one long blank run behind a label", lambda n: "web:" + " " * n + "x 1 failed", 80000, 1),
     ("a summary with a list that never ends", lambda n: "Summary [1s] 5 tests run: " + "1 passed (a), " * (n // 14), 80000, 1),
+    ("many found counts parted by a semicolon", lambda n: "Found 1 errors in x;" * (n // 20), 40000, 1),
+    ("many found counts parted by a tab", lambda n: "Found 1 errors in x\t" * (n // 20), 40000, 1),
+    ("a ruler of slashes and the word", lambda n: "/" * n + " FAILED", 40000, 1),
+    ("a list of links with no blank and the word", lambda n: "\"https://a.io/b\"," * (n // 17) + " FAILED", 40000, 1),
+    ("many collecting lines on one line", lambda n: "_ ERROR collecting x " * (n // 21) + "y", 40000, 1),
+    ("many zero counts", lambda n: "FAILED: 0 " * (n // 10), 40000, 1),
+    ("one long blank run after the word", lambda n: "FAILED" + " " * n + "x", 40000, 1),
+    ("one long blank run after a list", lambda n: "4 passed, 1 failed in" + " " * n + "x", 40000, 1),
+    ("many colons after the word", lambda n: "FAILED" + ":" * n + " x y", 40000, 1),
+    ("many counts and no end", lambda n: "Results: " + "4 passed, 1 failed, " * (n // 20) + "x", 40000, 1),
+    ("open brackets after a list", lambda n: "4 passed 1 failed " + "(" * n, 40000, 1),
+    ("many test names with no parameter", lambda n: "a.py::" * (n // 6) + " FAILED", 40000, 1),
+    ("a bar of blocks before a count", lambda n: "\u2588" * n + " 1 failed", 40000, 1),
+    ("many lists, each behind its own label", lambda n: "".join(f"p{i}: 4 passed, 1 failed\n" for i in range(n // 26)), 40000, 1),
+    ("many failed builds, tries and clean ends", lambda n: "Build failed\nRetrying\nbuilt in 1s\n" * (n // 35), 40000, 1),
+    ("many JSON details", lambda n: "FAILED x {\"a\":1}\n" * (n // 17) + PASS, 40000, 1),
+]
+
+TWO = "Tests:       1 failed, 4 passed, 5 total\nTests:       5 passed, 5 total"
+OPEN = "unit: FAILED\n" + PASS
+# (name, output and command of about n characters): the reader with the call that printed the output
+CALLS = [
+    ("a call that prints its own log many times", lambda n: (TWO, "npm test > o.txt; " + "cat o.txt; " * (n // 11))),
+    ("a call of many searches", lambda n: (TWO, "grep x f.txt; " * (n // 14) + "npm test")),
+    ("a call of many echoes", lambda n: ("FAILED\n" + TWO, "echo a b c; " * (n // 12) + "npm test")),
+    ("a call of many runners", lambda n: (OPEN, "npx jest && " * (n // 12) + "npx jest")),
+    ("many script heads", lambda n: ("> a@1 test\n> jest\n" * (n // 18) + OPEN, "npm test")),
+    ("one long script line", lambda n: ("\n> a@1 test\n> " + "jest && " * (n // 8) + "jest\n\n" + OPEN, "npm test")),
+    ("many options of a launcher", lambda n: ("\n> a@1 test\n> npx " + "--a=b " * (n // 6) + "jest\n\n" + OPEN, "npm test")),
 ]
 
 
@@ -99,6 +131,12 @@ def test_a_long_output_reads_as_the_pass_it_is(tmp_path, name, make):
 def test_an_audit_of_a_long_output_takes_linear_time(tmp_path, name, make):
     one, two = _session(tmp_path, make(1), "one"), _session(tmp_path, make(2), "two")
     ratio = _ratio(lambda path: _best(lambda: cli.run_audit(path, check_disk=False, agent="claude-code"), 3), one, two)
+    assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
+
+
+@pytest.mark.parametrize("name,make", CALLS, ids=[s[0] for s in CALLS])
+def test_the_reader_takes_linear_time_in_the_call_too(name, make):
+    ratio = _ratio(lambda texts: _best(lambda: FAILURE_IN_OUTPUT.search(*texts), 5), make(20000), make(40000))
     assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
 
 
