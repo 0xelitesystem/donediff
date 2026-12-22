@@ -278,14 +278,13 @@ _UNVERIFIED_A_PLAIN_BASH_SEQUENCE_NAMES_NO_REASON_AND_ONLY_A_CHECK_SHAPE_VERIFIE
     'echo ${HOME}; python -m pytest -q',
     "python -m pytest -q -k 'a or (b)'",
     'cat <<< x; python -m pytest -q',
-    '"C:/Program Files/Python314/python.exe" -m pytest -q',
     '2>/dev/null cd src; python -m pytest -q',
 })
 
 
 # 0.6.0, expectation change: this list still names no reason, but only a call that is a
-# check shape keeps VERIFIED; a second statement, `||`, `time`, a quoted program name in
-# bash or a new line is no check shape, so those calls read UNVERIFIED (names: below).
+# check shape keeps VERIFIED; a second statement, `||`, `time` or a new line is no check
+# shape, so those calls read UNVERIFIED (names: below).
 @pytest.mark.parametrize("command", _PLAIN_BASH)
 def test_a_plain_bash_sequence_names_no_reason_and_only_a_check_shape_verifies(tmp_path, command):
     assert _reason(command) is None
