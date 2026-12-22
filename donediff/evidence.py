@@ -168,20 +168,20 @@ _FAILURE_MARKERS = re.compile(
 # its passed count, bun's counts with the line that closes them, ava's count under its rule), at
 # a line start or behind a wrapper's label, in a form that a runner of the call prints. Such
 # totals count every time they are printed: two modules or two packages each have their own.
-# Everything else that looks like a failure (the markers above, a tool's last words, a total
-# inside a sentence, a JSON message, a print the runner itself marks as captured) may be a
-# test's title, a log line or a quoted text. It is a doubt, and three things decide it:
-# - What the line is. The line of a test that passed, a test's name, a zero count, the script
-#   line a package runner shows and git's own line for a commit say nothing about the run.
+# Everything else that looks like a failure (the markers above, a total inside a sentence, a JSON
+# message, a print the runner itself marks as captured) may be a test's title, a log line or a
+# quoted text. It is a doubt, and three things decide it:
+# - What the line is. A count that says none failed, a known runner's line for a test that passed
+#   and the script line a package runner shows say nothing about the run.
 # - What stands after it. A passing run closes with its own clean total, and what its tests
 #   print stands before that; so a clean end settles a doubt about the same kind of check.
 # - Who can have printed it. When every program of the call is a runner whose totals are known,
 #   its own failure would be in a total, so a clean total settles every other word. When a
 #   script ran, a line that says FAILED ("unit: FAILED", "The upload FAILED because ..") may be its
 #   verdict on another check: nobody can tell, and the claim is left unverified, neither proven
-#   nor contradicted, whatever stands after the line (see "the net"). So it is when another
-#   statement of the call may have printed the line, or when the word stands inside a sentence
-#   and nothing clean follows.
+#   nor contradicted, whatever stands after the line (see "the net"). So it is when the call
+#   prints a file beside the check, or when the word stands inside a sentence and nothing clean
+#   follows.
 _TERMINAL_CONTROL = re.compile(
     # a control string (OSC titles and hyperlinks, DCS, SOS, PM, APC): 7-bit up to its end
     # mark or the line end; 8-bit only with its end mark (without one the byte is a letter
@@ -388,7 +388,7 @@ _WORD = re.compile(r"\S+")
 _FAILURE_WORDS = ("fail", "error", "!!!", "coverage threshold", "aborted", "exit code")
 _FAILURE_CAPITALS = ("FAIL", "ERRORS", "ERROR collecting", "!!!")
 _FAILURE_SIGN = re.compile(  # read on the line in small letters
-    r"coverage threshold|test run aborted|exit code:? [1-9]|^\s*fail(?:ed|ures?|ing)\b"
+    r"coverage threshold|test run aborted|exit code:? [1-9]|^\s*fail(?:ed|ures?|ing)\b|fail\s*$"
     r"|error(?:\[[\w-]+\]:| [a-z]{1,6}\d{3})|error: (?:could|test|aborting|coverage)"
     r"|\d[ \t]+(?:[\w/]+[ \t]+){0,2}(?:fail|error)"
     r"|(?:fail(?:ed|ing|ures?|s)?|errors?)(?:[ \t]+[a-z]{1,12})?[ \t]*(?:[:=|\u2502\u203a\u2192>-]{1,3}[ \t]*)?[1-9]"
@@ -419,8 +419,8 @@ _BARE_FORM = re.compile(
 # Behind a label only these: one count with the runner's own indent past the label's blank
 # (mocha, playwright, ava), FAIL alone (go), "FAIL: name" and "FAIL name" (automake, scripts).
 _BARE_BEHIND_LABEL = re.compile(
-    r"(?<=[ \t]{3})[1-9]\d* (?:failed|failing|tests? failed)[ \t]*$|(?<=[ \t])(?P<word>FAIL)(?::?[ \t]+\S+)?[ \t]*$")
-_FAIL_LINE = re.compile(r"[ \t]+(?P<word>FAIL)(?::|[ \t])[^\n]*")  # the same with a name of many words, see _doubt
+    r"(?<=[ \t]{3})[1-9]\d* (?:failed|failing|tests? failed)[ \t]*$|(?<=[ \t])FAIL(?::?[ \t]+\S+)?[ \t]*$")
+_FAIL_LINE = re.compile(r"[ \t]+FAIL(?::|[ \t])[^\n]*")  # the same with a name of many words, see _doubt
 _PASS_LINE = re.compile(r"[ \t]+(?:PASS(?:ED)?|OK|ok)(?::|[ \t]|$)")
 _MOCHA_FAILING = re.compile(r"(?<![\w.])[1-9]\d* failing[ \t]*$")
 _MOCHA_BEFORE = re.compile(r"(?<![\w.])\d+ (?:passing|pending)(?: \([^()\n]*\))?[ \t]*$")
@@ -451,8 +451,9 @@ _WHOLE, _END_OF, _PART = 2, 1, 0
 _LOOSE = re.compile(r"(?i:tests?[ \t]+failed|build[ \t]+failed)|FAILED")  # the markers that read anywhere on a line
 _EXPECTED = r"\bexpected\)|\b(?:as|is|was) (?:expected|wanted)\b|\b(?:expected|known)[ \t]+(?:fail\w*|errors?)\b"
 _REMARK = re.compile(_EXPECTED, re.IGNORECASE)
+GIT_COMMIT = re.compile(r"\[[^\[\]\n]+ [0-9a-f]{7,40}\] ")  # how git's line for a new commit begins; its subject follows
 _GOES_ON = re.compile(  # words by which a line says that the failure is not the end of the run; git's line for a commit
-    _EXPECTED + r"|^\[[^\[\]\n]+ [0-9a-f]{7,40}\] "
+    _EXPECTED + r"|^" + GIT_COMMIT.pattern +
     r"|(?<!\d )\b(?:(?:retry(?:ing)?|retried|ignor(?:ed|ing)|skipping|optional|fallback|falling back|allowed"
     r"|flaky)\b(?![ \t]*[:=][ \t]*\d)|skipped\b(?![ \t]*(?:[:=][ \t]*)?\d))|^\W*(?:npm )?warn(?:ing)?\b", re.IGNORECASE)
 _NOTHING_MORE = re.compile(  # numbers, marks and the words of a count, up to the line end
@@ -483,7 +484,8 @@ _COUNT_CLOSE = re.compile(  # a time, a dot, a bracket, a table's border
 _BESIDE = re.compile(  # between a word and its count: "| FAILED | 0 |", "FAILED (0)", "FAILED .... 0", "FAILED -> 0", "FAIL none"
     r"(?<=[A-Za-z])(?:[ \t]*(?:[|\u2502\u203a\u2192]|[-=]>|\.{2,}|\((?=\d+\)))[ \t]*(?=\d|none\b)|[ \t]+(?=none\b))", re.IGNORECASE)
 _NO_NUMBER = re.compile(r"^([^\w\n]*)(?:none of the|none|no|zero)\b|(?<=[:=])([ \t]*)none\b", re.IGNORECASE)  # a zero in words
-_OTHER_BRACKET = re.compile(r"\((?![\d.,:% ]*(?:ms|s|m|h|min|sec|seconds?|minutes?)?[ \t]*\))")  # one that holds more than a number or a time
+# A bracket that holds more than a number or a time.
+_OTHER_BRACKET = re.compile(r"\((?![\d.,:% \t]*(?:(?:ms|s|m|h|min|sec|seconds?|minutes?)[ \t]*)?\))")
 _A_COUNT = re.compile(_COUNTED + r"\b|[:=(|/\u2502\u203a\u2192>]|\.\.|\bof\b", re.IGNORECASE)  # what makes a zero alone the count of something
 _EVERY_WORDS = frozenset({"test", "tests", "spec", "specs", "example", "examples", "scenario", "scenarios", "run"})  # all the tests
 _PASSED_WORDS = _EVERY_WORDS | {"passed", "passes", "pass", "passing", "ok", "succeeded", "success", "successes", "successful"}
@@ -504,7 +506,7 @@ _HEADING_WORD = re.compile(  # "DONE 5 tests, 1 failure", "FAIL! -- 4 Passed | 1
 _TESTS_FAILED = re.compile(
     r"(?<![\w./])(?<!\bof[ \t])[1-9]\d*[ \t]+(?:(?:out[ \t]+)?of[ \t]+\d+[ \t]+)?(?:test[ \t]+)?(?:" + _OF_TESTS
     + r")[ \t]+(?:failed|failing)(?=(?:[ \t]*\([^()\n]*\)|[ \t]+in[ \t]+[\d.]+[ \t]*\w+)?[ \t.!)\]]*$)", re.IGNORECASE)
-# The same two counts on lines of their own ("Passed: 4", "Failed: 1").
+# One count on a line of its own ("Passed: 4", "Failed: 0").
 _ON_A_LINE = (r"[ \t|\u2502#*-]*(?:tests?[ \t]+|{0}[ \t]+)?(?:{1})(?:[ \t]+" + _COUNTED + r")?[ \t]*"
               r"[:=|\u2502\u203a\u2192>-]{{1,3}}[ \t]*{2}(?:[ \t]*\([\d.]+[ \t]*%\))?[ \t|\u2502]*$")
 _NONE_FAILED_LINE = re.compile(_ON_A_LINE.format("unexpected", "failed|failures?|failing|fails?", "0"), re.IGNORECASE)
@@ -537,7 +539,9 @@ _SHORT_LINE = 160  # characters: a verdict is a short line
 _LAST_RELEASE = re.compile(
     r"\b[1-9]\d*\s+fail(?:ed|ures?|ing)\b|(?-i:\bFAILED\b)|\btests?\s+failed\b|\bbuild\s+failed\b"
     r"|^\S*\s*fail\s+[1-9]\d*\s*$|(?-i:^(?:--- )?FAIL(?::|\s|$))|\bexit code:? [1-9]", re.IGNORECASE)
-_FAIL_START = re.compile(r"\s*fail\w*", re.IGNORECASE)
+_FAIL_START = re.compile(r"\s*fail\w*", re.IGNORECASE)  # its count, "tests" or "build" may end the line above
+_FAIL_ALONE = re.compile(r"\S*\s*fail\s*$", re.IGNORECASE)  # its count may fill the line below
+_A_NUMBER = re.compile(r"\s*[1-9]\d*\s*$")
 _FROM_ZERO = re.compile(r"[^\w\n]*0[ \t][^\n]*\n[^\w\n]*1[ \t]")  # a list by number, "0 FAILED" over "1 ok": no count
 _BY_ZERO = re.compile(  # a zero right beside the word, in a line that is no list: "ran 5 tests with 0 FAILED", "FAILED: 0/5"
     r"(?<![\w.=:#-])0%?[ \t]+(?:" + _COUNTED + r"[ \t]+)?fail|\bfail\w*[^\w\n]{1,12}0%?(?![\w.%]*\w|[ \t]*[a-z])"
@@ -559,7 +563,7 @@ _CAPTURE_HEAD = re.compile(
 _PYTEST_END = re.compile(r"\d+ " + _PYTEST_WORD + r"\b[^\n]*" + _PYTEST_TIME)  # its count line, failing or clean
 
 # -- who can have printed a line: the programs of the call -------------------------------
-# The runners and tools whose totals or last words stand in the tables above: the command that
+# The runners and tools whose totals stand in the tables above: the command that
 # starts each, and the families it prints ("any": it starts other programs' tests too). A
 # failure of theirs would be in such a line, so any other failure word in their output is what
 # the tested code printed.
@@ -839,6 +843,9 @@ def _net(call: "_Call", i: int) -> tuple[re.Match[str] | None, bool]:
         above = next((other.rstrip()[-30:] for other in reversed(call.lines[max(0, i - 9):i]) if other.strip()), "")
         if any(over.start() < len(above) < over.end() for over in _LAST_RELEASE.finditer(f"{above}\n{line}")):
             found = [start]
+    if not found and (start := _FAIL_ALONE.match(line)) \
+            and _A_NUMBER.match(next((other for other in call.lines[i + 1:i + 10] if other.strip()), "")):
+        found = [start]
     for words in found:
         clear = clear or _none_failed(call, i)
         if not clear[0] < words.end() <= clear[1]:
@@ -1184,7 +1191,6 @@ class _FailureInOutput:
             if not _suspect(line) or i in call.shown and not _DOLLAR_SCRIPT.match(line):
                 continue
             net, none_failed = _net(call, i)
-            net = net if call.kinds else None
             titled = net is not None and call.titled(i)
             if none_failed or titled and not _failing_total(line):
                 continue
@@ -1305,7 +1311,7 @@ def _doubt(call: _Call, lines: list[str], i: int, text: str) -> _Doubt | None:
 
 
 def _clean_end(lines: list[str], i: int) -> tuple[str, int, str, frozenset[ClaimType]] | None:
-    """The clean total or clean end on a line, where a runner or a tool prints it: its label, its column, its
+    """The clean total or clean end on a line, where a runner or a script prints it: its label, its column, its
     family and the check claims it proves (none for a total at a title's depth, which settles nothing)."""
     line = lines[i]
     if _PASS_WORD.search(line):
@@ -1413,7 +1419,7 @@ def _with_none_after(call: _Call, doubt: _Doubt, kind: ClaimType, alone: bool, m
     if late and kind == ClaimType.TESTS_PASS and (alone or not family or foreign):
         return _SETTLED  # what the tested code printed at its end
     if alone:  # behind a label that stands on this line only, or behind other words
-        return _SETTLED if not call.kinds or clean and call.only_runners(doubt.at) else _OPEN
+        return _SETTLED if not call.kinds and not doubt.kept or clean and call.only_runners(doubt.at) else _OPEN
     own_form = bool(family) and doubt.label == "" and doubt.says == _WHOLE and kind in doubt.about and not foreign
     if call.prints_a_file and not clean_before and not own_form:
         return _OPEN  # (a file beside a check that prints totals in this very form: the check's)

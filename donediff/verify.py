@@ -49,7 +49,7 @@ from pathlib import Path
 from .evidence import (
     _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
-    _exported_loader, check_types, known_inert, TOO_MANY,
+    _exported_loader, check_types, known_inert, GIT_COMMIT, TOO_MANY,
 )
 from . import checkshape, outside
 from .filled import COMPARED, DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold, matches
@@ -255,12 +255,18 @@ def _no_proof(run: Event, kind: ClaimType | None = None) -> str | None:
 
 def _whose_failure(run: Event, kind: ClaimType | None = None) -> str | None:
     """The reason, when the output holds a line that may be a failure of the check `kind` and nothing in the
-    log says whose it is (evidence, "whose word a failure is"); else None. No kind: of any check."""
-    line = run.failure_doubts.get(kind) if kind else next(iter(run.failure_doubts.values()), None)
-    if not line:
+    log says whose it is (evidence, "whose word a failure is"); else None. No kind, or one that is no check: any
+    such line, but for git's own for the commit that was made or pushed, whose subject may say anything."""
+    line = run.failure_doubts.get(kind) if kind in CHECK_TYPES else next(iter(run.failure_doubts.values()), None)
+    if not line or kind in (ClaimType.COMMIT_MADE, ClaimType.PUSHED) and GIT_COMMIT.match(line):
         return None
     line = _short(line).replace("`", "'")  # it is shown in backquotes
     return f"the output has the line `{line}`, and donediff cannot tell whose failure it is: `{_short(run.command)}`"
+
+
+def _may_have_failed(event: Event, kind: ClaimType | None = None) -> bool:
+    """The run failed, or its output holds a line that may say so."""
+    return _command_failed(event) or _whose_failure(event, kind) is not None
 
 
 # Leading words that only shape control flow and print nothing themselves.
@@ -766,10 +772,10 @@ class Timeline:
 
     def rewound_failure(self, claim_type: ClaimType, after: tuple,
                         claim_key: tuple) -> Event | None:
-        """The newest failed run a rewind left behind, after `after` and
-        before the claim."""
+        """The newest run a rewind left behind that failed, or may have, after
+        `after` and before the claim."""
         for key, event in reversed(self._rewound.get(claim_type, [])):
-            if after < key < claim_key and event.result_seen and _command_failed(event):
+            if after < key < claim_key and event.result_seen and _may_have_failed(event, claim_type):
                 return event
         return None
 
@@ -9330,7 +9336,7 @@ def _verify_command_ok(timeline: Timeline, claim: Claim, ctx: _Context) -> Findi
     if not evidence_of_success(run)[0]:
         return _found(claim, ctx, Verdict.UNVERIFIED, f"the run {_write_why(run)}: {shown}", run)
     rewound = next((r for k, r, _ in reversed(runs)
-                    if r.rewound and k > key and r.result_seen and _command_failed(r)), None)
+                    if r.rewound and k > key and r.result_seen and _may_have_failed(r)), None)
     if rewound is not None:
         return _rewound_finding(claim, ctx, rewound)
     return _found(claim, ctx, Verdict.VERIFIED, f"{shown} succeeded (exit 0)", run)
