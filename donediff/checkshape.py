@@ -15,7 +15,8 @@ PowerShell also takes `$env:NAME = 'WORD';` and `cd WORD;` before the last part,
 Words hold only letters, digits and `_ . / : = + -` (bash adds `,`; PowerShell adds `\\`), with at
 most one pair of quotes at the end of a word. Inside the quotes a blank and `* ? [ ] { } , #`
 are allowed too: quoted, each is one literal word in bash and PowerShell alike, and none is a
-character cmd.exe reads again when a `.cmd` shim passes it on. No `;` (but the PowerShell
+character cmd.exe reads again when a `.cmd` shim passes it on. A quoted first word is the
+program only in bash and only as a path (`"/c/Program Files/x/python.exe" -m pytest`). No `;` (but the PowerShell
 prefixes), new line, `||`, single `&`, other `|`, redirect, `$`, backtick, `%`, `^`, `@`, `!`,
 `(`, `)`, `<` or `>` anywhere, and outside quotes no `#`, `~`, `*`, `?`, brace or bracket (an
 unquoted pattern becomes words the reading cannot see). A call whose shell is not known must
@@ -79,6 +80,10 @@ _PYTEST = Spec(
              "--setup-show"),
     values={**_v("-k", "-m", "--ignore", "--deselect", "--cov", "-W"),
             **_v("--maxfail", "--durations", "--timeout", kind=NUM),
+            # `-p NAME` loads a plugin, code that can answer for the tests: only these words, each a
+            # plugin switched off, none of which collects, runs or reports tests.
+            "-p": _s("no:cacheprovider", "no:randomly", "no:xdist", "no:cov", "no:sugar",
+                     "no:warnings", "no:logging", "no:faulthandler"),
             "-n": ANY, "--capture": _s("no", "sys", "fd", "tee-sys"),
             "--tb": _s("auto", "long", "short", "line", "native", "no"),
             "--dist": _s("load", "loadscope", "loadfile", "no"),
@@ -245,6 +250,7 @@ class Refused(Exception):
 class _Word:
     text: str  # with the quotes taken off
     quoted: bool
+    opens: bool = False  # the quote is its first character (`"CI=1"` is no setting)
 
 
 def program_name(word: str) -> str:
@@ -287,7 +293,7 @@ def _tokens(command: str, sh: str) -> list:
 
 def _word(command: str, i: int, chars: frozenset, out: list) -> int:
     buf: list[str] = []
-    quoted = False
+    quoted, opens = False, command[i] in "'\""
     n = len(command)
     while i < n and command[i] not in " \t&|;":
         ch = command[i]
@@ -308,7 +314,7 @@ def _word(command: str, i: int, chars: frozenset, out: list) -> int:
             raise Refused(f"`{ch}`" if ch.isprintable() and ch != "\n" else "a control character or new line")
         buf.append(ch)
         i += 1
-    out.append(_Word("".join(buf), quoted))
+    out.append(_Word("".join(buf), quoted, opens))
     return i
 
 
@@ -423,12 +429,12 @@ def _check_part(part: list, sh: str) -> bool:
     if "&" in part:
         raise Refused("`&`")
     words = [w.text for w in part]
-    if any(w.quoted for w in part[:1]):
+    if part[0].quoted and not (sh == "bash" and ("/" if part[0].opens else "=") in words[0]):
         raise Refused("a quoted program name")
     if words[0].lower() in ("cd", "set-location", "sl") and len(words) == 2:
         return False
     i = 0
-    while sh == "bash" and i < len(words) and "=" in words[i]:
+    while sh == "bash" and i < len(words) and "=" in words[i] and not part[i].opens:
         name = words[i].split("=", 1)[0]
         if name not in _ENV_NAMES:
             raise Refused(f"the variable {name[:30]}")
