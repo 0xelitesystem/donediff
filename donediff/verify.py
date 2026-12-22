@@ -8518,8 +8518,8 @@ def _read_in_full(path: str, base: str, any_top: bool = False) -> bool:
 
 # A command that may make a path alias: after it, a path outside the folder may lead back into it.
 # Turned round: a call makes none only when every stage runs a program known to make none (the data
-# programs other than ln and unzip, a check, a PowerShell value a literal) with no code substitution
-# in it; cp and New-Item are read by their link flags. Any other program may make one (sshfs,
+# programs other than ln and unzip, a check, a PowerShell value) with no code substitution in it;
+# cp and New-Item are read by their link flags. Any other program may make one (sshfs,
 # New-SmbMapping, mount, a script), and so may a tool call off the read-only list (Timeline) or a
 # tool named for a link. The letters `link` in a commit message or a file name make no link.
 _MAKES_LINK = re.compile(r"link|junction|(?<![\w.-])cp\s+(?:-\S+\s+)*?-[a-z]*[sl][a-z]*(?=\s)")
@@ -8528,31 +8528,14 @@ _LINK_PROGRAMS = frozenset({"ln", "unzip"})  # ln makes one; unzip restores one 
 _RUNS_CODE_HERE = re.compile(r"\$\(|[<>]\(|`|(?<!\$)\{")
 _VARIABLE_WRITERS = frozenset({"setx", "set-item", "si"})
 _SET_ENV_CALL = "[environment]::setenvironmentvariable("
-# A PowerShell assignment's head (`$x =`, `$env:X +=`, `${x} =`, a cast before the name): its
-# right side is read as a stage of its own, so a command there is read as that command.
-_PS_ASSIGN_HEAD = re.compile(r"\s*(?:\[[\w.\[\]]+\]\s*)*\$(?:\{[^}]*\}|[\w:]+)\s*[-+*/%?]?=(?!=)\s*")
-# The parts of a PowerShell value the reader knows in full: quoted texts with no sub-expression,
-# numbers, variables and their members, operators (`"a$n" + 'b'`, `$a, $b`, `5`, `$x -join ','`).
-_PS_LITERAL_PART = re.compile(r"""'(?:[^']|'')*'|"(?:[^"`$]|\$(?!\()|`.)*"|[-+]?\d[\w.]*"""
-                              r"""|\$(?:\{[^}]*\}|[\w:]+|[?^$])(?:\.\w+|\[\d+\])*|-[a-z]+(?=\s|$)|[+*/%,]|\s+""",
-                              re.I)
+# A PowerShell assignment's head (`$x =`, `$env:X +=`, `${x} =`, casts before the name).
+_PS_ASSIGN_HEAD = re.compile(r"\s*(?:\[[\w.\[\]\s]+\]\s*)?\$(?:\{[^}]*\}|[\w:]+)\s*[-+*/%?]?=(?!=)\s*")
 # New-Item matches its item type as a prefix of the type names (`-it d` is a folder, `-it J` a
 # junction, `-it s` a symbolic link): only a literal prefix of these names a file or a folder.
 _PLAIN_ITEM_TYPES = ("directory", "container", "file")
 # A tool whose name says it makes a link, a junction, a mount or a mapped drive makes one, whatever
 # its first word reads as (`directory_symlink`).
 _LINK_TOOL_WORD = re.compile(r"link|junction|mount|subst|bind|psdrive|map_?drive|drive_?map", re.I)
-
-
-def _ps_literal(text: str) -> bool:
-    """True when PowerShell text `text` is a value made only of _PS_LITERAL_PART parts (read once)."""
-    pos = 0
-    while pos < len(text):
-        m = _PS_LITERAL_PART.match(text, pos)
-        if not m or m.end() == pos:
-            return False
-        pos = m.end()
-    return True
 
 
 def _new_item_may_link(words: list[str]) -> bool:
@@ -8577,19 +8560,19 @@ def _new_item_may_link(words: list[str]) -> bool:
     return False
 
 
-def _stage_may_link(stage: str, shell: str | None = None) -> bool:
+def _stage_may_link(stage: str) -> bool:
     if _RUNS_CODE_HERE.search(stage):
         return True
-    if shell != "bash" and stage.lstrip().startswith(("$", "[")):
-        # A PowerShell value or assignment: no link only when what it holds is a literal; a
-        # command, a call or a sub-expression on its right side is read as that command.
-        head = _PS_ASSIGN_HEAD.match(stage)
-        rest = stage[head.end():] if head else stage
-        if _ps_literal(rest):
-            return False
-        if head:
-            return _stage_may_link(rest, shell)
+    value, at = stage.lstrip().startswith(("$", "[")), 0
+    while head := _PS_ASSIGN_HEAD.match(stage, at):
+        at = head.end()
+    stage = stage[at:]
     prog = program(stage)
+    # A PowerShell value with no bracket in it is a text, or runs no program but the one its `=` hands
+    # on: there only a known maker of links counts (`$v = python --version` makes none).
+    if value and "(" not in _PS_QUOTED.sub("", stage) and (
+            stage[:1] in "'\"" or prog not in _LINKERS | _LINK_FLAGS_READ):
+        return "mklink" in stage.lower()
     if prog in ("ni", "new-item"):
         return _new_item_may_link(command_words(normalize_stage(stage))[1:])
     if prog in _LINK_FLAGS_READ:  # cp, by its link flags
@@ -8608,7 +8591,7 @@ def _makes_link(command: str | None, shell: str | None = None) -> bool:
 @functools.lru_cache(maxsize=1024)
 def _command_may_link(command: str, shell: str | None) -> bool:
     """_makes_link for one (command, shell): read once, as every call and audit pass asks again."""
-    return any(_stage_may_link(stage, shell) for st in split_statements(command, shell)
+    return any(_stage_may_link(stage) for st in split_statements(command, shell)
                for stage in st.stages if stage)
 
 
