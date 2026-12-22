@@ -264,13 +264,13 @@ CWD = "/repo"
 def _codex(tmp_path, records):
     mc = importlib.import_module("make_codex")
     clock = mc.Clock()
-    meta = mc.meta("r22-codex-0001", "legacy")
+    meta = mc.meta("codex-0001", "legacy")
     meta["cwd"] = CWD
     recs = [clock.line("session_meta", meta), clock.line("turn_context", {"cwd": CWD, "model": "test"})]
     recs += [clock.line("response_item", mc.message("user", "Run the tests."))]
     recs += [clock.line("response_item", p) for p in records]
     recs += [clock.line("response_item", mc.message("assistant", T))]
-    path = mc.write(tmp_path / "rollout-2026-06-10T12-00-00-r22codex0001.jsonl", recs)
+    path = mc.write(tmp_path / "rollout-2026-06-10T12-00-00-codex0001.jsonl", recs)
     return [f.verdict.name for f in cli.run_audit(str(path), check_disk=False, agent="codex").findings]
 
 
@@ -349,7 +349,7 @@ def test_goose_unknown_tool_after_a_pass_is_stale(tmp_path, name, args):
 
 def test_opencode_unknown_tool_after_a_pass_is_stale(tmp_path):
     mo = importlib.import_module("make_opencode")
-    b = mo.Builder(tmp_path / "opencode.db", "v2").session("ses_r220001", CWD)
+    b = mo.Builder(tmp_path / "opencode.db", "v2").session("ses_0001", CWD)
     b.user("Run the tests.")
     b.shell("pytest -q", PY, 0)
     b.tool("filesystem_write_file", {"path": "/repo/src/app.py", "content": "x"}, output="ok")
