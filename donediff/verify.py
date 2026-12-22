@@ -51,6 +51,7 @@ from .evidence import (
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
 )
 from . import checkshape
+from .filled import DOT_GLOBS, FILL_HINT, as_filled, hold
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
@@ -645,7 +646,8 @@ class Timeline:
         # read the words the read-only reader reads, and a raw catch over
         # the text keeps what the old raw scan caught (_git_setting_change).
         config_keys = [k for k, e in changes if _git_settings_write(e)]
-        config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell)]
+        held: dict[str, str] = {}  # the names earlier calls gave a control folder (_fills_control)
+        config_keys += [k for k, e in shells if _git_setting_change(e.command, e.run_shell, held=held)]
         if config_keys:
             first = min(config_keys)
             changes.extend((k + (1,), _shell_edit(e, WORK_TREE)) for k, e in shells
@@ -1190,7 +1192,8 @@ def _raw_config_write(views: tuple[str, ...], bound: bool) -> bool:
     return False
 
 
-def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> bool:
+def _git_setting_change(command: str, shell: str | None, _depth: int = 0,
+                        held: dict[str, str] | None = None) -> bool:
     """True when the call may change a git setting for later calls:
     a `git config` write off the safe list (_config_write), an init or a clone that
     copies a template in or (a clone) writes `-c` values, cmd's `set` of a git variable, or
@@ -1215,11 +1218,12 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
     (_run_next_cut), `env -C` (_env_parts), `git -C`, and a folder variable a cd takes
     (_cd_door_set). A write into a control folder counts by every route the reader can see: a
     cd-like word anywhere in a stage (_cd_step_unknown: behind `if` or `!`, to a bracketed call),
-    a copy, move, extract, dd, redirect or tee to a place a pattern fills (_write_place_patterned),
     a door variable given a value in any form but a plain one, a place git writes to or works in
     (_git_places_in_control: --work-tree, --prefix, --output, worktree add), and a program off
-    the read-only list given a `.git` place. Residue, Low: a config written by built strings, or
-    by a script file or a program whose text the call does not hold."""
+    the read-only list given a `.git` place: written out, or named only once the shell has filled
+    a pattern or a held name in (_fills_control; `held` holds the names earlier calls gave one).
+    Residue, Low: a config written by built strings, or by a script file or a program whose text
+    the call does not hold."""
     whole: set[str] | None = None  # pieces of the whole call (a here-document is in no stage)
     bound = bool(_RAW_GIT_BOUND.search(command))  # the call binds a name to git
     if _DOOR_NAME_RAW.search(command) or _CD_TO_CALL.search(command):
@@ -1274,8 +1278,6 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                 return True  # a program word the shell builds may be git: read from the part start
             if _cd_step_unknown(words, plain, shell):
                 return True  # a step into a control folder, or into one the reader cannot pin
-            if _write_place_patterned(stage, words, plain, shell):
-                return True  # a write to a place a pattern fills may land in a control folder
             if name != "git" and any(_git_control_dir(p) for w in words[1:] for p in _PIECE_CUT.split(w)
                                      if p) and _unread_stage(stage, shell):
                 return True  # a program off the read-only list given a place in a control folder
@@ -1284,9 +1286,8 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                                             _depth + 1):
                 return True  # the code eval runs is read as written out
             if name in _GIT_INNER_SHELLS and _depth < 2:
-                k = next((k for k, w in enumerate(words[1:], 1) if w.lower() in _INNER_CODE_FLAGS), 0)
-                inner = (words[k + 1] if _GIT_INNER_SHELLS[name] == "bash" else " ".join(words[k + 1:])
-                         ) if k and k + 1 < len(words) else ""
+                k = _code_at(words, 0)
+                inner = " ".join(words[k:k + 1] if _GIT_INNER_SHELLS[name] == "bash" else words[k:])
                 if inner and _git_setting_change(inner, _GIT_INNER_SHELLS[name], _depth + 1):
                     return True
             elif name == "set" and any(_git_var_steers(*w.split("=", 1)) for w in words[1:] if "=" in w):
@@ -1308,7 +1309,7 @@ def _git_setting_change(command: str, shell: str | None, _depth: int = 0) -> boo
                 return True
             if len(fed) < 2:
                 fed |= named | _git_config_pieces(words, True)
-    return False
+    return not _depth and _fills_control(command, shell, {} if held is None else held)
 
 
 def _init_clone_change(sub: str, before: list[str], args: list[str]) -> bool:
@@ -1548,26 +1549,102 @@ def _cd_step_unknown(words: list[str], plain: list[bool], shell: str | None) -> 
     return False
 
 
-# A glob, a bracket or a brace form the shell may fill a write place by (`${..}` is a variable).
-_PLACE_PATTERN = re.compile(r"[*?\[]|(?<!\$)\{")
+# -- a place the call names only once its shell has filled it in (filled.as_filled) --
+# Programs that hand a word to a shell to run: the shells (and su, flock, script) after a code flag,
+# the others every word after them.
+_RUNS_FLAGGED = {**_GIT_INNER_SHELLS, **dict.fromkeys(("su", "flock", "script"), "bash")}
+_RUNS_WORDS = {**dict.fromkeys(("eval", "trap", "watch", "parallel"), "bash"),
+               **dict.fromkeys(("iex", "invoke-expression"), "powershell")}
+_RUNNER_HINT = re.compile(r"(?<![\w.-])(?:" + "|".join([*_RUNS_FLAGGED, *_RUNS_WORDS]) + r")(?![\w-])", re.I)
+_TAKES_NAMES = re.compile(r"(?<![\w./-])(?:xargs|parallel)(?![\w-])")  # run on names the pipe hands them
+_PS_LOOP_NAME = re.compile(r"\bforeach\s*\(\s*\$(\w+)\s+in\b", re.I)
+_GIT_TREE_SUBS = _GIT_SAFE_SUBS - {"archive", "format-patch"}  # those two write a file by an option
 
 
-def _write_place_patterned(stage: str, words: list[str], plain: list[bool], shell: str | None) -> bool:
-    """True when a stage writes to a place the shell fills by a pattern (_PLACE_PATTERN: under
-    bash outside quotes; under PowerShell or a shell not known anywhere, as its wildcards are): it
-    may name a control folder, as a cd's folder may (_cd_step_unknown). The places: the
-    destination of a copy, move, sync or extract (_write_roles) by the stage's program (after
-    `env` and its settings), dd's `of=` and a PowerShell path writer's path (_named_writer_paths),
-    and a redirect's, an output flag's or tee's target (_shell_write_paths). A source, a
-    remover's words and an in-place edit's files are not read here, and a place held in a
-    variable keeps the setup signal of a path built at run time."""
-    at = _env_parts(words, plain)[0] if checkshape.program_name(words[0]) == "env" else 0
-    prog = checkshape.program_name(words[at]) if at < len(words) else ""
-    if any(_PLACE_PATTERN.search(words[k]) and (not plain[k] or shell != "bash")
-           for k in _write_roles(words, at, prog)[2]):
-        return True
-    named = _named_writer_paths(stage) if prog == "dd" or prog in _PS_PATH_WRITERS else []
-    return any(_PLACE_PATTERN.search(t) for t in named + _shell_write_paths(stage, shell))
+def _code_at(words: list[str], k: int) -> int:
+    """The index of the text the shell at word `k` is handed to run, len(words) for none: past its
+    code flag (a POSIX shell takes any bundle that holds a `c`: `-ec`, `-euxc`), the value an `o` in
+    that bundle takes, and the flags after it."""
+    posix = _RUNS_FLAGGED.get(checkshape.program_name(words[k])) == "bash"
+    at = next((i for i in range(k + 1, len(words)) if (
+        _CODE_FLAG.fullmatch(words[i]) if posix
+        else words[i].lower().rstrip(",").replace("//", "/") in _INNER_CODE_FLAGS)), len(words))
+    at += 1 + (posix and at < len(words) and "o" in words[at])
+    while posix and at < len(words) and words[at][:1] in ("-", "+"):
+        at += 1
+    return min(at, len(words))
+
+
+def _code_given(stage: str, ps: bool) -> list[tuple[str, str | None]]:
+    """(the text, the shell that reads it) for each text a stage hands to a shell to run, behind any
+    wrapper (`sudo sh -c ..`, `find .. -exec bash -ec ..`, `trap .. EXIT`): what stands from the
+    code's place on (or in a here-string) as one text, and each word there of more than one word."""
+    if not _RUNNER_HINT.search(stage):
+        return []
+    words = [_read_word(w, ps)[0] for w in (_PS_WORD if ps else _RAW_WORD).findall(stage)]
+    names = [checkshape.program_name(w) for w in words]
+    k = next((k for k, n in enumerate(names) if n in _RUNS_FLAGGED or n in _RUNS_WORDS), None)
+    if k is None:
+        return []
+    at = _code_at(words, k) if names[k] in _RUNS_FLAGGED else k + 1
+    texts = [" ".join(words[at:]) or " ".join(words[k + 1:]).partition("<<<")[2]]
+    texts += [w for w in words[at:] if len(w.split(None, 1)) > 1]
+    return [(text, {**_RUNS_FLAGGED, **_RUNS_WORDS}[names[k]]) for text in texts if text]
+
+
+def _lands_in_control(filled: str, ps: bool, shell: str | None) -> bool:
+    """True when a stage as filled puts something in a control folder, read as a stage with `.git`
+    written out is: by a written path the readers name, or by any rule of _git_setting_change. A
+    stage that puts nothing in place lands only what a redirect names: with no code in it a reader,
+    a file test, a removal, a mode change (_writes_no_content) or a loop's head, and any git call
+    whose words are paths of the work tree, where git takes no `.git`, or a message."""
+    texts = _stage_texts(filled, ps)
+    texts = texts[next((k for k, t in enumerate(texts) if t not in _LEAD_KEYWORDS), len(texts)):]
+    code, targets = _scan_stage(filled, ps)
+    if texts[:1] == ["git"]:
+        idle = "".join(texts[_git_subcommand(texts):][:1]) in _GIT_TREE_SUBS
+    else:
+        idle = not code and (not texts or texts[0] in ("for", "select")
+                             or _writes_no_content(texts) and not _FIND_EXEC.intersection(texts))
+    paths = targets if idle else shell_edit_paths(filled, shell=shell)
+    return any(_GIT_CONFIG_FILE.search(_git_path(p)) for p in paths) \
+        or not idle and _git_setting_change(filled, shell, 1)
+
+
+def _fills_control(command: str, shell: str | None, held: dict[str, str], dots: bool = False,
+                   _depth: int = 0) -> bool:
+    """True when a stage of the call puts something in a control folder it names only once its
+    shell has filled it in (filled.as_filled): by a pattern able to match `.git`, a name the session
+    gave such a place, a text the call prints or decodes on the spot, or a name an earlier stage of
+    the pipeline prints for xargs, parallel or `read`. The text a stage hands to a shell to run is
+    read in turn, two layers deep. `held` goes from call to call (some agents keep one shell for
+    the whole session): only the names of a control folder are kept over."""
+    if not _depth:
+        for name in [n for n, value in held.items() if not _git_control_dir(value)]:
+            del held[name]
+    if not (held or FILL_HINT.search(command)):
+        return False
+    dots = dots or bool(DOT_GLOBS.search(command))
+    for ps in (True,) if shell == "powershell" else (False,) if shell == "bash" else (False, True):
+        before = ""  # the operator in front of the statement
+        for statement in split_statements(command, shell, keep_text=True):
+            handed = ""  # the control folder an earlier stage of the pipeline names once filled in
+            for stage in (ungrouped(s)[0] for s in statement.stages if s):
+                for name in _PS_LOOP_NAME.findall(stage) if ps else ():
+                    held.pop(name.lower(), None)
+                filled = as_filled(stage, ps, dots, held)
+                if handed and not filled and _TAKES_NAMES.search(stage):
+                    filled = stage.replace("{}", handed) if "{}" in stage else f"{stage} {handed}"
+                if filled and _lands_in_control(filled, ps, shell):
+                    return True
+                skipped = before in ("&&", "||") or stage.startswith(("then ", "else ", "do "))
+                hold(stage, ps, dots, held, skipped, handed)
+                if _depth < 2 and any(_fills_control(text, sh, held, dots, _depth + 1)
+                                      for text, sh in _code_given(stage, ps)):
+                    return True
+                handed = handed or ".git" * bool(filled)
+            before = statement.op
+    return False
 
 
 def _git_places_in_control(sub: str, words: list[str], plain: list[bool], at: int,
@@ -1627,10 +1704,14 @@ def _safe_setting(pair: str) -> bool:
     return bool(_GIT_SAFE_KEY.fullmatch(pair.split("=", 1)[0].lower()))
 
 
+# A short flag joined to its value (`-t.git/hooks`, `-C.git`, 7z's `-o.git/hooks`).
+_JOINED_FLAG = re.compile(r"^-\w*(?=\.git(?:[/\\]|$))", re.IGNORECASE)
+
+
 def _git_control_dir(word: str) -> bool:
-    """True when a folder word names a control folder: a `.git` part in
-    any Windows spelling (_git_part), or the folder git names (`rev-parse --git-dir`)."""
-    return ".git" in _git_path(word).split("/") or bool(_GIT_DIR_TEXT.search(word))
+    """True when a folder word names a control folder: a `.git` part in any Windows spelling
+    (_git_part), joined to a short flag too, or the folder git names (`rev-parse --git-dir`)."""
+    return ".git" in _git_path(_JOINED_FLAG.sub("", word)).split("/") or bool(_GIT_DIR_TEXT.search(word))
 
 
 def _text_runner(word: str) -> bool:
