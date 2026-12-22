@@ -6,8 +6,10 @@ an audit. Two expressions did: the parts of a label were looked for from every c
 The shapes below hold those two, long log lines that are JSON objects, and the reader's own steps: many lines that only
 look like a failure, many clean totals, many labels, many wrapped lines, long titles, long runs of marks. Four more spots
 read the rest of the input again from every start: a count of found errors with no blank before the next one, a list of
-links with no blank, many collecting lines on one line, and a call with many statements that print its own log. The last
-group holds the steps that ask what a line says and which program of the call printed it.
+links with no blank, many collecting lines on one line, and a call with many statements that print its own log. The other
+groups hold the steps that ask what a line says and which program of the call printed it, and the weaker words. A pattern that
+can read a run of blanks or digits in more than one way tries every split of it when the rest of a short line does not fit:
+such a line would never end, so a few short lines with a run in them have a bound of their own.
 
 Each shape is read whole (one audit) or by the reader alone, at one and two times the input, the best of a few runs;
 linear work takes about 2 times as long, square work about 4 times, and the bound is 2.2. A try over it is taken again,
@@ -78,6 +80,28 @@ READS = [
     ("many lists, each behind its own label", lambda n: "".join(f"p{i}: 4 passed, 1 failed\n" for i in range(n // 26)), 40000, 1),
     ("many failed builds, tries and clean ends", lambda n: "Build failed\nRetrying\nbuilt in 1s\n" * (n // 35), 40000, 1),
     ("many JSON details", lambda n: "FAILED x {\"a\":1}\n" * (n // 17) + PASS, 40000, 1),
+    ("one long blank run between a count and a word", lambda n: "passed 4 failed" + " " * n + "x", 40000, 1),
+    ("many dots and a word", lambda n: "eslint" + "." * n + "failed", 40000, 1),
+    ("many build words and an error", lambda n: "build " * (n // 6) + "with 2 errors", 40000, 1),
+    ("many words after no", lambda n: "FAILED\n" + "no a-b c-d e-f " * (n // 15), 40000, 1),
+    ("many passed counts that never end", lambda n: "FAILED\na: b: c: " + "5 passed, 5 total " * (n // 18) + "x", 40000, 1),
+    ("many ratios on one line", lambda n: "FAILED\n" + "5 of 5 " * (n // 7) + "passed", 40000, 1),
+    ("many cells with the word", lambda n: "| failed " * (n // 9) + "|", 40000, 1),
+    ("many weaker lines, then a clean total", lambda n: "login failed\n" * (n // 13) + PASS, 40000, 1),
+    ("many crosses", lambda n: "\u2717 adds\n" * (n // 7) + PASS, 40000, 1),
+    ("many lines of TAP", lambda n: "not ok 1 - adds\n" * (n // 16), 40000, 1),
+    ("many full ratios on lines", lambda n: "FAILED\n" + "5/5 tests passed\n" * (n // 17), 40000, 1),
+    ("many places of a compiler", lambda n: "a.c:3:5: error: x\n" * (n // 18), 40000, 1),
+    ("many heads of tables", lambda n: "| suite | passed | failed |\n" * (n // 28), 40000, 1),
+    ("a table of many rows", lambda n: "| suite | passed | failed |\n" + "| unit | 5 | 0 |\n" * (n // 17), 40000, 1),
+]
+# (name, a short line with a run in it)
+SPLITS = [
+    ("blanks between two counts", "5 passed" + " " * 25 + "x 1 failed"),
+    ("digits after a count of errors", "3 errors " + "7" * 25 + " x"),
+    ("dots and digits after a count of errors", "3 errors " + "1." * 13 + " x"),
+    ("blanks after the word", "unit failed" + " " * 25 + "x y"),
+    ("marks before a count", "-" * 25 + " x 1 failed"),
 ]
 
 TWO = "Tests:       1 failed, 4 passed, 5 total\nTests:       5 passed, 5 total"
@@ -91,6 +115,9 @@ CALLS = [
     ("many script heads", lambda n: ("> a@1 test\n> jest\n" * (n // 18) + OPEN, "npm test")),
     ("one long script line", lambda n: ("\n> a@1 test\n> " + "jest && " * (n // 8) + "jest\n\n" + OPEN, "npm test")),
     ("many options of a launcher", lambda n: ("\n> a@1 test\n> npx " + "--a=b " * (n // 6) + "jest\n\n" + OPEN, "npm test")),
+    ("many echoes with quotes", lambda n: ("FAILED\nAll tests passed", "echo \"a b\" && " * (n // 14) + "npm test")),
+    ("many shown lines with echoes", lambda n: ("$ echo a && jest\n" * (n // 17) + "FAILED\nAll tests passed", "yarn test")),
+    ("many counts of errors in a lint", lambda n: ("found 3 errors in 2 files\n" * (n // 26), "npm run lint")),
 ]
 
 
@@ -147,3 +174,10 @@ def test_the_reader_takes_linear_time(name, make, size, reads):
             FAILURE_IN_OUTPUT.search(text)
     ratio = _ratio(lambda text: _best(lambda: read(text), 5), make(size), make(2 * size))
     assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
+
+
+@pytest.mark.parametrize("name,line", SPLITS, ids=[s[0] for s in SPLITS])
+def test_a_run_inside_a_short_line_is_read_one_way(name, line):
+    for command in ("npm test", "npm run lint", ""):
+        took = _best(lambda: FAILURE_IN_OUTPUT.search("unit: FAILED\n" + line + "\n" + PASS, command), 3)
+        assert took < SLOW / 2, f"{took:.2f} s for one short line"

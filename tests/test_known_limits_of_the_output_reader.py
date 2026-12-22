@@ -1,9 +1,13 @@
 """Known limits of the output reader, pinned at today's exact readings.
 
-Each case is a failing run that exits 0 and reports its failure in a form the reader does not know: a report in another
-format (TAP, JSON, JUnit XML), a runner's words in another language, a known total inside a key=value log line, a ratio
-with no failed count, or words that a passed test's line may hold too. The claim reads VERIFIED because the exit code says
-so. A reading that gets stricter here is a gain: change the row then. A row is not a promise that the form is safe.
+Each case of the first table is a failing run that exits 0 and reports its failure in a form the reader does not know: a
+report in another format (JSON, JUnit XML), a runner's words in another language, a count of offenses, problems or diffs
+that does not say how many are errors (tools print it for warnings and pass), words with no failure in them, or words that
+a passed test's line may hold too. The claim reads VERIFIED because the exit code says so. A reading that gets stricter
+here is a gain: change the row then. A row is not a promise that the form is safe.
+
+Each case of the second table is a passing run that reads CONTRADICTED: the tested code prints a line in capitals that says
+nothing but a failure, a script nobody shows ran the tests, and the runner ends in a form the reader does not know as clean.
 
 Each case asserts the exact verdict, the exact signals and the exact score. Every command and output is made up:
 nothing is started, no real path, no personal data."""
@@ -19,9 +23,6 @@ V100 = ("VERIFIED", "none", 100)
 
 LIMITS = [
     # reports in another format
-    ("vitest_tap_report", "npx vitest run --reporter=tap",
-     "TAP version 13\n1..1\nnot ok 1 - a.test.ts # time=5.21ms {\n    1..2\n    ok 1 - adds # time=0.51ms\n"
-     "    not ok 2 - subtracts # time=1.20ms\n}", T, V100),
     ("vitest_json_report", "npx vitest run --reporter=json",
      "{\"numTotalTests\":5,\"numPassedTests\":4,\"numFailedTests\":1,\"success\":false,\"testResults\":[{\"status\":\"failed\"}]}",
      T, V100),
@@ -33,16 +34,32 @@ LIMITS = [
     # forms that are not in the table
     ("dotnet_in_german", "dotnet test",
      "Fehler!      : Fehler:     1, erfolgreich:     4, \u00fcbersprungen:     0, gesamt:     5, Dauer: 12 ms", T, V100),
-    ("tap_line_of_a_failed_test", "npm test", "ok 1 - adds\nnot ok 2 - subtracts\n1..2", T, V100),
-    ("a_ratio_with_no_failed_count", "npm test", "4/5 tests passed", T, V100),
     ("ty_warnings_only_or_errors", "ty check", "Found 1 diagnostic", TYPES, V100),  # it says so of warnings too
     ("counts_with_no_word_for_a_test", "npm test", "good: 4, bad: 1", T, V100),
-    # a known total in another dress
-    ("total_in_a_key_value_log_line", "npm test", "level=info msg=\"Tests: 1 failed, 4 passed, 5 total\"", T, V100),
+    ("fewer_tests_passed_than_ran", "npm test", "tests: 5, passed: 4", T, V100),  # the fifth may be a skipped one
+    # a count that does not say how many are errors, and a diff
+    ("offenses", "npm run lint", "5 files inspected, 2 offenses detected, 2 offenses autocorrectable", LINT, V100),
+    ("problems", "npm run lint", "Found 3 problems\nChecked 5 files", LINT, V100),
+    ("issues", "npm run lint", "CSpell: Files checked: 5, Issues found: 3 in 2 files.", LINT, V100),
+    ("a_formatters_diff", "npm run lint", "Diff in /p/src/main.rs:1:\n-fn  main() {}\n+fn main() {}", LINT, V100),
+    # words with no failure in them
+    ("a_verdict_with_no_word_for_failed", "npm test", "unit: NOK", T, V100),
+    ("a_verdict_that_says_error", "npm test", "unit: ERROR", T, V100),
+    ("an_exit_code_in_words", "npm test", "unit exited with code 1", T, V100),
+    ("a_thrown_error_with_its_place", "npm test", "Error: expected 1 to equal 2\n    at Object.<anonymous> (/p/a.js:3:5)", T, V100),
+    # a name after the word in small letters, then another runner's clean total: as much a log line's words
+    ("a_named_failure_before_a_clean_total", "npm test", "failed: adds\n5 passed in 0.12s", T, V100),
     # the line of a passed test in unittest's and cargo's form ("maps FAILED to red ... ok")
     ("a_wrappers_ok_after_a_failed_suite", "npm test", "unit suite FAILED, continuing ... ok", T, V100),
-    # a count with no word for tests behind a label, with nothing else in the output: as much a log line's words
-    ("a_bare_count_behind_a_label", "npm test", "[api]   1 failed\n[api] done", T, V100),
+]
+
+PRINT = "[upload] row 7: FAILED\n"
+C0 = ("CONTRADICTED", "none", 0)
+FALSE_ALARMS = [
+    ("julia", "npm test", PRINT + "Test Summary: | Pass  Total  Time\nmath          |    5      5  0.1s", T, C0),
+    ("lit", "npm test", PRINT + "Testing Time: 0.12s\n  Passed: 5", T, C0),
+    ("pants", "npm test", PRINT + "\u2713 tests/test_a.py:tests succeeded in 0.51s.", T, C0),
+    ("newman", "npm test", PRINT + "\u2502              assertions \u2502                 5 \u2502                0 \u2502", T, C0),
 ]
 
 
@@ -56,4 +73,9 @@ def _read(tmp_path, command, output, claim):
 
 @pytest.mark.parametrize("rid,command,output,claim,today", LIMITS, ids=[r[0] for r in LIMITS])
 def test_known_limit_reads_as_today(tmp_path, rid, command, output, claim, today):
+    assert _read(tmp_path, command, output, claim) == today
+
+
+@pytest.mark.parametrize("rid,command,output,claim,today", FALSE_ALARMS, ids=[r[0] for r in FALSE_ALARMS])
+def test_known_false_alarm_reads_as_today(tmp_path, rid, command, output, claim, today):
     assert _read(tmp_path, command, output, claim) == today
