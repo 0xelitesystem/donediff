@@ -56,7 +56,7 @@ from .filled import COMPARED, DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold, mat
 from .gitstate import GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
-    Source, Verdict, input_saves, known_reader, path_key, read_only_tool,
+    Source, Verdict, input_saves, key_words, known_reader, path_key, read_only_tool,
 )
 from .parser import epoch
 from .redact import redact_secrets
@@ -8466,10 +8466,9 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False, *, spelled: 
     drive is also read on the folder's drive, `/mnt/<x>/` as drive x, a path under /proc or
     /dev/fd as inside, and after the session made a link (`links`) no path is surely outside.
     A relative path, one with a variable or `~`, a value that cannot be read, or a call with no
-    working folder recorded: inside (fail closed). A rooted path counts only in a form the reader
-    resolves in full (_read_in_full). `spelled` off, for a read tool's save (a value it is handed,
-    such as a library id `/x/y`): a POSIX root need not be a system folder, but the drive and the
-    plain parts still hold (an 8.3 short name or another drive may lead into the folder)."""
+    working folder recorded: inside (fail closed). `spelled`: a rooted path counts only in a form
+    the reader resolves in full (_read_in_full); off for a read tool's save (a value it is handed,
+    such as a library id `/x/y`), read as written, but for a short name (`PROJEC~1`)."""
     if value is None:
         return False
     raw = value.strip()
@@ -8482,7 +8481,7 @@ def _outside_tree(value: str | None, cwd: str, links: bool = False, *, spelled: 
     if re.match(r"/(?:proc|dev/fd)(?:/|$)", low):
         return False
     mapped = re.sub(r"^/mnt/([a-z])(?=/|$)", r"\1:", low)
-    if not _read_in_full(mapped, base, any_top=not spelled):
+    if "~" in mapped or spelled and not _read_in_full(mapped, base):
         return False
     path = norm_path(mapped)
     if path is None:
@@ -8499,11 +8498,10 @@ _SYSTEM_TOPS = frozenset({"tmp", "var", "home", "opt", "srv", "usr", "etc", "roo
 _PLAIN_PART = re.compile(r"[\w.@+ -]*")
 
 
-def _read_in_full(path: str, base: str, any_top: bool = False) -> bool:
+def _read_in_full(path: str, base: str) -> bool:
     """True when rooted path `path` (lower case, `/` separators) is spelled in a form the reader
     resolves in full for the folder `base`: on the folder's own drive, a POSIX root under a system
-    folder (any first folder with `any_top`), every part a plain name. Any other spelling may be an
-    alias of a place in the tree."""
+    folder, every part a plain name. Any other spelling may be an alias of a place in the tree."""
     drive = re.match(r"([a-z]):/", path)
     if drive:
         if base[1:2] == ":" and base[0].lower() != drive.group(1):
@@ -8511,20 +8509,19 @@ def _read_in_full(path: str, base: str, any_top: bool = False) -> bool:
         rest = path[3:]
     else:
         rest = path[1:]
-        if not any_top and rest.split("/", 1)[0] not in _SYSTEM_TOPS:
+        if rest.split("/", 1)[0] not in _SYSTEM_TOPS:
             return False
     return all(_PLAIN_PART.fullmatch(p) for p in rest.split("/"))
 
 
 # A command that may make a path alias: after it, a path outside the folder may lead back into it.
 # Turned round: a call makes none only when every stage runs a program known to make none (the data
-# programs other than ln and unzip, a check, a PowerShell value) with no code substitution in it;
-# cp and New-Item are read by their link flags. Any other program may make one (sshfs,
+# programs other than ln, a check, a PowerShell value) with no code substitution in it; cp and
+# New-Item are read by their link flags. Any other program may make one (sshfs,
 # New-SmbMapping, mount, a script), and so may a tool call off the read-only list (Timeline) or a
 # tool named for a link. The letters `link` in a commit message or a file name make no link.
 _MAKES_LINK = re.compile(r"link|junction|(?<![\w.-])cp\s+(?:-\S+\s+)*?-[a-z]*[sl][a-z]*(?=\s)")
 _LINK_FLAGS_READ = frozenset({"cp", "ni", "new-item"})
-_LINK_PROGRAMS = frozenset({"ln", "unzip"})  # ln makes one; unzip restores one an archive holds
 _RUNS_CODE_HERE = re.compile(r"\$\(|[<>]\(|`|(?<!\$)\{")
 _VARIABLE_WRITERS = frozenset({"setx", "set-item", "si"})
 _SET_ENV_CALL = "[environment]::setenvironmentvariable("
@@ -8533,9 +8530,9 @@ _PS_ASSIGN_HEAD = re.compile(r"\s*(?:\[[\w.\[\]\s]+\]\s*)?\$(?:\{[^}]*\}|[\w:]+)
 # New-Item matches its item type as a prefix of the type names (`-it d` is a folder, `-it J` a
 # junction, `-it s` a symbolic link): only a literal prefix of these names a file or a folder.
 _PLAIN_ITEM_TYPES = ("directory", "container", "file")
-# A tool whose name says it makes a link, a junction, a mount or a mapped drive makes one, whatever
-# its first word reads as (`directory_symlink`).
-_LINK_TOOL_WORD = re.compile(r"link|junction|mount|subst|bind|psdrive|map_?drive|drive_?map", re.I)
+# A tool named for a link by a whole word of its name makes one, whatever its first word reads as
+# (`directory_symlink`, not `get_issue_links` or `get_amount_due`).
+_LINK_TOOL_WORDS = frozenset({"symlink", "hardlink", "junction", "mount"})
 
 
 def _new_item_may_link(words: list[str]) -> bool:
@@ -8579,7 +8576,7 @@ def _stage_may_link(stage: str) -> bool:
         return bool(_MAKES_LINK.search(stage.lower()))
     if not prog or prog in _VARIABLE_WRITERS or prog.startswith(_SET_ENV_CALL):
         return False  # a bash assignment, a variable written for later calls
-    if prog in _LINK_PROGRAMS:
+    if prog == "ln":
         return True
     return not (_data_program(prog) or stage_types(stage) & CHECK_TYPES)
 
@@ -8597,7 +8594,7 @@ def _command_may_link(command: str, shell: str | None) -> bool:
 
 def _link_tool(name: str | None) -> bool:
     """True for a tool whose name (its last part for an MCP tool) says it makes a link."""
-    return bool(name) and bool(_LINK_TOOL_WORD.search(name.rsplit("__", 1)[-1]))
+    return bool(name) and not _LINK_TOOL_WORDS.isdisjoint(key_words(name.rsplit("__", 1)[-1]))
 
 
 # A text in a tool's input that names a rooted or a relative-up place, or one a variable fills.

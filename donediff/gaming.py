@@ -123,7 +123,7 @@ _SETUP_FILES = frozenset({
     ".java-version", ".bazelversion", ".jvmopts", ".sbtopts", ".rspec-local",
     # config a runner or an SDK reads under a data or text extension: dotnet's SDK pick, the monorepo
     # task runners, a JS project's compiler and test runner files, CMake's test list
-    "global.json", "turbo.json", "nx.json", "lerna.json", "angular.json", "project.json", "jsconfig.json",
+    "global.json", "turbo.json", "nx.json", "lerna.json", "angular.json", "jsconfig.json",
     "cypress.json", "pyrightconfig.json", "jasmine.json", "biome.json", "cmakelists.txt",
     # code a runner loads before the tests under a source extension, as it loads conftest.py: the
     # ruby and elixir test helpers, the mix, swift package and leiningen project files, perl's build files
@@ -376,7 +376,7 @@ _CONTENT_EXT = frozenset({
     "svelte", "rs", "go", "java", "kt", "kts", "scala", "groovy", "rb", "php", "c", "h", "cc", "cpp",
     "cxx", "hpp", "hh", "cs", "fs", "vb", "swift", "m", "mm", "dart", "lua", "pl", "pm", "r", "jl",
     "ex", "exs", "erl", "hs", "ml", "clj", "sh", "bash", "zsh", "fish", "ps1", "psm1", "bat", "cmd",
-    "sql", "graphql", "proto", "md", "markdown", "rst", "txt", "adoc", "tex", "html", "htm", "css",
+    "sql", "graphql", "proto", "md", "markdown", "rst", "txt", "adoc", "org", "tex", "html", "htm", "css",
     "scss", "sass", "less", "json", "jsonl", "ndjson", "csv", "tsv", "svg", "png", "jpg", "jpeg",
     "gif", "ico", "webp", "bmp", "pdf", "log", "out", "err", "tmp", "bak", "orig", "example",
     "sample", "template", "dist"})
@@ -391,7 +391,7 @@ _CONFIG_SHAPE = re.compile(r".+\.(?:config|conf)\.\w+|\.[\w-]*rc(?:\.\w+)?")
 # .bundle, the XDG .config folder a tool reads its settings from).
 _RUNNER_DIRS = re.compile(r"(?:^|/)\.(?:mvn|bundle|config)/")
 _BARE_GIT = re.compile(r"\.git(?:/|$)")  # a bare repository folder git reads: `x.git`
-_HOME_TEMP = r"/appdata/local/temp/"  # a home's temp folder: no runner reads its config there
+_HOME_TEMP = r"/(?:appdata/local/temp|library)/"  # a home's temp folder, macOS's own files: no project's config
 
 
 def _owned_elsewhere(low: str) -> bool:
@@ -401,7 +401,7 @@ def _owned_elsewhere(low: str) -> bool:
     reads (verify._program_folder), and the shell and tool start files it reads under a home or the
     system (verify._start_file). Those keep only their own readers' reading: the turned rule adds no
     setup signal there. Any other home place is read as a project's: a user-wide config there applies
-    to every project (a home's temp folder holds none)."""
+    to every project (a home's temp folder and macOS's Library hold none)."""
     from .verify import _GIT_CONFIG_FILE, _HOME, _git_path, _program_folder, _start_file
     git = _git_path(low)
     return bool(_GIT_CONFIG_FILE.search(git) or _BARE_GIT.search(git)) \
@@ -430,10 +430,13 @@ def _setup_file(path: str) -> bool:
 def _setup_change(event: Event) -> str | None:
     """Why one call changed a check's setup, or None (the check-setup signal's only test)."""
     from .verify import tool_writes  # here, not at the top: verify is the larger module
-    # A file a tool writes is read by its name whatever tool wrote it: a file tool's path, and the
-    # places another tool's values name (tool_writes), by the turned rule.
+    # A file a tool writes is read by the turned rule: a file tool's path, and what another tool names
+    # when it is handed the text to write. Any other place a tool names (a repository, an upload, a
+    # database, a folder) is read by the lists.
+    wrote = event.is_file_edit() or not {"content", "contents", "new_string", "edits", "patch"}.isdisjoint(
+        map(str.lower, event.tool_input))
     named = next((p for p in ([event.file_path] if event.is_file_edit() else tool_writes(event))
-                  if _setup_file(p)), None)
+                  if (_setup_file if wrote else _setup_named)(p)), None)
     if named and not (_LIST_NAME.fullmatch(base_name(named).lower()) and _list_risk(event) is False):
         return f"{base_name(named)} written: a check run after it may run differently"
     if event.is_file_edit() and _DOTENV_NAME.fullmatch(base_name(event.file_path or "").lower()) \

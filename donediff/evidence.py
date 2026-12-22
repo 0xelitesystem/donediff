@@ -2896,7 +2896,7 @@ def _searched_name(words: list[str]) -> str:
 _SAFE_VARS = frozenset({
     "ci", "debug", "verbose", "tz", "lang", "language", "term", "columns", "lines",
     "no_color", "force_color", "clicolor", "clicolor_force", "log_level", "loglevel",
-    "node_env", "rails_env", "rack_env", "app_env",
+    "node_env", "rails_env", "rack_env", "app_env", "mix_env",
     "pythonunbuffered", "pythondontwritebytecode", "pythonhashseed", "pythonioencoding",
     "pythonutf8", "pythonfaulthandler", "pythondevmode", "pythontracemalloc",
     "rust_backtrace", "rust_log", "cargo_term_color", "cargo_incremental",
@@ -2977,7 +2977,7 @@ _TOOL_VARS_INERT = frozenset({"ruff_output_format", "mypy_force_color", "mypy_fo
 # Settings known not to change what a check runs or reports, kept clean: cgo on or off, the module
 # paths go fetches without its proxy, the test thread count. Their attack siblings stay read (GOFLAGS,
 # GOPROXY, GOTOOLCHAIN, RUSTFLAGS). Go's module mode, bundler's path, rustup's toolchain, maven's and
-# gradle's memory options and mix's environment are clean by their value only (_plain_value).
+# gradle's memory options are clean by their value only (_plain_value).
 # ssh-agent's socket and pid name the agent a login uses; no check reads them.
 # npm's legacy-peer-deps changes only which peer packages an install brings, not what a check runs;
 # it keeps the setup signal (gaming._PM_VARIABLE). Its attack siblings stay loaders (node-options,
@@ -3174,11 +3174,10 @@ _PLAIN_BUNDLE_PATHS = frozenset({"vendor/bundle", "./vendor/bundle"})
 
 # A name known inert is inert only for its inert values: go's module mode on or auto (off finds
 # imports in GOPATH), a JVM's memory sizes for maven or gradle (any other option may set a property
-# or load an agent), mix's own test environment, PAGER as a plain pager.
+# or load an agent), PAGER as a plain pager.
 _PLAIN_VALUES = {
     "go111module": re.compile(r"(?:on|auto)?", re.IGNORECASE),
     "maven_opts": re.compile(r"-X(?:mx|ms|ss)\d+[kmg]?(?:\s+-X(?:mx|ms|ss)\d+[kmg]?)*", re.IGNORECASE),
-    "mix_env": re.compile(r"test"),
     "pager": _PLAIN_PAGER,
 }
 _PLAIN_VALUES["gradle_opts"] = _PLAIN_VALUES["maven_opts"]
@@ -3582,9 +3581,10 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
             if not head or (head.startswith("$") and shell != "bash") or not fed[j] and (
                     head in _PS_SAFE or head in _PS_ENV_READERS or _PS_GET.fullmatch(head)):
                 continue
-            # Every env path of a word: `env:A,env:B` is a list, and the command sets each.
+            # Every env path of a word, where the command writes items: `env:A,env:B` is a list, and
+            # it sets each. Any other command's word may be a text that names them: the first is read.
             paths = [(i, m) for i, t in enumerate(texts[1:], 1)
-                     for m in _PS_ENV_PATH.finditer(" " + t)]
+                     for m in [*_PS_ENV_PATH.finditer(" " + t)][:None if head in _ENV_ITEM_WRITERS else 1]]
             if not paths:
                 continue
             low = [t.lower() for t in texts]
@@ -3700,7 +3700,6 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
     def exported(name: str) -> bool:
         return allexport or name in seen or _KNOWN_EXPORT + name in seen
 
-    refs: dict[str, str] = {}  # the namerefs this call declares, each with the name it stands for
     for st in split_statements(command, shell):
         for stage in st.stages:
             if not stage:
@@ -3763,8 +3762,9 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
             elif head == "set" and (any(re.fullmatch(r"\+[A-Za-z]*a[A-Za-z]*", w or "") for w in plain)
                                     or "allexport" in plain and "+o" in plain):
                 allexport = False  # `set +a`: a later bare assignment in this call exports nothing
-            elif head in ("read", "mapfile", "readarray") or head == "printf" and "-v" in plain:
-                # Each name these assign (`read A`, `read -a A`, `printf -v A`) keeps its export.
+            elif head in ("read", "mapfile", "readarray") \
+                    or head == "printf" and ((plain or [""])[0] or "")[:2] == "-v":
+                # Each name these assign (`read A`, `read -a A`, `printf -v A`, `-vA`) keeps its export.
                 found += [(n, None) for n in _assigned_by(head, plain) if exported(n)]
             elif head in _EXPORTERS:
                 rest = _whole_substitutions(rest)  # `A=$(grep x f | cut -f2)` is one word
@@ -3776,12 +3776,6 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
                         match = _NAME_VALUE.fullmatch(text) if text is not None else None
                         if match and not w.startswith(("-", "+")) and exported(match.group(1).lower()):
                             found.append((match.group(1).lower(), match.group(2)))
-                    if "n" in flags:
-                        # `declare -n A=NAME`: a write of A writes NAME, and an export of A exports it
-                        refs.update((m.group(1).lower(), m.group(2).lower())
-                                    for m in map(_NAME_VALUE.fullmatch, filter(None, plain))
-                                    if m and _NAME_ONLY.fullmatch(m.group(2) or ""))
-                        found += [(target, None) for target in refs.values() if exported(target)]
                 if head == "export" or "x" in flags:
                     for w, text in zip(rest, plain):
                         if w.startswith(("-", "+")):
@@ -3790,8 +3784,6 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
                         plain_name = _ASSIGNMENT_WORD.match(w)  # `A=$HOME/x`: the value unread
                         if match:
                             found.append((match.group(1).lower(), match.group(2)))
-                            if match.group(1).lower() in refs:
-                                found.append((refs[match.group(1).lower()], None))
                         elif plain_name:
                             found.append((w[:plain_name.end()].rstrip("+=").lower(), None))
                         else:
@@ -3818,9 +3810,8 @@ def _unread_binds(command: str, found: list[tuple[str, str | None]],
     """A watched setting (one given a plain value, _plain_value, in this call or an earlier one)
     reads clean only when the reader can work out its final value. The writes it parses in full are
     in `found`; a plain read ($NAME, ${NAME}) sets nothing. Each other place the call names it may
-    bind it (a for variable, a `:=` default, getopts, unset, any form not parsed), a name glued to a
-    short flag (`printf -vNAME`) among them, so when the call names it more often than those account
-    for, it reads as set to a value that cannot be read."""
+    bind it (a for variable, a `:=` default, getopts, unset, any form not parsed), so when the call
+    names it more often than those account for, it reads as set to a value that cannot be read."""
     counts: dict[str, int] = {}
     watched = {n[len(_KNOWN_EXPORT):] for n in before if n.startswith(_KNOWN_EXPORT)}
     for name, value in found:
@@ -3834,8 +3825,7 @@ def _unread_binds(command: str, found: list[tuple[str, str | None]],
     assigned = {m.start(1) for m in _PS_ENV_ASSIGN.finditer(command)} if watched else set()
     for name in sorted(n for n in watched if _NAME_ONLY.fullmatch(n)):
         places = 0
-        for m in re.finditer(r"(?:(?<![\w.-])|(?<![\w-])-[a-z]{1,8}?)" + re.escape(name) + r"(?![\w-])",
-                             command, re.IGNORECASE):
+        for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", command, re.IGNORECASE):
             start = command[max(0, m.start() - 6):m.start()]
             braced = start.endswith("{") or start.lower().endswith("{env:")
             read = m.start() not in assigned and _PLAIN_READ_BEFORE.search(start) \
@@ -3873,9 +3863,9 @@ _READ_VALUE_FLAGS = (frozenset({"-d", "-n", "-O", "-s", "-u", "-C", "-c"}),
 def _assigned_by(head: str, plain: list[str | None]) -> list[str]:
     """The names (lower case) `read`, `mapfile` / `readarray` or `printf -v` assign."""
     words = [w or "" for w in plain]
-    if head == "printf":
-        j = words.index("-v")
-        return [words[j + 1].lower()] if j + 1 < len(words) and _NAME_ONLY.fullmatch(words[j + 1]) else []
+    if head == "printf":  # `-v NAME` or `-vNAME`, its first words
+        name = words[0][2:] or "".join(words[1:2])
+        return [name.lower()] if _NAME_ONLY.fullmatch(name) else []
     names, j = [], 0
     while j < len(words):
         w = words[j]

@@ -35,7 +35,7 @@ _LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345
 _CHARS = {"bash": _LETTERS | {","}, "powershell": _LETTERS | {"\\"}}
 _ENV_NAMES = frozenset({"CI", "NODE_ENV", "FORCE_COLOR", "NO_COLOR", "TERM", "TZ", "LANG", "LC_ALL",
                         "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED", "PYTHONHASHSEED",
-                        "RUST_BACKTRACE"})
+                        "RUST_BACKTRACE", "MIX_ENV"})
 _PS_ENV = re.compile(r"\s*\$env:([A-Za-z_]+)\s*=\s*('[A-Za-z0-9_./:=-]*'|\"[A-Za-z0-9_./:=-]*\"|"
                      r"[A-Za-z0-9_./:=-]+)\s*;", re.IGNORECASE)
 _TIMEOUT = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
