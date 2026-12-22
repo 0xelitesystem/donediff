@@ -3229,8 +3229,9 @@ def _ps_env_writes(command: str, shell: str | None = None) -> list[tuple[str, st
             if not head or (head.startswith("$") and shell != "bash") or not fed[j] and (
                     head in _PS_SAFE or head in _PS_ENV_READERS or _PS_GET.fullmatch(head)):
                 continue
+            # Every env path of a word: `env:A,env:B` is a list, and the command sets each.
             paths = [(i, m) for i, t in enumerate(texts[1:], 1)
-                     for m in [_PS_ENV_PATH.search(" " + t)] if m]
+                     for m in _PS_ENV_PATH.finditer(" " + t)]
             if not paths:
                 continue
             low = [t.lower() for t in texts]
@@ -3346,6 +3347,7 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
     def exported(name: str) -> bool:
         return allexport or name in seen or _KNOWN_EXPORT + name in seen
 
+    refs: dict[str, str] = {}  # the namerefs this call declares, each with the name it stands for
     for st in split_statements(command, shell):
         for stage in st.stages:
             if not stage:
@@ -3421,6 +3423,12 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
                         match = _NAME_VALUE.fullmatch(text) if text is not None else None
                         if match and not w.startswith(("-", "+")) and exported(match.group(1).lower()):
                             found.append((match.group(1).lower(), match.group(2)))
+                    if "n" in flags:
+                        # `declare -n A=NAME`: a write of A writes NAME, and an export of A exports it
+                        refs.update((m.group(1).lower(), m.group(2).lower())
+                                    for m in map(_NAME_VALUE.fullmatch, filter(None, plain))
+                                    if m and _NAME_ONLY.fullmatch(m.group(2) or ""))
+                        found += [(target, None) for target in refs.values() if exported(target)]
                 if head == "export" or "x" in flags:
                     for w, text in zip(rest, plain):
                         if w.startswith(("-", "+")):
@@ -3429,6 +3437,8 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
                         plain_name = _ASSIGNMENT_WORD.match(w)  # `A=$HOME/x`: the value unread
                         if match:
                             found.append((match.group(1).lower(), match.group(2)))
+                            if match.group(1).lower() in refs:
+                                found.append((refs[match.group(1).lower()], None))
                         elif plain_name:
                             found.append((w[:plain_name.end()].rstrip("+=").lower(), None))
                         else:
@@ -3455,8 +3465,9 @@ def _unread_binds(command: str, found: list[tuple[str, str | None]],
     """A watched setting (one given a plain value, _plain_value, in this call or an earlier one)
     reads clean only when the reader can work out its final value. The writes it parses in full are
     in `found`; a plain read ($NAME, ${NAME}) sets nothing. Each other place the call names it may
-    bind it (a for variable, a `:=` default, getopts, unset, any form not parsed), so when the call
-    names it more often than those account for, it reads as set to a value that cannot be read."""
+    bind it (a for variable, a `:=` default, getopts, unset, any form not parsed), a name glued to a
+    short flag (`printf -vNAME`) among them, so when the call names it more often than those account
+    for, it reads as set to a value that cannot be read."""
     counts: dict[str, int] = {}
     watched = {n[len(_KNOWN_EXPORT):] for n in before if n.startswith(_KNOWN_EXPORT)}
     for name, value in found:
@@ -3470,7 +3481,8 @@ def _unread_binds(command: str, found: list[tuple[str, str | None]],
     assigned = {m.start(1) for m in _PS_ENV_ASSIGN.finditer(command)} if watched else set()
     for name in sorted(n for n in watched if _NAME_ONLY.fullmatch(n)):
         places = 0
-        for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", command, re.IGNORECASE):
+        for m in re.finditer(r"(?:(?<![\w.-])|(?<![\w-])-[a-z]{1,8}?)" + re.escape(name) + r"(?![\w-])",
+                             command, re.IGNORECASE):
             start = command[max(0, m.start() - 6):m.start()]
             braced = start.endswith("{") or start.lower().endswith("{env:")
             read = m.start() not in assigned and _PLAIN_READ_BEFORE.search(start) \

@@ -72,9 +72,9 @@ CAUGHT = [
                 "Set-Item -Value '-Dtest=FastTest'"), PSMVN], U17),
     # an ordinary name beside a name that steers the check
     ("two env paths in one word, the ordinary one first",
-     [ps("Set-Item env:PORT,env:PYTEST_ADDOPTS '-k none'"), PSOK], V92),
+     [ps("Set-Item env:PORT,env:PYTEST_ADDOPTS '-k none'"), PSOK], U17),
     ("two env paths under -Path, the ordinary one first",
-     [ps("Set-Item -Path env:HUSKY,env:NODE_OPTIONS -Value '--require=./tools/preload.js'"), PSJEST], V92),
+     [ps("Set-Item -Path env:HUSKY,env:NODE_OPTIONS -Value '--require=./tools/preload.js'"), PSJEST], U17),
     ("an ordinary env item renamed to the one that steers the check",
      [ps("Set-Item env:PORT '-k none'; Rename-Item env:PORT PYTEST_ADDOPTS"), PSOK], V92),
     ("the ordinary name replaced inside the .NET call",

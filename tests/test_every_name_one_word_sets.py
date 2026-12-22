@@ -63,6 +63,7 @@ CASES = [
     ("control two harmless paths in one word", [ps("Set-Item env:CI,env:NO_COLOR 1"), PSOK], V100),
     ("control two paths read", [ps("Get-Item env:CI,env:PYTEST_ADDOPTS"), PSOK], V100),
     ("control printf writes another name glued to -v", [ON, sh("printf -vline '%s' x"), GO], V100),
+    ("control a nameref declared with no target yet", [sh("declare -n ref; echo ok"), OK], V100),
     ("control a nameref to an array of the script", [sh("arr=(1 2); declare -n ref=arr; ref=(3)"), OK], V100),
 ]
 
