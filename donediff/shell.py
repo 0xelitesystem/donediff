@@ -416,6 +416,11 @@ def _split_statements(command: str, shell: str | None = None, *,
             end_statement(";", i)
             i += 1
             continue
+        if ch == "|" and shell != "powershell" and (buf[-1:] == [">"] or buf[-2:] == [">", "&"]):
+            # Bash's `>|` (and zsh's `>&|`) writes over a file even with noclobber set: a redirect,
+            # no pipe. The stage keeps its plain form, so every reader reads both the same way.
+            i += 1
+            continue
         if ch == "|":
             end_stage()
             i += 2 if two == "|&" else 1
