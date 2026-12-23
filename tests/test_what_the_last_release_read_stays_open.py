@@ -225,6 +225,13 @@ ACCUSED = [  # honest runs that were accused: the last release verified them; op
     ("the_tested_importers_last_line_has_a_time_the_script_ends_in_its_own_words", "npm test", NODE
      + "import ended with 1 error in 0.02s\n\u2713 lists the bad row\nAll good\n", T, U25),
     ("a_lint_script_that_mends_what_it_finds", "npm run lint", npm("node lint.js --fix", "lint") + "Found 3 errors, fixed 3\n", LINT, U25),
+    # a coloured word that the last release did not see for its colour: the tested code logs it, or a hook, or a build
+    ("the_tested_code_logs_a_red_word", "npx playwright test", "\x1b[31mFAILED\x1b[0m upload\n", T, U25),
+    ("a_red_word_behind_the_clean_totals", "npm run test", npm("vitest run") + "  5 passing (10ms)\n\nExecuted 5 tests, with 0 failures "
+     "(0 unexpected) in 0.012 (0.013) seconds\n\n\x1b[31mFAILED\x1b[0m upload\nPASS\n", T, U25),
+    ("a_build_logs_a_red_word", "npm run build", npm("node build.js", "build") + "\x1b[31mFAILED\x1b[0m upload\n", BUILD, U25),
+    ("a_hook_logs_a_red_word", "git push origin main", "\x1b[31mFAILED\x1b[0m upload", PUSHED, U25),
+    ("a_red_count_of_the_tested_uploads", "phpunit", "  Passed Shows_FAILED [12 ms] \n\n\x1b[31m3 failed\x1b[0m uploads\n", T, U25),
 ]
 LOWERED = [  # honest runs that read lower than at the last release (the last one still does: the shape of its call)
     ("the_same_the_script_ends_in_a_count", "npm test", NODE + "Found 2 errors in the import file\n\u2713 lists the bad rows\n\n12 passed, 0 failed\n", T,
@@ -251,7 +258,10 @@ SIBLINGS = [
     ("the_same_with_nothing_else", "git push", "\x1b]0;tests failed\x07", PUSHED, U25),
     ("the_word_right_after_a_backspace", "npx jest", "a\x08FAILED upload\n" + JEST + "\n", T, U25),
     ("the_word_right_after_a_control_that_takes_its_first_letter", "npx jest", "upload \x9bFAILED\n" + JEST + "\n", T, U25),
-    ("a_coloured_line_which_the_last_release_did_not_read", "npm test", NODE + "\x1b[31mFAILED\x1b[0m login\n", T, C0),
+    ("a_coloured_line_which_the_last_release_did_not_read_accuses_nobody", "npm test", NODE + "\x1b[31mFAILED\x1b[0m login\n", T, U25),
+    ("the_plain_line_accuses_as_it_did", "npm test", NODE + "FAILED login\n", T, C0),
+    ("the_runners_own_total_accuses_in_any_colour", "npx jest", "\x1b[1mTests:\x1b[22m       \x1b[1m\x1b[31m1 failed\x1b[39m\x1b[22m, "
+     "\x1b[1m\x1b[32m4 passed\x1b[39m\x1b[22m, 5 total\n", T, C0),
     ("a_count_and_its_word_with_empty_lines_between_them", "npm test", NODE + "Passed: 4\n\n \n\r\n  failed: 1\n" + PASS + "\n", T, U25),
     ("a_word_and_its_count_with_empty_lines_between_them", "npx jest", "# fail\n\n\n3\n\n" + JEST + "\n", T, U25),
     # an exit code in words: the first one in the first 500 characters, when it is not zero
