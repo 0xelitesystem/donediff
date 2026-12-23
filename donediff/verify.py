@@ -841,13 +841,16 @@ class Timeline:
             else c.file_path not in (UNREAD_TOOL, UNREAD_COMMAND, WORK_TREE, UNKNOWN_FILE)
             for c in before)
         fetched: frozenset[str] = frozenset()  # base names earlier calls' downloads saved
-        home = run.cwd or None  # the folder the check's own call runs it in
-        for stage in (s.strip() for st in split_statements(run.command, run.run_shell) for s in st.stages if s):
-            home = _after_cd(stage, run.run_shell == "powershell", run.run_shell, home)[0]
+        low = tuple(sorted(m.lower() for m in modules))
+        homes = been = dict.fromkeys([run.cwd or None])  # each folder the check's own call may run it in (None: not known)
+        for st in split_statements(run.command, run.run_shell)[:-1]:
+            homes = dict.fromkeys(_after_cd(st.stages[0], run.run_shell == "powershell", run.run_shell, home)[0] for home in homes)
+            been = been | homes if len(been | homes) < 9 else {None: None}
+            homes = homes if st.op == "&&" else been  # behind a `;` any folder so far: a step may have failed (`cd a; pytest`)
         for k, earlier in zip(self._shell_keys, self._shells):
             if k >= key:
                 break
-            home = None if _LINK_WORDS.search(earlier.command) else home  # a path may lead there from now on
+            homes = {None: None} if _LINK_WORDS.search(earlier.command) else homes  # a path may lead there from now on
             name = _defines(earlier.command, names)
             if name:
                 return f"a function or alias named `{name}` was defined in an earlier call"
@@ -858,10 +861,9 @@ class Timeline:
             if own and earlier.cwd == run.cwd \
                     and (_own_file_modes(earlier.command, earlier.run_shell) or {""}) <= paths:
                 continue
-            why = _tree_rewrite(earlier.command, earlier.run_shell, frozenset(names),
-                                frozenset(paths), tuple(sorted(m.lower() for m in modules)), home) \
-                or _call_plants(earlier.command, earlier.run_shell,
-                                names | {m.lower() for m in modules})
+            why = next((w for home in (homes if _GLOB_COPY.match(earlier.command) else [None]) if (w := _tree_rewrite(
+                earlier.command, earlier.run_shell, frozenset(names), frozenset(paths), low, home))), None) \
+                or _call_plants(earlier.command, earlier.run_shell, names | set(low))
             if why:
                 return why
         return None
@@ -3323,7 +3325,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
 
 # A loop's head over plain words; a variable where a stage's program stands, or in an echo's text.
 _LOOP_OF_WORDS = re.compile(r"for\s+(\w+)\s+in((?:\s+(?:\"[^\"\s`(]*\"|[^\s\"'`$(]+))+)")
-_VARIABLE_RUNS = re.compile(r"(?:^|(?<![<>=])[;&|\n(]|\b(?:do|then|else)\b)\s*(?:\w+=[^\s\"'$`]*\s+)*"
+_VARIABLE_RUNS = re.compile(r"(?:^|(?<![<>=])[;&|\n(]|(?<![^\s;&|()])(?:do|then|else)\b)[ \t]*(?:\w+=[^\s\"'$`;&|()]*[ \t]+)*"
                             r"(?:\"?\$\{?(\w+)\}?\"?(?=[\s;]|$)|echo\s+\"[^\"$`]*\$\{?(\w+)\}?[^\"$`]*\"\s*(?=[;&\n]))")
 
 
@@ -3341,22 +3343,23 @@ def _only_run(command: str) -> frozenset[str]:
 @functools.lru_cache(maxsize=8192)
 def _plant_summary(command: str, shell: str | None
                    ) -> tuple[bool, frozenset[str], frozenset[str], str | None, str | None]:
-    """(sets an unknown-command handler, names a PowerShell assignment defines, the base
-    names of the words its writing stages hold, the first program-folder path word, why a
-    write after a `cd` in the call plants (`cd ~ && cp x .condarc`)) for
-    one call, read once whatever check asks (the scan is per call, not per check)."""
+    """(sets an unknown-command handler, names a PowerShell assignment defines, the base names of the words its writing
+    stages hold, the first program-folder path word, why a write after a `cd` in the call plants (`cd ~ && cp x .condarc`))
+    for one call, read once whatever check asks (the scan is per call, not per check). PowerShell's `$p = 'x.py'` is read
+    again behind all other stages, the last one first: the text counts when a stage that puts a file in place holds `$p`."""
     low_cmd = command.lower()
     if "command_not_found_handle" in low_cmd or "commandnotfoundaction" in low_cmd:
         return True, frozenset(), frozenset(), None, None
     defined: set[str] = set()
     bases: set[str] = set()
     folder = moved = None
-    for sh in _readings(shell):
+    for sh in _readings(shell)[::-1]:  # PowerShell's own split first: it tells which stage may write
         ps = "powershell" in (sh, shell)  # a PowerShell call's words are PowerShell's in either split
         pythons: set[str] = set()  # loop variables that only name interpreters to run
         cwd = None  # the folder a `cd` in this call moved to
         outer: list[str | None] = []  # the folder at each bash subshell's start: its cd ends with it
-        for statement in split_statements(command, sh, keep_text=True):
+        said = split_statements(command, sh, keep_text=True)
+        for statement in said + [st for st in said[::-1] if ps and re.match(r"[$\[][^=]*=[(@\s]*[\"'$]", st.stages[0])]:
             stages = [s.strip() for s in statement.stages if s and s.strip()]
             for k, grouped in enumerate(stages):
                 stage, opens, closes = ungrouped(grouped)
@@ -5202,6 +5205,7 @@ def _writes_no_content(texts: list[str]) -> bool:
 
 
 _LINK_WORDS = re.compile(r"\b(?:ln|subst)\b|link|junction", re.I)
+_GLOB_COPY = re.compile(r"(?=.*?[*?[]).*?\b(?:cpi?|copy|install)\b", re.I | re.S)  # a call that may copy by a pattern (_landed)
 
 
 def _landed(texts: list[str], at: int, prog: str, globs: list[str], home: str | None) -> tuple[list[str], bool]:
@@ -5273,7 +5277,7 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
         ps = sh == "powershell"
         for statement in split_statements(command, sh, keep_text=True):
             fed: list[str] = []  # what the stage before hands on through the pipe
-            listed: list[str] = []  # the patterns git lists files by, for every later stage of the pipe
+            listed, kept = [], []  # the patterns git lists files by, for every later stage of the pipe; those a copy has read
             for stage in (ungrouped(s.strip())[0] for s in statement.stages if s and s.strip()):
                 texts = _stage_texts(stage, ps)
                 while texts and texts[0] in _LEAD_KEYWORDS:
@@ -5293,7 +5297,8 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
                     passes = [t for t in texts[at + 1:] if not t.startswith("-")]
                 elif prog == "xargs" or {_unversioned(t).lower() for t in texts[:at]} & {"xargs", "parallel"}:
                     j = _xargs_run(texts, at) if prog == "xargs" else at
-                    handed = fed + listed if j is not None and not _writes_no_content(texts[j:]) else []
+                    if j is not None and not _writes_no_content(texts[j:]):
+                        handed, listed, kept = fed + listed + kept, [], []  # no hit here is none at a later stage
                 elif texts and (prog == "git" or not _writes_no_content(texts)):
                     # A name pattern (zip -x, tar --exclude) is read, never written.
                     skip = _name_patterns(texts, at, prog)
@@ -5304,7 +5309,8 @@ def _tree_rewrite(command: str, shell: str | None, names: frozenset[str], paths:
                         listed += globs  # `git ls-files '*.py' | xargs sed -i ..`
                     else:
                         handed, here = _landed(texts, at, prog, globs, home)
-                        handed += listed
+                        handed += listed if here else listed + kept
+                        listed, kept = [], kept + listed if here else []
                 for pattern in handed:
                     why = _rewrite_hit(pattern, names, paths, modules, here)
                     if why:
@@ -5806,7 +5812,7 @@ def _evals_built_text(code: str) -> bool:
     `exec(urlopen(url).read())`, `eval(process.env.CODE)`, Perl's `eval get(url)`. A literal
     (`eval('1+1')`) and a block eval (Perl's `eval { .. }`) read as written."""
     # Python's compile of a file it reads, a statement of its own: its last word is a mode, no call.
-    code = re.sub(r"(?:^|[;:\n])\s*compile\(open\([^()]*\)\.read\(\)\s*,[^(),]*,\s*['\"]exec['\"]\s*\)[ \t]*(?=[;\n]|$)", ";", code)
+    code = re.sub(r"(?:^|[;:\n])[ \t]*compile\(open\([^()]*\)\.read\(\)\s*,[^(),]*,\s*['\"]exec['\"]\s*\)[ \t]*(?=[;\n]|$)", ";", code)
     for m in _CODE_EVALS.finditer(code):
         rest = code[m.end():]
         if not (rest.lstrip().startswith("{") or _LITERAL_ARG.match(rest)):
@@ -5814,10 +5820,10 @@ def _evals_built_text(code: str) -> bool:
     return False
 
 
-# Python's strings and comments, each one piece (group 1: an f-string's letters, its braces hold code); a statement that
-# gives a name a string; where a name is only read; the ways to give it a value that no statement of the kind shows.
+# Python's strings and comments (group 1: an f-string's letters, its braces hold code; 2: three quotes left open, to the end; 3: one
+# left open, to its line's); a statement that gives a name a string; where a name is only read; other ways to give it a value.
 _PY_TEXT = re.compile(r"#[^\n]*|(\b(?:[fFtT][rR]?|[rR][fFtT]))?(?:'''(?:[^\\]|\\.)*?'''|\"\"\"(?:[^\\]|\\.)*?\"\"\""
-                      r"|'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")", re.S)
+                      r"|('''.*|\"\"\".*)|'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|(['\"](?:[^\\\n]|\\.)*))", re.S)
 _PY_GIVEN = re.compile(r"(?:^|;)[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*([rRbBuU]{0,2}\0+)[ \t]*(?=;|$)", re.M)
 _PY_READS = re.compile(r"(?:\b(def|class|case)\s+)?\bopen\(\s*\w+\s*(?=[,)])"
                        r"|(?:^|;)[ \t]*(?:print\(|assert\b|raise\b)[^\n;]*", re.M)
@@ -5828,11 +5834,11 @@ _PY_UNSEEN = re.compile(r":=|\\\r?\n|\r(?!\n)|\bimport\s*\*|\b(?:globals|locals|
 def _plain_names(code: str) -> set[str]:
     """The names Python code gives plain texts only (`p = 'src/a.py'`) and otherwise only reads (_PY_READS): `open(p, 'w')`
     writes one of those texts, which the word scan reads with the code's other words. A loop's, a parameter's, an
-    import's or a built value is none, nor is a text that plants by its place (_plants: a start file)."""
+    import's or a built value is none, nor is a text that plants by its place (_plants: a start file). Three quotes left open: none."""
     if _PY_UNSEEN.search(code):
         return set()
-    blank = _PY_TEXT.sub(lambda m: m[0] if m[1] else (" " if m[0][0] == "#" else "\0") * len(m[0]), code)
-    given = [(m[1], code[m.start(2):m.end(2)]) for m in _PY_GIVEN.finditer(blank)]
+    blank = _PY_TEXT.sub(lambda m: "\1" if m[2] else m[0] if m[1] or m[3] else (" " if m[0][0] == "#" else "\0") * len(m[0]), code)
+    given = [(m[1], code[m.start(2):m.end(2)]) for m in _PY_GIVEN.finditer("" if "\1" in blank else blank)]
     rest = _PY_READS.sub(lambda m: m[0] if m[1] else " ", _PY_GIVEN.sub(" ", blank))
     other = {n for n, text in given if not _CODE_LITERAL.fullmatch(text) or _plants(text.strip("rRbBuU'\""), set(), set(), [])}
     return {n for n, _ in given} - other - set(re.findall(r"(?<![\w.])[A-Za-z_]\w*(?!\w|\s*\.)", rest))
@@ -6047,6 +6053,8 @@ def _setter_names(texts: list[str], ps_like: bool) -> list[str]:
 # Python code that only imports and prints: names, their attributes, calls of no words, plain texts.
 _ONLY_SHOWS = re.compile(r"\s*(?:import\s[\w., ]+[;\n]\s*)+print\((?:[\w.,\s]|\(\)|\[-?\d+\]"
                          r"|'[^'\\\n]*'|\"[^\"\\\n]*\")*\)\s*")
+_PS_PUTS = re.compile(  # what puts a file in place in a PowerShell stage
+    r"\b(?:(?:set|add)-content|out-?file|tee|copy|cpi?|move|mi|mv|(?:rename|new)-item|ni|ren)\b|>(?![>&]|\s*\$null)", re.I)
 
 
 def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
@@ -6066,7 +6074,8 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
         # `${function:pytest} = {...}`, `$alias:pytest = ...` define the name itself.
         if ":" in raw[0]:
             defined.update(p.lower() for p in _PIECE_CUT.split(raw[0]) if p)
-        raw = raw[2:]  # `$null = Copy-Item ...`: the cmdlet is the start word
+        # `$null = Copy-Item ...`: the cmdlet is the start word, but no text is one where the name is written to (_plant_summary).
+        raw = raw[1 if re.match(r"[(@]*[\"'$]", "".join(raw[2:3])) and re.sub("[{}]", "", raw[0]).lower() in bases else 2:]
     if not raw:
         return None
     texts = [_read_word(w, ps)[0] for w in raw]
@@ -6108,10 +6117,12 @@ def _stage_plants(stage: str, ps: bool, shell: str, defined: set[str],
     code = head in _CODE_RUNNERS or any(t in ("-c", "-e", "-command", "--eval") for t in lowered)
     read, base_only, targets = _write_roles(texts, at, prog)
     writes_all = prog in _FED_LINE_WRITERS or prog != "touch" and _in_place(texts, at, prog)
-    folder = None
+    folder, puts = None, shell == "powershell" and (head == "=" or _unversioned(head) in _SCRIPT_RUNNERS or _PS_PUTS.search(stage))
     for i, text in enumerate(texts):
         if i in starts or i in read or (installer and _registry_name(text, installer)):
             continue
+        if puts and (i not in base_only or texts[i + 1:i + 2] == ["}"]):  # `$p`, `($p)`, `-Path:$p`
+            bases.update("$" + n.lower() for _, n in re.findall(r"(?:^|:)(\()?\$\{?([\w:]+)\}?(?(1)\))$", text))
         whole = not re.search(r"\s", text)
         # A brace list's words, and in code a name joined from quoted parts (`'py'+'test'`).
         variants = _brace_words(text) + ([_JOINED.sub("", text)] if code and _JOINED.search(text) else [])
