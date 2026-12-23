@@ -63,7 +63,7 @@ SHAPES = [
     ("patterns git lists, as many copies behind them", 100, lambda n: [sh(listed(n) + f" | {COPY}" * n), APP]),
     ("steps that may have failed, a copy before them", 240, lambda n: [
         sh("cp src/*.txt /srv/keep/"), sh("cd a; " * n + "python -m pytest -q", PASS)]),
-    ("a long text given to a name, as many copies onto it", 500, lambda n: [
+    ("a long text given to a name, as many copies onto it", 2000, lambda n: [
         ps("$p = 'C:\\" + "a\\" * n + "b.txt'; " + "Copy-Item x $p; " * n), MOK]),
     ("many names given a text and copied onto", 150, lambda n: [
         ps("".join(f"$p{i} = 'a{i}.txt'; Copy-Item x $p{i}; " for i in range(n))), MOK]),

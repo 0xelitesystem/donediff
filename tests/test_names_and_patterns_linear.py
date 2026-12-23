@@ -40,8 +40,9 @@ SHAPES = [
     ("a value of many control folders and a name", 3000, lambda n: sh("h=" + ".git/" * n + "$x")),
     ("a value of many control folders in quotes", 3000, lambda n: sh('h="' + ".git/a " * n + '$x"')),
     ("a star, a bracket and a long word", 12000, lambda n: sh("grep -E 'a*(" + "d" * n + "' a.txt")),
-    ("open brackets", 3000, lambda n: sh("cp tools/x ." + "[" * n)),
-    ("open brackets before a class by name", 3000, lambda n: sh("cp tools/x ." + "[" * n + "[:a:]")),
+    # past the processor's cache: between 3,000 and 24,000 brackets twice the input takes up to 2.5 times as long, above that 2.0
+    ("open brackets", 48000, lambda n: sh("cp tools/x ." + "[" * n)),
+    ("open brackets before a class by name", 48000, lambda n: sh("cp tools/x ." + "[" * n + "[:a:]")),
     ("many uses of one long value", 3000, lambda n: sh("a=" + "b/" * 140 + "; ls " + "$a " * n)),
     ("many tests that never close", 3000, lambda n: sh("cp tools/x " + "[[ a " * n)),
     ("many names given and stepped into", 500,
