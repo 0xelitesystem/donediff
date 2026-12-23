@@ -609,11 +609,13 @@ def _lines(text: str) -> list[str]:
     return _LINE_END.split(_TERMINAL_CONTROL.sub("", _OTHER_BLANK.sub(" ", text)))
 
 
-def _net(output: str, lines: list[str]) -> dict[int, re.Match[str]]:
+def _net(output: str, lines: list[str]) -> tuple[dict[int, re.Match[str]], set[int]]:
     """Per line number, the words that the last release read as a failure (see "the net"): in the text as the log holds
-    it, where that release looked, and in the text as it is shown, with no colours in it."""
-    found, raw = {}, _LINE_END.split(output)
-    for text in (lines, raw) if raw != lines else (lines,):
+    it, where that release looked, and in the text as it is shown, with no colours in it. With them the lines that only
+    the shown text gives: that release did not see them, so they keep a claim open and accuse nobody."""
+    found, unseen, raw = {}, set(), _LINE_END.split(output)
+    coloured = raw != lines
+    for text in (lines, raw) if coloured else (lines,):
         # the pattern's blanks run over line ends; without the empty lines it reads the same, and a long run of them once
         numbers = [i for i, line in enumerate(text) if line.strip()]
         joined = _CTEST_TOTAL.sub("-", "\n".join([text[i] for i in numbers]))
@@ -622,10 +624,13 @@ def _net(output: str, lines: list[str]) -> dict[int, re.Match[str]]:
             at = words.start() + words.group().lower().rindex("fail")  # its count, "tests" or "build" may end the line above
             n, before = n + joined.count("\n", before, at), at
             found.setdefault(numbers[n], words)
+            (unseen.add if coloured and text is lines else unseen.discard)(numbers[n])
     code = _EXIT_CODE.search(output[:500])
     if code and code.group(1).strip("0"):
-        found.setdefault(len(_LINE_END.findall(output, 0, code.start())), code)
-    return found
+        at = len(_LINE_END.findall(output, 0, code.start()))
+        found.setdefault(at, code)
+        unseen.discard(at)
+    return found, unseen
 
 
 def own_commit_line(line: str, command: str) -> bool:
@@ -1093,7 +1098,7 @@ class _FailureInOutput:
 
     def read(self, output: str, command: str = "") -> OutputReading:
         lines = _lines(output)
-        call, doubts, net = _Call(command, lines), [], _net(output, lines)
+        call, doubts, (net, unseen) = _Call(command, lines), [], _net(output, lines)
         for i, line in enumerate(lines):
             held = net.get(i)
             if not held and (not _suspect(line) or command and not call.kinds):
@@ -1105,6 +1110,7 @@ class _FailureInOutput:
                 return OutputReading(doubt.found, {})
             if held:
                 doubt = (doubt or _Doubt(i, held, "", "", 0, CHECK_TYPES, _PART))._replace(kept=True)
+                doubt = doubt._replace(says=_PART) if i in unseen and not doubt.family else doubt  # a word, no list or total
             if doubt:
                 doubts.append(doubt)
         return _settle(call, lines, doubts) if doubts else OutputReading(None, {})
