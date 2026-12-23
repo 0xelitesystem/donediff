@@ -8,7 +8,7 @@ version = "0.6.0"
 description = "Audit what your coding agent claimed against what it actually did."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "RBL Industries" }]
 keywords = ["ai-agents", "claude-code", "verification", "trust", "audit", "llm"]
 classifiers = [

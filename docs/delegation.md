@@ -66,7 +66,7 @@ A claim can only be backed by something that had already happened.
 
 ## Stale runs
 
-A passing run is STALE when a file changed after it and before the claim,
+A passing run is STALE when donediff saw a file change after it and before the claim,
 in any folder or repository. Running a command or tool that is not on
 donediff's read-only list counts as a change. The folder the check ran in
 is only named in the reason.
