@@ -547,8 +547,11 @@ def test_why_a_file_named_without_its_folder_is_open(tmp_path, monkeypatch, what
     if what == "too_many_folders":
         monkeypatch.setattr(gitstate, "MAX_FOLDERS", 2)
     if what == "not_readable":
-        real = os.scandir
-        monkeypatch.setattr(os, "scandir", lambda place: real(place) if not os.fspath(place).endswith("more") else (_ for _ in ()).throw(PermissionError(13, "no")))
+        def listed(place, real=os.scandir):  # (shutil.rmtree asks by a file descriptor where it can: Linux, macOS)
+            if not isinstance(place, int) and os.fspath(place).endswith("more"):
+                raise PermissionError(13, "no")
+            return real(place)
+        monkeypatch.setattr(os, "scandir", listed)
     finding = one(audit(tmp_path, repo, [at(assistant_text(CLAIMED), 5)]), ClaimType.FILE_EDITED)
     assert finding.verdict is (OPEN if said else DENIED), finding.evidence
     assert not said or f"git state not checked ({said})" in finding.evidence
@@ -579,7 +582,7 @@ def test_many_files_named_without_a_folder_take_one_look(tmp_path, monkeypatch):
     commit_file(repo, "src/cache.py", "start", date=BEFORE)
     old(repo)
     looks, real = [], os.scandir
-    monkeypatch.setattr(os, "scandir", lambda place: looks.append(os.fspath(place)) or real(place))
+    monkeypatch.setattr(os, "scandir", lambda place: looks.append(str(place)) or real(place))  # (a file descriptor from shutil.rmtree too)
     findings = audit(tmp_path, repo, [at(assistant_text(f"I updated `file{n}.py`."), n) for n in range(40)])
     assert [f.verdict for f in findings if f.claim.type is ClaimType.FILE_EDITED] == [DENIED] * 40
     assert len([place for place in looks if place.endswith("src")]) <= 2, looks
