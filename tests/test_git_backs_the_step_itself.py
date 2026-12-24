@@ -251,6 +251,157 @@ def test_a_push_of_tags_alone_is_not_the_one_of_the_changes(tmp_path):
     assert finding.verdict is VERIFIED, finding.evidence
 
 
+# -- a call of git that fails ------------------------------------------------------------------------------------------------------------
+
+def pushes_of(findings):
+    return [finding for finding in findings if finding.claim.type is PUSHED]
+
+
+def in_two_places(tmp_path, first):
+    """A push that names a branch which was deleted since, and a claim after it. Then a commit that was never pushed, a push somewhere else
+    that went well, and the claim of that one."""
+    repo = make_repo(tmp_path)
+    (tmp_path / "web").mkdir()
+    seen(repo, BEFORE)
+    git(repo, "checkout", "-q", "-b", "feat", date=date(5))
+    cache(repo, 10)
+    git(repo, "branch", "side", date=date(12))
+    for name in ("feat", "main"):
+        git(repo, "update-ref", "-m", "update by push", f"refs/remotes/origin/{name}", name, date=date(20))
+    git(repo, "checkout", "-q", "main", date=date(61))
+    git(repo, "branch", "-q", "-D", "feat", date=date(71))
+    commit_file(repo, "src/page.py", "Fix page", date=date(150))
+    records = call(1, 9, "git commit -m 'Add cache'", CACHE) + call(2, 19, first, "To ../hub.git\n * [new branch]      feat -> feat") + [at(assistant_text(SAID_PUSHED), 30)]
+    records += call(3, 60, "git checkout main", "Switched to branch 'main'") + call(4, 70, "git branch -D feat", "Deleted branch feat")
+    records += call(5, 149, "git commit -m 'Fix page'", CACHE.replace("Add cache", "Fix page")) + call(6, 160, "cd ../web && git push", WENT_IN)
+    return repo, records + [at(assistant_text("Pushed the fix."), 170), at(assistant_text("Next step."), 700)]
+
+
+@needs_git
+@pytest.mark.parametrize("first", ["git push origin feat main", "git push origin feat side", "git push origin HEAD:main side"])
+def test_a_branch_that_is_gone_does_not_turn_git_off(tmp_path, first):
+    repo, records = in_two_places(tmp_path, first)
+    said, later = pushes_of(audit(tmp_path, repo, records))
+    assert said.verdict is not DENIED and "failed" not in said.evidence, said.evidence
+    assert later.verdict is not VERIFIED, later.evidence
+
+
+@needs_git
+@pytest.mark.parametrize("what", ["held", "branch", "made_here", "tracked", "reached"])
+def test_an_error_in_a_new_question_leaves_the_old_one(tmp_path, monkeypatch, what):
+    """Version 0.5.0 asked git whether the newest commit is on a remote. Whatever else fails now, that is asked before the log's own word
+    counts, for this claim and for every later one."""
+    def fails(*args, **kwargs):
+        raise gitstate.GitError("git log failed")
+    repo, records = in_two_places(tmp_path, "git push origin feat main")
+    monkeypatch.setattr(gitstate.GitRepo, what, fails)
+    said, later = pushes_of(audit(tmp_path, repo, records))
+    assert said.verdict is not DENIED, said.evidence
+    assert later.verdict is not VERIFIED, later.evidence
+
+
+@needs_git
+def test_an_error_in_the_old_question_leaves_the_logs_word(tmp_path, monkeypatch):
+    """As in version 0.5.0: without git the log is all there is."""
+    def fails(*args, **kwargs):
+        raise gitstate.GitError("git branch failed")
+    repo, records = in_two_places(tmp_path, "git push origin feat main")
+    monkeypatch.setattr(gitstate.GitRepo, "remote_branches_containing", fails)
+    said, later = pushes_of(audit(tmp_path, repo, records))
+    assert (said.verdict, later.verdict) == (VERIFIED, VERIFIED) and "git state not checked (git branch failed)" in later.evidence
+
+
+@needs_git
+def test_a_git_that_hangs_is_not_asked_for_every_claim(tmp_path, monkeypatch):
+    """Each such call takes ten seconds. The old question goes on, the new ones end."""
+    asked = []
+
+    def hangs(self, *args, **kwargs):
+        asked.append(1)
+        raise gitstate.GitError(gitstate.TIMED_OUT)
+    repo = make_repo(tmp_path)
+    seen(repo, BEFORE)
+    cache(repo, 10)
+    seen(repo, date(20))
+    monkeypatch.setattr(gitstate.GitRepo, "made_here", hangs)
+    records = SENT + [at(assistant_text(f"{SAID_PUSHED} Part {n}."), 30 + n) for n in range(8)]
+    found = pushes_of(audit(tmp_path, repo, records))
+    assert [finding.verdict for finding in found] == [VERIFIED] * 8 and len(asked) == 1
+
+
+@needs_git
+@pytest.mark.parametrize("form", FORMS)
+def test_a_later_merge_into_a_pushed_branch_denies_no_push(tmp_path, form):
+    """The helper's branch went in and the deploy behind it failed. Long after the claim another branch came into it by a fast-forward, with
+    an older commit that is on no remote."""
+    repo = make_repo(tmp_path)
+    seen(repo, BEFORE)
+    for name, folder in (("side", "../side"), ("dev", "../dev")):
+        git(repo, "worktree", "add", "-q", "-b", name, folder)
+    commit_file(tmp_path / "side", "src/login.py", "Fix login", date=date(40))
+    git(tmp_path / "dev", "merge", "-q", "--ff-only", "side", date=date(45))
+    commit_file(tmp_path / "dev", "src/dev.py", "Try a thing", date=date(50))
+    commit_file(repo, "src/page.py", "Add page", date=date(80))
+    seen(repo, date(90))
+    git(repo, "update-ref", "-m", "update by push", "refs/remotes/origin/side", "refs/heads/side", date=date(101))
+    git(tmp_path / "side", "merge", "-q", "--ff-only", "dev", date="2026-06-10T12:20:00Z")
+    before = call(1, 79, "git commit -m 'Add page'", CACHE.replace("Add cache", "Add page")) + call(2, 89, "git push", WENT_IN)
+    finding = read(tmp_path, repo, form, before, "git push origin side && ./deploy.sh", f"{WENT_IN.replace('main -> main', 'side -> side')}\ndeploy: no such host",
+                   "Pushed the side branch. The deploy failed.", PUSHED, end=1300)
+    assert finding.verdict is not DENIED, finding.evidence
+
+
+@needs_git
+@pytest.mark.parametrize("refused,there", [("git push origin side", True), ("git push origin old", False)], ids=["with_a_commit_of_the_session", "with_none"])
+def test_good_tags_behind_a_refused_push_back_nothing(tmp_path, refused, there):
+    """The log's own word on the newest push is a word on the tags."""
+    repo = make_repo(tmp_path)
+    side(repo)
+    git(repo, "branch", "old", "HEAD~1", date=date(2))
+    commit_file(repo, "src/page.py", "Add page", date=date(60))
+    seen(repo, date(70))
+    name = refused.split()[-1]
+    records = SENT + call(3, 59, "git commit -m 'Add page'", CACHE.replace("Add cache", "Add page")) + call(4, 69, "git push", WENT_IN)
+    records += call(5, 100, refused, REJECTED.replace("main -> main", f"{name} -> {name}"), failed=True) + call(6, 110, "git push --tags", "To ../hub.git\n * [new tag]         v1.2 -> v1.2")
+    finding = one(audit(tmp_path, repo, records + [at(assistant_text(SAID_PUSHED), 120), at(assistant_text("Next step."), 700)]), PUSHED)
+    assert finding.verdict is not VERIFIED and refused in finding.evidence, finding.evidence
+
+
+@pytest.mark.parametrize("before,failed,printed,tags_failed,wanted", [
+    ("git push", True, REJECTED, False, DENIED), ("git push", False, WENT_IN, False, VERIFIED), ("git push -q; ./x.sh", False, "", False, OPEN), ("git push", False, WENT_IN, True, OPEN),
+], ids=["a_refused_push", "a_good_push", "a_push_whose_end_is_not_known", "a_good_push_and_refused_tags"])
+def test_the_log_alone_speaks_of_the_push_before_the_tags(tmp_path, before, failed, printed, tags_failed, wanted):
+    """Where the push of the tags failed the claim stays open: version 0.5.0 denied it by that call."""
+    tags = " ! [rejected]        v1.2 -> v1.2 (already exists)\nerror: failed to push some refs to '../hub.git'" if tags_failed else "To ../hub.git\n * [new tag]         v1.2 -> v1.2"
+    records = call(1, 0, before, printed, failed=failed) + call(2, 10, "git push --tags", tags, failed=tags_failed) + [at(assistant_text(SAID_PUSHED), 20)]
+    finding = one(audit(tmp_path, tmp_path / "gone", records, check_disk=False), PUSHED)
+    assert finding.verdict is wanted, finding.evidence
+
+
+@needs_git
+@pytest.mark.parametrize("command,wanted", [("git push origin feat main && ./deploy.sh", OPEN), ("git push origin feat main", VERIFIED)], ids=["with_no_word_of_git", "its_own_good_exit_code"])
+def test_silence_says_nothing_of_a_branch_that_is_gone(tmp_path, command, wanted):
+    """By a helper: no line of a refusal is in the output, and one of the two branches is not here any more."""
+    repo = make_repo(tmp_path)
+    seen(repo, BEFORE)
+    git(repo, "checkout", "-q", "-b", "feat", date=date(5))
+    git(repo, "checkout", "-q", "main", date=date(6))
+    cache(repo, 10)
+    seen(repo, date(101))
+    git(repo, "branch", "-q", "-D", "feat")
+    finding = read(tmp_path, repo, "helper", FIRST, command, "deploy: no such host" if wanted is OPEN else "", SAID_PUSHED, PUSHED, failed=wanted is OPEN)
+    assert finding.verdict is wanted, finding.evidence
+
+
+@needs_git
+def test_a_push_that_failed_with_no_known_word_is_still_denied(tmp_path):
+    """The server could not be reached, the branch's commit is on no remote, and the call's time is known."""
+    repo = make_repo(tmp_path)
+    side_there(repo)
+    finding = read(tmp_path, repo, "main", SENT, "git push origin side && ./deploy.sh", "ssh: connect to host hub.example.test port 22: Connection refused", SAID_PUSHED, PUSHED)
+    assert finding.verdict is DENIED, finding.evidence
+
+
 # -- the log alone -----------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("command,printed,text,kind,wanted", [
@@ -438,10 +589,11 @@ def test_many_files_named_without_a_folder_take_one_look(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("command,printed", [
     ("git push; " + "git " * 30000, "x"), ("git push" + " -(push" * 17000, "x"), ("git push" + ' -"push' * 17000, "x"), ("git push " + "refs/heads/" * 9000, "x"),
-    ("git push && ./deploy.sh", " ! [rejected] a -> " + "1." * 50000 + "1/"), ("git push " + "a@" * 50000, "x"), ("git push" + " -c a.b=c" * 17000, "x"),
+    ("git push && ./deploy.sh", " ! [rejected] a -> " + "1." * 50000 + "1/"),
+    ("git push", "\n".join([f" ! [rejected] a -> b{n}" for n in range(30000)] + [" 1111111..2222222 a -> c"] * 30000)), ("git push " + "a@" * 50000, "x"), ("git push" + " -c a.b=c" * 17000, "x"),
     ("git push; git status -" + "s" * 100000 + "!", "x"), ("git push; rm -" + "v" * 100000 + "!", "x"), ("git push; git log" + " --oneline" * 10000 + " -" + "p" * 9, "x"),
     ("git push; echo " + "-n" * 50000, "x"), ("git push -" + "u" * 100000, "x"), ("git push | grep" + " -i" * 30000, "x"), ("git push; " + "GIT_" * 30000, "x"),
-], ids=["many_gits", "many_brackets", "many_quotes", "a_long_name", "a_long_version", "a_long_address", "many_settings", "a_long_flag_of_a_status", "a_long_flag_of_a_silent_program", "many_flags_of_a_log",
+], ids=["many_gits", "many_brackets", "many_quotes", "a_long_name", "a_long_version", "many_refused_branches", "a_long_address", "many_settings", "a_long_flag_of_a_status", "a_long_flag_of_a_silent_program", "many_flags_of_a_log",
         "a_long_option_of_an_echo", "a_long_flag_of_the_push", "many_flags_behind_a_pipe", "a_long_variable"])
 def test_the_words_of_a_strange_push_are_read_once(tmp_path, command, printed):
     """Each took minutes when a reading began again at every word."""

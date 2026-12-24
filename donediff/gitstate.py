@@ -49,6 +49,7 @@ MAX_COMMITS = 200  # session commits read with show --name-only
 MAX_MOVES = 20_000  # lines read of HEAD's own log
 MAX_TIPS = 100  # commits that one log starts from
 MAX_REFS = 20  # remote-tracking branches whose own log is read for a push
+TIMED_OUT = "git timed out"
 MAX_FOLDERS, MAX_ENTRIES = 20_000, 200_000  # of a project that are looked through for a file named without its folder
 FORGETS = 30 * 86400.0  # seconds: git's own clean-up may drop an undone commit from its log after that
 
@@ -575,7 +576,7 @@ def _run_git(argv: list[str], env: dict[str, str], cwd: str | None) -> tuple[int
     try:
         if reader.is_alive():
             _stop(proc)
-            raise GitError("git timed out")
+            raise GitError(TIMED_OUT)
         data = box.get("data", b"")
         if len(data) > OUTPUT_CAP:
             _stop(proc)
@@ -584,7 +585,7 @@ def _run_git(argv: list[str], env: dict[str, str], cwd: str | None) -> tuple[int
             code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             _stop(proc)
-            raise GitError("git timed out") from None
+            raise GitError(TIMED_OUT) from None
     finally:
         proc.stdout.close()
     return code, data.decode("utf-8", errors="replace")

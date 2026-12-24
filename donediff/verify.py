@@ -57,7 +57,7 @@ from .evidence import (
 )
 from . import checkshape, outside
 from .filled import COMPARED, DOT_GLOBS, FILL_HINT, LISTED, as_filled, hold, matches
-from .gitstate import Commit, GitError, GitRepo
+from .gitstate import TIMED_OUT, Commit, GitError, GitRepo
 from .models import (
     EDIT, MULTI_EDIT, NOTEBOOK_EDIT, OTHER, WRITE, Claim, ClaimType, Event, EventKind, Finding, Session,
     Source, Verdict, input_saves, key_words, known_reader, path_key, read_only_tool,
@@ -6594,7 +6594,10 @@ _NO_RUN_REASON = {
 def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                           evidence_type: ClaimType | None = None) -> Finding:
     kind = evidence_type or claim.type
-    last = timeline.last_run(kind, ctx.key, ctx.restrict)
+    last = newest = timeline.last_run(kind, ctx.key, ctx.restrict)
+    while last and kind is ClaimType.PUSHED and not _says_a_tag(claim) and _tags_alone(last[1], claim) and not _command_failed(last[1]):
+        last = timeline.last_run(kind, last[0], ctx.restrict)  # (a claim that says nothing of a tag speaks of the push before tags that went in)
+    last = last or newest
     if last is None:
         return _unverified(claim, ctx, _NO_RUN_REASON.get(
             kind, "no command that could back this claim was run before it"))
@@ -9760,7 +9763,8 @@ def _push_said(command: str, output: str, tag: bool) -> _PushSaid:
             if again:
                 refused.pop(name, None)
                 refused.pop("", None)
-            went |= {name} - set(refused)
+            if name not in refused:
+                went.add(name)
     return _PushSaid(frozenset(went), frozenset(refused), frozenset(filter(None, refused.values())), frozenset(tags), no, own)
 
 
@@ -9904,6 +9908,7 @@ class _GitCheck:
         self._words: dict[str, list[float]] = {}
         self._loose: dict[ClaimType, list[tuple[tuple, Event]]] = {}
         self._steps: dict[tuple[int, bool, bool], str] = {}
+        self._hangs = ""  # a call of git ran out of its time: only the old question is asked from there on (each one costs ten seconds)
 
     def close(self) -> None:
         self.repo.close()
@@ -9920,18 +9925,31 @@ class _GitCheck:
         if at == float("-inf"):
             at = self.end
         look = {ClaimType.COMMIT_MADE: self._committed, ClaimType.PUSHED: self._pushed, ClaimType.COMMIT_ID: self._commit_id}
+        if self._hangs:
+            return self._by_the_old_question(timeline, claim, ctx, finding, self._hangs)
         try:
             found = look.get(claim.type, self._file)(timeline, claim, ctx, finding, at)
             denied = self._denied(timeline, claim, ctx) if found.verdict is Verdict.VERIFIED else ""
             if denied and not self._on_record(timeline, claim, ctx, at):
                 found = replace(_note(finding, denied), verdict=Verdict.UNVERIFIED)
         except GitError as exc:
-            self.reason = str(exc)
-            return _note(finding, f"git state not checked ({self.reason})")
+            self._hangs = TIMED_OUT if str(exc) == TIMED_OUT else ""
+            return self._by_the_old_question(timeline, claim, ctx, finding, str(exc))
         if found.verdict is Verdict.CONTRADICTED and finding.verdict is not Verdict.CONTRADICTED \
                 and (_EARLIER_SESSION.search(timeline.session.events[claim.event_index].text) or _EARLIER.search(claim.sentence or claim.quote)):
             return self._unseen(finding, "the message may speak of an earlier session")
         return found
+
+    def _by_the_old_question(self, timeline: Timeline, claim: Claim, ctx: _Context, finding: Finding, why: str) -> Finding:
+        """A call of git failed, so the log's word stands, but not a VERIFIED that version 0.5.0 denied. Only when its question fails too is
+        git off for the rest of the audit, as it was there."""
+        try:
+            denied = self._denied(timeline, claim, ctx)
+        except GitError as exc:
+            self.reason, denied, why = str(exc), "", str(exc)
+        if denied and finding.verdict is Verdict.VERIFIED:
+            return replace(_note(finding, denied), verdict=Verdict.UNVERIFIED)
+        return _note(finding, f"git state not checked ({why})")
 
     def _denied(self, timeline: Timeline, claim: Claim, ctx: _Context) -> str:
         """Why version 0.5.0 denied such a claim, asked as it asked: of every commit on a local branch from the session's start to the claim
@@ -10192,6 +10210,8 @@ class _GitCheck:
             step = _OPEN  # what a server refused is no branch here: a tag, or a branch that is gone
         away = bool(last) and self._elsewhere(last)  # (a second work tree has the same remote-tracking branches)
         when = self._ran(last, claim, at) if last else None
+        if step != _DONE and finding.verdict is Verdict.VERIFIED:  # (never by the log's word on another call)
+            finding = replace(finding, verdict=Verdict.UNVERIFIED)
         ended, until = when[1] if when else at, self._until(timeline, claim, at, "push")
         sends = self._sends(last, claim, ended) if last and not away else None
         unproven = finding if step == _NOT_DONE else replace(finding, verdict=Verdict.UNVERIFIED)
@@ -10203,7 +10223,7 @@ class _GitCheck:
         commits = there if away else self.repo.made_here(there, at)
         own = self.repo.branch(ended) if last else ""
         if sends and any(ours != own for ours, _ in sends):
-            return self._pushed_by_name(claim, ctx, finding, unproven, step, sends, proof or silent, when, ended, until, commits[:1])
+            return self._pushed_by_name(claim, ctx, finding, unproven, step, sends, proof, silent, when, ended, until, commits[:1])
         refs = self.repo.remote_branches_containing(commits[0].sha) if commits else []
         if when and not away and (refs or not commits):  # what a merge had brought here when the push ran is a part of it
             came = [c for c in self.repo.held(self.start, when[1] - 1, when[1] - 1) if c in there][:1]
@@ -10253,22 +10273,24 @@ class _GitCheck:
             return self._unseen(finding, "the commit's branch has no remote-tracking branch here")
         return _git_finding(claim, ctx, Verdict.CONTRADICTED, _NOT_PUSHED.format(newest.short))
 
-    def _pushed_by_name(self, claim, ctx, finding, unproven, step, sends, proof, when, ended, until, mine) -> Finding:
+    def _pushed_by_name(self, claim, ctx, finding, unproven, step, sends, proof, silent, when, ended, until, mine) -> Finding:
         """A push that names another branch than HEAD's own speaks of that one: its newest commit of the session is looked for on the
         remote branch (another agent may work on it in a second work tree). `mine`: the newest one that was made here."""
         shown = None
         for ours, there in sends:
-            commit = next((c for c in self.repo.commits_between(self.start, self.end, (f"refs/heads/{ours}",)) if c.time <= ended), None)
+            tips = (f"refs/heads/{ours}",)  # (of a branch that is gone by now git does not tell)
+            commit = next((c for c in self.repo.commits_between(self.start, self.end, tips) if c.time <= ended), None) if ours in self.repo.branches() else None
             refs = self.repo.remote_branches_containing(commit.sha) if commit else []
             held = self.repo.reached(there, commit, until) if commit and there else False
             if held or held is None and step == _DONE and set(refs) & set(there):
                 shown = shown or (commit, next((ref for ref in there if ref in refs), there[0]))
             elif commit:
-                if not refs and there and when and step == _OPEN and len(sends) == 1 and commit.time < when[0]:
+                if not proof and not refs and there and when and step == _OPEN and len(sends) == 1 and commit.time < when[0]:
                     return _git_finding(claim, ctx, Verdict.CONTRADICTED, _NOT_PUSHED.format(commit.short))
                 return unproven if refs or step == _NOT_DONE else _note(unproven, _NOT_PUSHED.format(commit.short))
         if shown is None:
             return finding  # nothing of this session was on them: git has no say
+        proof = proof or silent and all(ours in self.repo.branches() for ours, _ in sends)
         if proof and mine and mine[0].time > shown[0].time and not self.repo.remote_branches_containing(mine[0].sha):
             return _note(replace(finding, verdict=Verdict.UNVERIFIED), _NOT_PUSHED.format(mine[0].short))
         return _git_finding(claim, ctx, Verdict.VERIFIED, f"commit {shown[0].short} is on {_short(shown[1], 60)} "
