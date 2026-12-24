@@ -35,7 +35,7 @@ _PATH = (r"(?:`([^`\s]+)`"
 # [hello.py](C:/work/hello.py). Read only by the file-created and file-edited
 # phrasings, and only when the link text and the target name the same file
 # and the target is a local path, not a URL (see _link_file).
-_MD_FILE_LINK = r"\[`?([^\]\s`]+\.[A-Za-z0-9]{1,10})`?\]\(([^)\s]+)\)"
+_MD_FILE_LINK = r"\[`?([^\[\]\s`]+\.[A-Za-z0-9]{1,10})`?\]\(([^)\s]+)\)"
 _URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:(?![\\/])|[A-Za-z][A-Za-z0-9+.-]+:[\\/]{2}")
 # A file named bare, with an extension that starts with a letter (hello.py,
 # src/app.py): not inside a URL or a longer path, not a version (1.2). Read
@@ -162,16 +162,17 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 # Markdown noise we strip before matching: emphasis markers (an underscore
 # only at the edge of a word, so my_module.py keeps its own), headings and
 # quotes at a line start, checkmarks, bullets. Code spans and markdown links
-# are kept verbatim: file names and paths hold underscores and asterisks
-#, and a stripped "/_build/" would name a file that does not exist.
+# are kept verbatim: file names and paths hold underscores and asterisks,
+# and a stripped "/_build/" would name a file that does not exist.
 _MD_NOISE = re.compile(r"\*+|(?<!\w)_+|_+(?!\w)|^[ \t]*(?:#{1,6}|>+)[ \t]*|^\s*[-•✅✓✔☑]+\s*",
                        re.MULTILINE)
-_CODE_SPAN = re.compile(r"`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)")
+_EMPTY_LINES = re.compile(r"\n(?:[^\S\n]*\n)+")  # a run of them says no more than one, and a message may hold thousands
+_CODE_SPAN = re.compile(r"`[^`\n]*`|\[[^\[\]\n]*\]\([^)\s]*\)")
 
 
 def _sentences(text: str) -> list[str]:
     parts: list[str] = []
-    last = 0
+    last, text = 0, _EMPTY_LINES.sub("\n\n", text)
     for span in _CODE_SPAN.finditer(text):
         parts += [_MD_NOISE.sub(" ", text[last:span.start()]), span.group()]
         last = span.end()

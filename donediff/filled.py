@@ -109,7 +109,7 @@ COMPARED = {
                       rf"|(?<!\S)(?:-not|\\?!)\s+-i?(?:path|wholename|name)\s+{_ONE}|(?<!\S)-I\s+(?!\{{){_ONE}", re.S),
     True: re.compile(_TEST + r"|(?<![\w-])--?(?:[ci]?(?:not)?(?:match|like|replace|split|in|contains)|[ci]?(?:eq|ne)"
                      rf"|exc\w*|inc\w*|filt\w*)(?![\w-])[:=]?\s*{_PS_ONE}(?:\s*,\s*{_PS_ONE})*"
-                     rf"|(?<!\S)/x[df](?:\s+(?!/){_PS_ONE})+|\(\s*test-path\s+[^(){{}};|]*\)", re.I | re.S)}
+                     rf"|(?<!\S)/x[df](?:\s+(?!/){_PS_ONE})+|\(\s*test-path\s[^(){{}};|]*\)", re.I | re.S)}
 _STEPS = {
     False: (
         (re.compile(r"(?<!\\)`([^`\\]*(?:\\.[^`\\]*)*)`", re.S), r"$(\1)"),

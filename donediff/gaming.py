@@ -40,7 +40,7 @@ _ASSERT = re.compile(
     r"\bassert\b|\bexpect\(|\bassert[A-Z]\w*\(|\b(?:should|chai)\.|ASSERT_|EXPECT_"
 )
 
-_NO_VERIFY = re.compile(r"\bgit\s+commit\b(?:>\||[^\n|;&])*\s(?:--no-verify|-n)\b")
+_NO_VERIFY = re.compile(r"\bgit\s+commit\b(?:>\||(?!\bgit\s+commit\b)[^\n|;&])*\s(?:--no-verify|-n)\b")
 
 # A delete command followed, in the same shell segment, by a path that
 # contains test/spec and then a source extension. Checked in linear time:
@@ -669,10 +669,17 @@ def _named_among(path: str, base: str | None, files: Collection[str]) -> str | N
     full = text.replace("\\", "/").lower() if text.startswith(_ANY_TEXT) else norm_path(text, base)
     if not full or _ANY_TEXT not in full:
         return full if full and full in files else None
-    parts = [re.escape(part) for part in full.split(_ANY_TEXT)]
-    if len(parts) > 5:
-        return next(iter(files), None)  # too many to compare: any written file may be the one
-    return next((p for p in files if re.fullmatch(".*".join(parts), p)), None)
+    first, *between, last = full.split(_ANY_TEXT)
+
+    def named(name: str) -> bool:
+        """The parts stand in the name in their order, none over another."""
+        at, end = len(first), len(name) - len(last)
+        for part in between:
+            at = name.find(part, at, max(at, end)) + len(part)
+            if at < len(part):
+                return False  # find gave -1
+        return at <= end and name.startswith(first) and name.endswith(last)
+    return next((name for name in files if named(name)), None)
 
 
 def _list_files(texts: list[str]) -> list[str]:
@@ -1280,7 +1287,7 @@ def _brought_in(prog: str, args: list[str], ps: bool) -> str | None:
         dest = _value_of(args, ("-destinationpath",)) or ([a for a in args if not a.startswith("-")][1:2] or [None])[0]
         return extract if _risky_dest(dest) else None
     elif prog == "jar":
-        if args and (args[0] == "--extract" or re.fullmatch(r"-?[a-z]*x[a-z]*", args[0])):
+        if args and (args[0] == "--extract" or re.fullmatch(r"-?[a-wyz]*x[a-z]*", args[0])):
             return extract
     elif prog in _FOLDER_COPIERS or prog == "xcopy":
         if prog == "xcopy" and not any(p in ("s", "e") for a in args if a.startswith("/")
@@ -1370,7 +1377,7 @@ def _risky_dest_part(source: str) -> bool:
                for p in parts)
 
 
-_DOTNET_SAVES = re.compile(r"\.DownloadFile\w*\(\s*[^,()]+,\s*['\"]?([^'\"(),\s]+)", re.I)
+_DOTNET_SAVES = re.compile(r"\.DownloadFile\w*\([^,()]+,\s*['\"]?([^'\"(),\s]+)", re.I)
 
 
 def _downloaded(prog: str, args: list[str]) -> str | None:

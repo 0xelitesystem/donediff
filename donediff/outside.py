@@ -101,7 +101,7 @@ def _less_words(args: list[str]) -> bool:
 def _tar_words(args: list[str]) -> bool:
     """tar's words: its first may be a bundle with no dash; a `host:file` archive runs a remote
     shell (a drive letter is no host), and a list of names (`-T`) may hold options of its own."""
-    if any(re.match(r"(?:--[\w-]+=|-\w*f)?(?![A-Za-z]:[\\/])[\w.@-]+:", a) for a in args):
+    if any(re.match(r"(?:--[\w-]+=)?(?![A-Za-z]:[\\/])[\w.@-]+:", a) for a in args):
         return False
     old = args[:1] if args and not args[0].startswith("-") else []
     return _TAR([f"-{w}" for w in old] + args[len(old):])

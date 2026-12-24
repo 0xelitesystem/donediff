@@ -73,9 +73,16 @@ def run_audit(target: str, project: str | None = None, check_disk: bool = True,
     discovered next to it and their command results count as evidence.
     `agent` picks the transcript reader (donediff.readers).
     """
-    started = time.perf_counter()
     reader = select(agent, target, project)
     path = reader.resolve(target, project)
+    try:
+        return _audit(reader, path, agent, check_disk, main_only)
+    except (RecursionError, MemoryError):  # one odd call is a plain line and exit 2, never a traceback
+        raise UnreadableSession(f"{path.name}: too deeply nested or too large to read, so nothing in it was checked") from None
+
+
+def _audit(reader, path, agent: str, check_disk: bool, main_only: bool) -> AuditResult:
+    started = time.perf_counter()
     session = reader.parse(path)
     if not session.events and not reader.detect(path):
         raise not_a_transcript(reader, path, session.unrecognised, agent)

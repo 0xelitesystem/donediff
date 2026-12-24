@@ -527,8 +527,8 @@ _SHORT_LINE = 160  # characters: a verdict is a short line
 # runner's name, title, heading, zero count or clean total settles it. What the rules here know of a line and of who printed
 # it decides one thing only, whether it contradicts the claim, so that an honest run is not accused. The pattern is that
 # release's own, word for word, and so is its rule for an exit code in words: the first one in the first 500 characters, when
-# it is not zero. Two lines are left out: ctest's own clean total, which says "tests failed" of none, and git's own line for
-# the very commit that is claimed (own_commit_line).
+# it is not zero. Two things are left out: the words of ctest's clean total, which say "tests failed" of none, and git's own
+# line for the very commit that is claimed (own_commit_line).
 _LAST_RELEASE = re.compile(
     r"\b([1-9]\d*)\s+fail(?:ed|ures?|ing)\b"
     r"|(?-i:\bFAILED\b)|\bTests?\s+failed\b|\bBUILD\s+FAILED\b"
@@ -563,18 +563,20 @@ _PYTEST_END = re.compile(r"\d+ " + _PYTEST_WORD + r"\b[^\n]*" + _PYTEST_TIME)  #
 # The runners and tools whose totals stand in the tables above: the command that
 # starts each, and the families it prints ("any": it starts other programs' tests too). A
 # failure of theirs would be in such a line, so any other failure word in their output may be what
-# the tested code printed. What a script of npm, yarn, pnpm, bun or tox starts is not known.
+# the tested code printed. What a script of npm or tox starts is not known (`yarn jest` is read as jest, though a script of
+# the project may have that name).
 _LAUNCHER = re.compile(
     r"(?:(?:npx|pnpx|bunx|uvx|bundle exec|(?:npm|pnpm|yarn|bun) (?:exec|dlx|x)|yarn|pnpm|bun)"
     r"(?: (?:--?[\w-]+(?:=\S+)?|--)(?= ))* "
     r"|(?:cross-env|cross-env-shell|env-cmd|dotenv|nyc|c8)(?: (?:--?[\w-]+(?:=\S+)?|--|[A-Za-z_]\w*=\S*)(?= ))* )+")
 _BY_PATH = re.compile(r"node (?:--\S+ )*\S*/_?(jest|vitest|mocha|ava|eslint|tsc)(?:\.[cm]?js)?(?![\w.-])")
+_NODE_VALUE = r"(?:-r|-C|--require|--import|--loader|--experimental-loader|--conditions) "  # node's flags that take the next word
 _RUNNERS = tuple((re.compile(r"(?:" + start + r")(?![\w.-])"), frozenset(families.split())) for start, families in (
     (r"pytest|py\.test|python -m pytest", "pytest coverage"), (r"python -m unittest", "unittest"),
     (r"jest", "jest coverage"), (r"vitest", "vitest coverage"), (r"_?mocha", "mocha block"), (r"ava", "ava block"),
     (r"playwright test", "playwright block"), (r"cypress run", "cypress mocha block"),
     (r"jasmine|rspec|mix test|bats", "rspec"),
-    (r"(?:node|tsx) (?:(?:-r|-C|--require|--import|--loader|--experimental-loader|--conditions) \S+ |-\S+ )*--test|tape|tap", "node"),
+    (r"(?:node|tsx) (?:" + _NODE_VALUE + r"\S+ |(?!" + _NODE_VALUE + r")-\S+ )*--test|tape|tap", "node"),
     (r"bun test", "bun block"), (r"deno test", "deno"), (r"go (?:test|build|vet)", "go"),
     (r"cargo (?:\+\S+ )?(?:test|nextest|build|check|clippy)", "cargo nextest rust"),
     (r"dotnet (?:test|build)", "dotnet msbuild"), (r"swift (?:test|build)", "xctest swift"),
@@ -585,6 +587,8 @@ _RUNNERS = tuple((re.compile(r"(?:" + start + r")(?![\w.-])"), frozenset(familie
     (r"(?:python -m )?(?:ruff|mypy)|tsc|vue-tsc|biome", "found found_alone"),
     (r"(?:vite|next|rspack|rsbuild|parcel|astro) build|webpack|rollup|tsup|esbuild", "bundler")))
 _BUILDERS = frozenset({"bundler", "found", "found_alone", "eslint", "pyright", "rust", "go", "msbuild", "swift", "xcode", "any"})
+_ONE_TOTAL = frozenset({"pytest", "phpunit"})  # one total a run, at its end (maven, dotnet and others print one a module)
+_PER_ENVIRONMENT = re.compile(r"\bhatch\b")  # starts the runner once in each environment of a matrix
 _PRINTS_NO_VERDICT = re.compile(
     r"(?:cd|pushd|popd|set-location|sl|export|set|(?:source|\.) \S*activate\S*|true|:|sleep|start-sleep|mkdir|rm|rmdir"
     r"|del|cp|copy|mv|move|touch|unset|exit|rimraf|echo|printf|write-host|write-output|prettier)(?![\w.-])")
@@ -634,10 +638,11 @@ def _net(output: str, lines: list[str]) -> tuple[dict[int, re.Match[str]], set[i
 
 
 def own_commit_line(line: str, command: str) -> bool:
-    """git's own line for a commit that `command` made: at the line's start the branch and the id, and behind them the subject
-    that the command itself gives, which may say anything ("[main 1a2b3c4] Retry when tests failed")."""
+    """git's own line for a commit that `command` made: at the line's start the branch (a count of failures is none) and the id,
+    and behind them the subject that the command itself gives, which may say anything ("[main 1a2b3c4] Retry when tests failed")."""
     head = GIT_COMMIT.match(line)
-    return bool(head) and " ".join(line[head.end():].split()) in commit_subjects(command)
+    return bool(head) and not _LAST_RELEASE.search(head.group()) \
+        and " ".join(line[head.end():].split()) in commit_subjects(command)
 
 
 def _family(found: re.Match[str]) -> str:
@@ -999,8 +1004,17 @@ class _Call:
     @functools.cached_property
     def runners(self) -> list[frozenset[str]]:
         """The families of each runner in the table that the call itself starts."""
-        return [found for statement in split_statements(self.command) for stage in statement.stages
-                if stage and (found := self._runner(normalize_stage(stage)))]
+        return self._runs(self.command)
+
+    def _runs(self, command: str, _depth: int = 0) -> list[frozenset[str]]:
+        found = []
+        for stage in [stage for statement in split_statements(command) for stage in statement.stages if stage]:
+            inner = wrapper_inner(stage) if _depth < 3 else None
+            if inner is not None:  # sh -c "..."
+                found += self._runs(inner, _depth + 1)
+            elif families := self._runner(normalize_stage(stage)):
+                found.append(families)
+        return found
 
     @functools.cached_property
     def families(self) -> frozenset[str]:
@@ -1019,8 +1033,38 @@ class _Call:
     def foreign(self, family: str) -> bool:
         """The form is one that no runner of the call prints, and the call starts nothing but runners: the
         tested code printed it (a test of a tool that reads test output)."""
-        return self.known and family not in ("", "list", "coverage") and bool(self.families) \
+        return self.known and family not in ("", "list", "coverage", "words") and bool(self.families) \
             and not self.families & {family, "any"}
+
+    @functools.cached_property
+    def clean_ends(self) -> list[tuple[int, str, int, str, frozenset[ClaimType]]]:
+        """Each clean end in the output: its line and what _clean_end says of it. What a test printed by the runner's own marks
+        is none, nor is the total of a runner that the call does not start."""
+        return [(i, *end) for i in range(len(self.lines))
+                if not self.captured[i] and (end := _clean_end(self.lines, i)) and not self.foreign(end[2])]
+
+    @functools.cached_property
+    def _own_ends(self) -> dict[str, tuple[int, list[int]]]:
+        """Per form of a runner that the call starts: how often it starts that runner, and the lines of the runner's clean
+        totals that have no label before them (none when another program may have printed them)."""
+        ends = collections.defaultdict(list)
+        for i, label, _, family, _ in self.clean_ends if self.known else ():
+            if not label:
+                ends[family].append(i)
+        runs = collections.Counter(name for families in self.runners for name in families)
+        return {name: (runs[name], sorted(i for form in families for i in ends[form])) for families in self.runners for name in families}
+
+    def printed_by_a_test(self, doubt: _Doubt) -> bool:
+        """A failing line in the form of the call's own runner that is no word of the run. The run's own clean total is there,
+        and a runner puts no label before its totals; pytest and phpunit print one total a run, so an earlier one is none. What
+        is no total and stands right above the clean one is the run's own: pytest prints the banner of a stopped run there."""
+        runs, ends = self._own_ends.get(doubt.family, (0, []))
+        if _PER_ENVIRONMENT.search(self.command) or doubt.at + 1 in ends and (
+                doubt.found.re is not _FAILING_TOTAL or (doubt.found.lastgroup or "").endswith("_w")):
+            return False
+        if doubt.label:  # (a filter may put it there: then not every run has a clean total without one)
+            return bool(ends) and (runs == 1 or doubt.family in _ONE_TOTAL and len(ends) >= runs)
+        return bool(ends) and runs == 1 and doubt.family in _ONE_TOTAL and doubt.at < ends[-1]
 
 
 def _wrapped(lines: list[str], i: int) -> list[str]:
@@ -1104,6 +1148,10 @@ class _FailureInOutput:
             if not held and (not _suspect(line) or command and not call.kinds):
                 continue  # (in a call that is no check only the words of the net count)
             doubt = _reading(call, i, bool(held))
+            if doubt and call.printed_by_a_test(doubt):
+                if not held:
+                    continue
+                doubt = doubt._replace(family="", says=_PART, own=False)
             # the check's own word ends the reading, unless nobody knows who printed a form that the net does not hold; one
             # try of a build may be followed by a good one
             if doubt and doubt.own and doubt.about != _BUILD and (held or call.known):
@@ -1254,13 +1302,11 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
     clean = collections.defaultdict(dict)  # label -> (family, claims) -> its last clean end
     forms = collections.defaultdict(set)  # (label's shape, family) -> columns of its clean totals
     earliest = len(lines)
-    for i in range(len(lines)):
-        if not call.captured[i] and (end := _clean_end(lines, i)):
-            label, column, family, proves = end
-            forms[_shape(label), family].add(None if i == first else column)
-            if proves:
-                clean[label][family, proves] = i
-                earliest = min(earliest, i)
+    for i, label, column, family, proves in call.clean_ends:
+        forms[_shape(label), family].add(None if i == first else column)
+        if proves:
+            clean[label][family, proves] = i
+            earliest = min(earliest, i)
     shapes, labels = {shape for shape, _ in forms}, None
     kinds, open_doubts = call.kinds or _TESTS, {}
     for doubt in doubts:
@@ -1280,12 +1326,13 @@ def _settle(call: _Call, lines: list[str], doubts: list[_Doubt]) -> OutputReadin
                 if at > (-1 if marked else i) and only in (None, name)}
         for name in _labels(lines[i]) if not only else ():
             ends.update({proves: at for (_, proves), at in clean.get(name, {}).items() if at > i})
-        # a clean total in the doubt's own form and place is the same runner's next module or package:
-        # then the doubt is a total of its own
+        # a clean total in the doubt's own form and place is the same runner's next module or package: then the doubt is a
+        # total of its own (where the runner prints none a module, what the last release did not read may be a test's print)
         columns = forms.get((_shape(label), family), ()) if label is not None else ()
         printed = marked or call.foreign(family)  # the tested code printed it
-        again = family not in ("gtest", "mocha", "") and doubt.about != _BUILD and not call.prints_a_file \
-            and not (doubt.quoted or printed) and (i == first and bool(columns) or doubt.column in columns or None in columns)
+        again = family not in ("gtest", "mocha", "") and (doubt.kept or family not in _ONE_TOTAL) and doubt.about != _BUILD \
+            and not call.prints_a_file and not (doubt.quoted or printed) \
+            and (i == first and bool(columns) or doubt.column in columns or None in columns)
         readings = {}
         # a claim that all is done speaks of every kind of check: what the output says of a kind that the call cannot
         # back is kept for it, unless only test runners ran (then the tested code printed it)
@@ -1458,41 +1505,82 @@ def passed_counts(output: str) -> frozenset[int]:
     return frozenset(totals)
 
 
-# `-m "msg"`, `-am 'msg'`, `--message=msg` in a git commit command.
-_COMMIT_MESSAGE = re.compile(
-    r"""(?:^|\s)(?:-[A-Za-z]*m|--message)(?:=|\s+)"""
-    r"""(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"']+))""",
-    re.DOTALL,
-)
 _GIT_COMMIT = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+)*\s+commit\b")
-_HEREDOC_START = re.compile(r"^\$\(\s*cat\s+<<-?\s*['\"]?(\w+)['\"]?\s*\n", re.DOTALL)
+_PRINTED_COMMIT = re.compile(r"^" + GIT_COMMIT.pattern + r"(.+)", re.MULTILINE)
+_MESSAGE_FLAG = re.compile(r"(?:^|\s)(?:-[A-Za-z]*m|--message)(?:=|\s+|(?=['\"]))")  # `-m "msg"`, `-am'msg'`, `--message=msg`
+# What the word behind it is glued from: an escaped character, '..', "..", plain text.
+_MESSAGE_PART = re.compile(r"""\\(.)|'([^']*)'|"((?:[^"\\]|\\.)*)"|([^\s\\'";&|()<>{}]+)""", re.DOTALL)
+_HEREDOC_START = re.compile(r"\"\$\(\s*cat\s+<<-?\s*(['\"]?)(\w+)\1\s*\n")
+_HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n")  # PowerShell's text over several lines, `-m @'..'@`
+_BUILT_WHEN_RUN = re.compile(r"(?<!\\)(?:\\\\)*(?:\$[\w({@*#?$!-]|`)")  # a value or a command's output comes in there
+
+
+def _git_commits(command: str, _depth: int = 0, _own: bool = True) -> list[tuple[str, bool]]:
+    """What stands behind `git commit` in each call of it that the command makes, and whether the exit code of the whole command
+    is that call's own: no pipe behind it, and no later statement that runs when it failed."""
+    found, statements = [], split_statements(command)
+    free = max((n for n, st in enumerate(statements, 1) if st.op == "&" or st.op != "&&" and n < len(statements)), default=0)
+    for at, st in enumerate(statements):
+        for stage in st.stages:
+            start, own = _GIT_COMMIT.search(stage), _own and at >= free and stage is st.stages[-1]
+            inner = wrapper_inner(stage) if start and _depth < 3 else None
+            if inner is not None:  # sh -c "..."
+                found += _git_commits(inner, _depth + 1, own)
+            elif start and _GIT_COMMIT.match(normalize_stage(stage)):
+                found.append((stage[start.end():], own))
+    return found
+
+
+def commit_exit_hidden(command: str) -> bool:
+    """Whether the exit code in the log may be another program's than the last `git commit`'s (`git commit .. | tail -3`)."""
+    return any(not own for _, own in _git_commits(command)[-1:])
+
+
+def _first_paragraph(text: str, end: str = "") -> str:
+    """git's subject: a message's lines up to the first empty one (or to the line `end`), written on one line."""
+    lines = []
+    for line in text.lstrip().split("\n"):
+        line = line.strip()
+        if not line or line == end or end[1:] == "@" and line.startswith(end):
+            break
+        lines.append(line)
+    return " ".join(" ".join(lines).split())
+
+
+def _message_subjects(words: str, at: int) -> list[str]:
+    """The subject that the message word at `at` gives, in each way a shell reads it (bash and PowerShell differ over `\\`, `''`
+    and `@'`); none when the shell builds it at run time."""
+    if heredoc := _HEREDOC_START.match(words, at):  # -m "$(cat <<'EOF' ..
+        title = _first_paragraph(words[heredoc.end():], heredoc.group(2))
+        return [title] if title and (heredoc.group(1) or not _BUILT_WHEN_RUN.search(title)) else []
+    titles, bash, powershell, before = [], [], [], 0
+    if here := _HERE_STRING.match(words, at):  # (to bash it is a quoted text with an `@` at each end)
+        title = _first_paragraph(words[here.end():], here.group(1) + "@")
+        if here.group(1) == "'" or not _BUILT_WHEN_RUN.search(title):
+            titles.append(title)
+    while part := _MESSAGE_PART.match(words, at):
+        kind, text = part.lastindex, part.group(part.lastindex)
+        if kind == 3 and _BUILT_WHEN_RUN.search(text) or kind == 4 and ("$" in text or "`" in text):
+            break
+        bash.append(re.sub(r"\\([\"\\$`])", r"\1", text) if kind == 3 else text)
+        powershell.append((part.group()[0] if kind == before and kind in (2, 3) else "") + (part.group() if kind == 1 else text))
+        before, at = kind, part.end()
+    if not part and words[at:at + 1] not in ("'", '"', "(", "{", "\\"):  # (an open quote: the word is not read to its end)
+        titles += [_first_paragraph("".join(bash)), _first_paragraph("".join(powershell))]
+    return [title for title in dict.fromkeys(titles) if title]
 
 
 def commit_subjects(command: str) -> list[str]:
-    """First lines of the messages a `git commit` command gives with -m.
+    """The subjects that the `git commit` calls of a command give with -m (a tag's or a merge's message is none). A message
+    that the shell builds at run time, a file's (-F) and an editor's are not known and give nothing."""
+    return [subject for words, _ in _git_commits(command) if (flag := _MESSAGE_FLAG.search(words))
+            for subject in _message_subjects(words, flag.end())]
 
-    Handles the quoted forms and the `-m "$(cat <<'EOF' ... EOF)"` form.
-    An -F file or an editor message is unknown and gives nothing.
-    """
-    subjects: list[str] = []
-    start = _GIT_COMMIT.search(command)
-    if start is None:
-        return subjects
-    for match in _COMMIT_MESSAGE.finditer(command, start.end()):
-        double, single, bare = match.groups()
-        text = single if single is not None else (bare if bare is not None else
-                                                   re.sub(r"\\(.)", r"\1", double))
-        heredoc = _HEREDOC_START.match(text)
-        if heredoc:
-            body = text[heredoc.end():]
-            lines = [ln.strip() for ln in body.splitlines()]
-            text = next((ln for ln in lines if ln and ln != heredoc.group(1)), "")
-        elif "$(" in text or "`" in text:
-            continue  # built by the shell at run time: not known
-        subject = " ".join(text.strip().splitlines()[0].split()) if text.strip() else ""
-        if subject:
-            subjects.append(subject)
-    return subjects
+
+def printed_subjects(output: str) -> list[str]:
+    """The subjects in git's own lines for the commits that a call made ("[main 1a2b3c4] Add cache"): a hook may have changed
+    the message that the command gave."""
+    return [" ".join(found.group(1).split()) for found in _PRINTED_COMMIT.finditer(output)]
 
 
 # Flags that make a check program print something and exit without
@@ -2208,6 +2296,18 @@ def masking(command: str, _depth: int = 0, *, shell: str | None = None) -> list[
     return found
 
 
+def _plainly_lost(command: str, statements: list, checks: list[bool]) -> str:
+    """In a call of too many statements: the first check whose failure is thrown away right there (`! check`, `check || true`,
+    `check; exit 0` at the end), else ""."""
+    for check, st, after in zip(checks, statements, [*statements[1:], None]):
+        if check and st.stages[0].lstrip("({ \t").startswith("!"):
+            return command[st.start:st.end]
+        if check and after and (st.op == "||" and _SWALLOW_TAIL.fullmatch(normalize_stage(after.stages[0]))
+                                or st.op in (";", "\n") and after is statements[-1] and _EXIT_ZERO.fullmatch(_text(after).strip())):
+            return command[st.start:after.end]
+    return ""
+
+
 def _masking_in(command: str, _depth: int, shell: str | None) -> list[tuple[str, str, str]]:
     """Ways this command hides the exit status of a test, build or check.
 
@@ -2242,7 +2342,8 @@ def _masking_in(command: str, _depth: int, shell: str | None) -> list[tuple[str,
     checks = [_has_check(st.stages) for st in statements]
     if len(statements) > _MOST_STATEMENTS:
         if any(checks):
-            found.append(("masked_exit_code", TOO_MANY, command[:200]))
+            lost = _plainly_lost(command, statements, checks)
+            found.append(("swallowed_failure" if lost else "masked_exit_code", TOO_MANY, lost or command[:200]))
         return found
     norms = [normalize_stage(st.stages[0]) for st in statements]
     texts = [_text(st) for st in statements]
@@ -4356,7 +4457,7 @@ def _read_variable_sets(command: str, shell: str | None = None, before: frozense
             while i < len(words) and (words[i].lstrip("({!") == "" or words[i] in _FLOW_SAFE
                                       or _ASSIGNMENT_WORD.match(words[i])):
                 i += 1
-            if i == len(words) and words:  # a bare assignment statement
+            if i == len(words):  # a bare assignment statement (or no word at all: a backslash alone)
                 for w in words:
                     m = _ASSIGNMENT_WORD.match(w)
                     name = w[:m.end()].rstrip("+=").lstrip("({!").lower() if m else ""
