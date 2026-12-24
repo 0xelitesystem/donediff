@@ -823,6 +823,7 @@ class Source:
     label: str = ""  # the agent's description, redacted and trimmed
     finished: float | None = None  # time of the transcript's last record
     events: list[Event] = field(default_factory=list)
+    unread: list[Event] = field(default_factory=list)  # calls that hold a commit or a push and are read as nothing (evidence.UNREAD_GIT)
     gaming: list["GamingSignal"] = field(default_factory=list)
     size: int = 0
     skipped: int = 0  # lines over parser.MAX_LINE, read past

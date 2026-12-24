@@ -56,6 +56,8 @@ _HEX_ID = re.compile(r"[0-9a-fA-F]{7,64}")  # short id up to a full SHA-256
 _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # SHA-1 or SHA-256, as git prints it
 _EPOCH = re.compile(r"[0-9]{1,12}")
 _MOVED_AT = re.compile(r".*@\{([0-9]{1,12})\}")  # a line of git's own log of HEAD or of a branch, named by its time
+# HEAD's own log where it went to another branch, or its branch got another name.
+_LEFT = re.compile(r"checkout: moving from (\S+) to |Branch: renamed refs/heads/(\S+) to ")
 _NOT_MADE = re.compile(r"(?:checkout|reset|clone|branch):|[^:]*\((?:start|finish|abort)\):|(?:merge|pull)\b.*: Fast-forward\Z|pull\b.*: Merge made by ", re.I)  # to a commit that was there, or by a pull
 _MSYS_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -648,11 +650,14 @@ class GitRepo:
         self._behind: dict[tuple[str, str], bool | None] = {}
         self._later: dict[int, set[str] | GitError] = {}
         self._holds: dict[str, bool] = {}
-        self._by_name: dict[tuple[str, float], bool] = {}
+        self._by_name: tuple[dict[str, float], float, str] | None = None
         self._made: dict[str, str] | None = None
         self._files: dict[str, set[str]] = {}
         self._status: tuple[set[str], list[str]] | None = None
         self._remote_refs: list[str] | None = None
+        self._holding: dict[str, list[str]] = {}
+        self._branches: dict[str, str] | None = None
+        self._at_now: str | None = None
         try:
             self._open(project_dir)
         except GitError as exc:
@@ -844,6 +849,30 @@ class GitRepo:
             self._made = {sha: move for sha, _, move in self._moves() if not _NOT_MADE.match(move)}
         return [commit for commit in commits if commit.sha in self._made and self._made[commit.sha].startswith(by)]
 
+    def committed(self, start: float, until: float) -> bool:
+        """Whether HEAD's own log has a `git commit` in this work tree in that time."""
+        return any(move.startswith("commit") and start <= at <= until for _, at, move in self._moves())
+
+    def branches(self) -> dict[str, str]:
+        """The local branches, each with its upstream ("" for none)."""
+        if self._branches is None:
+            _, out = self._run(["branch", "--no-column", "--format=%(refname:short)%00%(upstream:short)"])
+            self._branches = dict(line.split("\0", 1) for line in out.split("\n") if "\0" in line)
+        return self._branches
+
+    def branch(self, when: float) -> str:
+        """The branch that this work tree had checked out at that time, by HEAD's own log; "" for none."""
+        if self._at_now is None:
+            code, out = self._run(["rev-parse", "--symbolic-full-name", "HEAD"], check=False)
+            self._at_now = out.strip().removeprefix("refs/heads/") if code == 0 and out.startswith("refs/heads/") else ""
+        name = self._at_now
+        for _, at, move in self._moves():
+            if at <= when:
+                break
+            if left := _LEFT.match(move):
+                name = left.group(1) or left.group(2)
+        return name
+
     def tracked(self, commit: Commit) -> bool:
         """Whether every local branch with the commit has its branch of a remote here (its upstream, or one of its name): when that was
         deleted since, after a merge, a push leaves no trace here."""
@@ -953,11 +982,10 @@ class GitRepo:
 
     def remote_branches_containing(self, sha: str) -> list[str]:
         """Remote-tracking branches (local refs, never fetched) holding the commit."""
-        full = self._commit_id(sha)
-        if full is None:
-            return []
-        _, out = self._run(["branch", "-r", "--no-column", _REF_FORMAT, f"--contains={full}"])
-        return _ref_names(out)
+        if sha not in self._holding:
+            full = self._commit_id(sha)
+            self._holding[sha] = _ref_names(self._run(["branch", "-r", "--no-column", _REF_FORMAT, f"--contains={full}"])[1]) if full else []
+        return self._holding[sha]
 
     def reached(self, refs: list[str], commit: Commit, when: float) -> bool | None:
         """Whether one of these remote-tracking branches had the commit behind it at that time, by git's own log of the branch.
@@ -1086,37 +1114,42 @@ class GitRepo:
             return "later", ""
         return "rewritten" if rewritten else "none", ""
 
-    def changed_by_name(self, name: str, when: float) -> bool:
-        """Whether a file of that name in the project was written after that time, or a folder where one may have been was: something was
-        made, moved or deleted in it. True too when there is more than MAX_FOLDERS and MAX_ENTRIES allow. Links are not followed, and what git
-        ignores is left out. Each answer is kept."""
-        key = os.path.normcase(name), when
-        if key not in self._by_name:
-            self._by_name[key] = self._look_for(name, when)
-        return self._by_name[key]
+    def changed_by_name(self, name: str, when: float) -> str:
+        """Why a file of that name in the project may have changed after that time, "" when nothing says so: it was written, or something was
+        made, moved or deleted in some folder, or not all of the project could be looked through. One look an audit serves every name. Links
+        are not followed, and what git ignores is left out."""
+        if self._by_name is None:
+            self._by_name = self._look_through()
+        written, folders, stopped = self._by_name
+        if max(folders, written.get(os.path.normcase(name), float("-inf"))) > when:
+            return "the file, or a folder it may have been in, changed after the claim"
+        return stopped
 
-    def _look_for(self, name: str, when: float) -> bool:
+    def _look_through(self) -> tuple[dict[str, float], float, str]:
+        """When a file of each name was written last, when any folder changed last, and what the look had to leave out."""
         ignored = {os.path.normcase(path.rstrip("/")) for path in self.status()[1]}
-        todo, count, seen = [self.project], 0, 0
+        written: dict[str, float] = {}
+        rel = os.path.relpath(self.project, self.toplevel)
+        todo, count, seen, folders, stopped = [(self.project, "" if rel == "." else rel + "/")], 0, 0, float("-inf"), ""
         while todo:
-            folder, count = todo.pop(), count + 1
+            (folder, here), count = todo.pop(), count + 1
             try:
-                if count > MAX_FOLDERS or os.lstat(folder).st_mtime > when:
-                    return True
+                folders = max(folders, os.lstat(folder).st_mtime)
                 with os.scandir(folder) as entries:
                     for entry in entries:
                         seen += 1
-                        if seen > MAX_ENTRIES:
-                            return True
-                        if entry.name == ".git" or os.path.normcase(os.path.relpath(entry.path, self.toplevel).replace("\\", "/")) in ignored:
+                        if seen > MAX_ENTRIES or count > MAX_FOLDERS:
+                            return written, folders, "the project is too large to search for a file named without its folder"
+                        if entry.name == ".git" or os.path.normcase(here + entry.name) in ignored:
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            todo += [] if is_junction(entry.path) else [entry.path]
-                        elif _same(entry.name, name) and entry.stat(follow_symlinks=False).st_mtime > when:
-                            return True
+                            todo += [] if is_junction(entry.path) else [(entry.path, f"{here}{entry.name}/")]
+                        else:
+                            name = os.path.normcase(entry.name)
+                            written[name] = max(written.get(name, float("-inf")), entry.stat(follow_symlinks=False).st_mtime)
             except OSError:
-                return True
-        return False
+                stopped = "a file or folder in the project could not be read"
+        return written, folders, stopped
 
     def _written_by(self, rel: str, when: float) -> bool:
         """The file is there and was last written by that time. The path is the repository's own text: looked up only inside it."""

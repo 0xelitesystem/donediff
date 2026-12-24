@@ -598,6 +598,11 @@ _LINE_FILTER = re.compile(
 _KEEPS_THE_END = re.compile(r"(?:tail|tee|tee-object|cat|out-host|out-string)(?![\w.-])"
                             r"|select(?:-object)? [^\n]*-last\b", re.IGNORECASE)
 _KEPT_IN_PART = re.compile(r"<persisted-output>|\boutput too large\b|\bcharacters truncated\b", re.IGNORECASE)
+# A call that holds a commit or a push and is not read as one: git's own flags stand before the word, or a script that is handed over has it.
+UNREAD_GIT = {kind: re.compile(rf"\bgit\b(?:[^\S\n]+-[^\s;&|]+(?:[^\S\n]+(?!git\b)[^\s;&|-][^\s;&|]*)?){{0,8}}[^\S\n]+{word}\b|[\"']git[\"'],[^\S\n]*[\"']{word}\b")
+              for kind, word in ((ClaimType.COMMIT_MADE, "commit"), (ClaimType.PUSHED, "push"))}
+GITS_WORDS = 4000  # letters kept of the output of a helper's call that commits or pushes; past them its two ends, with this between them
+CUT_OUT = "\n[cut out]\n"
 # Programs that print a file's lines as they are (`git show` too: a diff or a search puts its own mark or place before them).
 _FILE_PRINTERS = frozenset({"cat", "type", "gc", "get-content", "head", "tail", "less", "more", "bat", "sed", "awk", "jq"})
 _WRITTEN_FILE = re.compile(
@@ -1546,11 +1551,6 @@ def _git_commits(command: str, _depth: int = 0, _own: bool = True) -> list[tuple
     return found
 
 
-def commit_exit_hidden(command: str) -> bool:
-    """Whether the exit code in the log may be another program's than the last `git commit`'s (`git commit .. | tail -3`)."""
-    return any(not own for _, own in _git_commits(command)[-1:])
-
-
 def _first_paragraph(text: str, end: str = "") -> str:
     """git's subject: a message's lines up to the first empty one (or to the line `end`), written on one line."""
     lines = []
@@ -1590,6 +1590,27 @@ def commit_subjects(command: str, last: bool = False) -> list[str]:
     none). A message that the shell builds at run time, a file's (-F) and an editor's are not known and give nothing."""
     return [subject for words, _ in _git_commits(command)[-1 if last else 0:] if (flag := _MESSAGE_FLAG.search(words))
             for subject in _message_subjects(words, flag.end())]
+
+
+# The titles as version 0.5.0 read them: verify asks git its question again before it backs a commit (_GitCheck._denied).
+_PLAIN_MESSAGE = re.compile(r"""(?:^|\s)(?:-[A-Za-z]*m|--message)(?:=|\s+)(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"']+))""", re.DOTALL)
+_PLAIN_HEREDOC = re.compile(r"^\$\(\s*cat\s+<<-?\s*['\"]?(\w+)['\"]?\s*\n", re.DOTALL)
+
+
+@functools.lru_cache(maxsize=4096)
+def plain_subjects(command: str) -> tuple[str, ...]:
+    """The first line of each -m message behind a call's first `git commit`, in a plain reading of its quotes."""
+    start, subjects = _GIT_COMMIT.search(command), []
+    for double, single, bare in (found.groups() for found in _PLAIN_MESSAGE.finditer(command, start.end())) if start else ():
+        text = single if single is not None else bare if bare is not None else re.sub(r"\\(.)", r"\1", double)
+        if heredoc := _PLAIN_HEREDOC.match(text):
+            lines = [line.strip() for line in text[heredoc.end():].splitlines()]
+            text = next((line for line in lines if line and line != heredoc.group(1)), "")
+        elif "$(" in text or "`" in text:
+            continue  # built by the shell when it ran
+        if text.strip():
+            subjects.append(" ".join(text.strip().splitlines()[0].split()))
+    return tuple(subjects)
 
 
 def commits_missing(command: str, output: str) -> int:
@@ -1767,6 +1788,18 @@ def _read_only(norm: str) -> bool:
         w in _MAKE_DRY_RUN for w in words[1:])
 
 
+# What makes a commit or a push a dry run, or a question for its help.
+_TRIED_OUT = {ClaimType.COMMIT_MADE: re.compile(r"--(?:dry-run|short|porcelain|long|help)|-h"), ClaimType.PUSHED: re.compile(r"--(?:dry-run|help)|-h|-[ufvq46]*n[ufvq46]*")}
+
+
+def _only_tries(norm: str, form: re.Pattern[str]) -> bool:
+    """A commit or a push with such a flag; a message over several lines ends the search, since its words are no flags."""
+    words = command_words(norm)
+    if "<<" in norm or "@'" in norm or '@"' in norm:
+        words = words[:next((n for n, word in enumerate(words) if _MESSAGE_FLAG.match(word + " ")), len(words))]
+    return any(form.fullmatch(word) for word in words[2:])
+
+
 def stage_types(stage: str) -> frozenset[ClaimType]:
     norm = normalize_stage(stage)
     if not norm:
@@ -1775,7 +1808,7 @@ def stage_types(stage: str) -> frozenset[ClaimType]:
                       if pattern.match(norm))
     if found & CHECK_TYPES and (_read_only(norm) or _env_read_only(stage)):
         found -= CHECK_TYPES
-    return found
+    return frozenset(kind for kind in found if kind not in _TRIED_OUT or not _only_tries(norm, _TRIED_OUT[kind]))
 
 
 def _env_read_only(text: str) -> bool:

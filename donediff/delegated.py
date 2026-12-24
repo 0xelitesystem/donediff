@@ -36,7 +36,7 @@ import os
 import re
 from pathlib import Path
 
-from .evidence import PASS_IN_OUTPUT, check_types, failure_hints, passed_counts
+from .evidence import CUT_OUT, GITS_WORDS, PASS_IN_OUTPUT, UNREAD_GIT, check_types, failure_hints, passed_counts
 from .gaming import SETUP_KIND, AfterFetch, after_fetch_signal, signals_for_event
 from .models import CLAUDE_CODE_ACTIONS, FILE_ACTIONS, SHELL, ClaimType, Event, EventKind, Session, Source
 from .parser import (
@@ -173,14 +173,17 @@ def _complete(line: bytes, background: dict, source: Source) -> None:
     if seconds is None:
         return
     complete_background(launch, code, seconds, timestamp)
-    source.events.append(launch)
+    (source.events if launch.check_types else source.unread).append(launch)
 
 
 def _gits_words(event: Event) -> str:
     """The output's two ends for a call that commits or pushes, where git says what it did; no other output is kept."""
     if not event.check_types & {ClaimType.COMMIT_MADE, ClaimType.PUSHED}:
         return ""
-    return event.output if len(event.output) <= 4000 else event.output[:2000] + "\n" + event.output[-2000:]
+    if len(event.output) <= GITS_WORDS:
+        return event.output
+    head, tail = event.output[:GITS_WORDS // 2], event.output[-GITS_WORDS // 2:]
+    return head.rpartition("\n")[0] + CUT_OUT + tail.partition("\n")[2]  # (whole lines: the end of a cut one would be a line of its own)
 
 
 def read_source(source: Source, session: Session | None = None) -> Source:
@@ -264,7 +267,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                     command = event.command
                     if command:
                         event.check_types = check_types(command)
-                        if not event.check_types:
+                        if not event.check_types and not any(form.search(command) for form in UNREAD_GIT.values()):
                             continue
                         event.tool_input = {"command": command}
                     else:
@@ -309,7 +312,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                     event.timestamp = str(record.get("timestamp", ""))
                     if seconds is not None:
                         event.t = seconds
-                        source.events.append(event)
+                        (source.events if event.check_types or event.file_path else source.unread).append(event)
     # The agent finished when it wrote its last record. A last line that
     # does not parse is still being written: the agent has not finished.
     try:
