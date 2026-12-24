@@ -55,7 +55,7 @@ _HEX_ID = re.compile(r"[0-9a-fA-F]{7,64}")  # short id up to a full SHA-256
 _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # SHA-1 or SHA-256, as git prints it
 _EPOCH = re.compile(r"[0-9]{1,12}")
 _MOVED_AT = re.compile(r".*@\{([0-9]{1,12})\}")  # a line of git's own log of HEAD or of a branch, named by its time
-_NOT_MADE = re.compile(r"(?:checkout|reset|clone|branch):|[^:]*\((?:start|finish|abort)\):|(?:merge|pull)\b.*: Fast-forward\Z", re.I)  # to a commit that was there
+_NOT_MADE = re.compile(r"(?:checkout|reset|clone|branch):|[^:]*\((?:start|finish|abort)\):|(?:merge|pull)\b.*: Fast-forward\Z|pull\b.*: Merge made by ", re.I)  # to a commit that was there, or by a pull
 _MSYS_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
@@ -645,7 +645,9 @@ class GitRepo:
         self._commits: dict[tuple[int, int, tuple[str, ...]], list[Commit]] = {}
         self._logs: dict[str, list[tuple[str, float, str]]] = {}
         self._behind: dict[tuple[str, str], bool | None] = {}
-        self._later: dict[int, set[str]] = {}
+        self._later: dict[int, set[str] | GitError] = {}
+        self._holds: dict[str, bool] = {}
+        self._made: dict[str, str] | None = None
         self._files: dict[str, set[str]] = {}
         self._status: tuple[set[str], list[str]] | None = None
         self._remote_refs: list[str] | None = None
@@ -795,8 +797,13 @@ class GitRepo:
         it. Git adds a line for each commit, amend, rebase, reset and checkout. Or the log of a remote-tracking branch, with a
         line for each push and fetch."""
         if ref not in self._logs:
-            code, out = self._run(["log", "-g", "-z", "--no-show-signature", "--date=unix", f"--max-count={MAX_MOVES}",
-                                   "--format=%H%x1f%gd%x1f%gs", "--end-of-options", ref], check=False) if self._has_head else (1, "")
+            try:
+                code, out = self._run(["log", "-g", "-z", "--no-show-signature", "--date=unix", f"--max-count={MAX_MOVES}",
+                                       "--format=%H%x1f%gd%x1f%gs", "--end-of-options", ref], check=False) if self._has_head else (1, "")
+            except GitError:
+                if self.reason:
+                    raise
+                code, out = 1, ""  # too much to read: git does not tell, as with a new clone
             self._logs[ref] = []
             for record in out.split("\0") if code == 0 else ():
                 parts = record.split("\x1f", 2)
@@ -825,13 +832,15 @@ class GitRepo:
                 break
         return self.commits_between(start, until, tuple(tips)[:MAX_TIPS]) if tips else []
 
-    def made_here(self, commits: list[Commit], when: float) -> list[Commit]:
+    def made_here(self, commits: list[Commit], when: float, by: str = "") -> list[Commit]:
         """Those of the commits that HEAD's own log shows being made in this work tree (another agent may work in a second one of
-        the same repository, and a pull brings others'); all of them when git may not know that time any more."""
+        the same repository, and a pull brings others'), with `by` those that this git command made; all of them when git may not
+        know that time any more."""
         if not commits or not self.remembers(when):
             return commits
-        made = {sha for sha, _, move in self._moves() if not _NOT_MADE.match(move)}
-        return [commit for commit in commits if commit.sha in made]
+        if self._made is None:
+            self._made = {sha: move for sha, _, move in self._moves() if not _NOT_MADE.match(move)}
+        return [commit for commit in commits if commit.sha in self._made and self._made[commit.sha].startswith(by)]
 
     def tracked(self, commit: Commit) -> bool:
         """Whether every local branch with the commit has its branch of a remote here (its upstream, or one of its name): when that was
@@ -841,16 +850,22 @@ class GitRepo:
         rows = [line.split("\0") for line in out.split("\n") if "\0" in line]
         return bool(rows) and all(upstream in remote or any(ref.endswith("/" + name) for ref in remote) for name, upstream in rows)
 
-    def changed_since(self, when: float) -> set[str]:
+    def changed_since(self, when: float) -> set[str] | GitError:
         """Paths (repository-relative, forward slashes) that commits made after that time
-        changed, read in one call."""
+        changed, read in one call; the error when that is too much to read (weeks of others' work), which says nothing of
+        the other claims."""
         key = int(when)
         if key not in self._later:
-            _, out = self._run(["log", "-z", "--branches", "--no-show-signature", "--no-ext-diff",
-                                "--no-textconv", "--no-renames", "--diff-merges=first-parent",
-                                "--name-only", f"--since=@{key}", "--format=",
-                                "--end-of-options", "HEAD"]) if self._has_head else (0, "")
-            self._later[key] = {p.lstrip("\n") for p in out.split("\0")} - {""}
+            try:
+                _, out = self._run(["log", "-z", "--branches", "--no-show-signature", "--no-ext-diff",
+                                    "--no-textconv", "--no-renames", "--diff-merges=first-parent",
+                                    "--name-only", f"--since=@{key}", "--format=",
+                                    "--end-of-options", "HEAD"]) if self._has_head else (0, "")
+                self._later[key] = {p.lstrip("\n") for p in out.split("\0")} - {""}
+            except GitError as exc:
+                if self.reason:
+                    raise
+                self._later[key] = exc
         return self._later[key]
 
     def files_in(self, commit: Commit) -> set[str]:
@@ -955,6 +970,11 @@ class GitRepo:
             pushed.append(had is False and bool(later) and all(move == "update by push" for move in later))
         return False if pushed and len(pushed) == len(named) and all(pushed) and self.remembers(when) else None
 
+    def pushed(self, refs: list[str], start: float, until: float) -> bool:
+        """Whether git wrote down a push to one of these remote-tracking branches in that time."""
+        return any(move == "update by push" and start <= at <= until
+                   for ref in refs[:MAX_REFS] if "/" in ref for _, at, move in self._moves(f"refs/remotes/{ref}"))
+
     def _is_behind(self, sha: str, tip: str) -> bool | None:
         """Whether a commit is one of those that another one has behind it, or that one itself; None when git cannot say."""
         if (sha, tip) not in self._behind:
@@ -966,12 +986,14 @@ class GitRepo:
     def has_commit(self, sha: str) -> bool:
         return self._commit_id(sha) is not None
 
-    def made_at(self, sha: str) -> float | None:
-        """The committer time of the commit with that id; None when there is none, or git gives no time."""
+    def commit(self, sha: str) -> Commit | None:
+        """The commit with that id (its title is not read), or None; its time is infinite when git gives none."""
         full = self._commit_id(sha)
-        _, out = self._run(["log", "-z", "--no-show-signature", "--max-count=1", "--format=%ct", "--end-of-options", full]) if full else (0, "")
+        if full is None:
+            return None
+        _, out = self._run(["log", "-z", "--no-show-signature", "--max-count=1", "--format=%ct", "--end-of-options", full])
         out = out.strip("\0\n")
-        return float(out) if _EPOCH.fullmatch(out) else None
+        return Commit(full, float(out) if _EPOCH.fullmatch(out) else float("inf"), "")
 
     # -- paths ----------------------------------------------------------------
 
@@ -995,6 +1017,11 @@ class GitRepo:
 
         Its parts are looked up on disk one by one, from the resolved root down, and a link counts as a way out, so
         nothing that a transcript names is followed. A part that is gone ends the walk."""
+        if folder not in self._holds:
+            self._holds[folder] = self._walk(folder)
+        return self._holds[folder]
+
+    def _walk(self, folder: str) -> bool:
         for said, real in ((self._said, self.project), (norm_path(self.toplevel), self.toplevel)):
             if not said or not (folder + "/").startswith(said.rstrip("/") + "/"):
                 continue
@@ -1021,7 +1048,9 @@ class GitRepo:
         it holds was there then. Returns ("commit", short
         id), ("working", "") for an uncommitted change, ("ignored", "")
         when git ignores the path, ("later", "") for a commit made after
-        `until`, or ("none", "").
+        `until`, ("rewritten", "") when only a commit made after `since` has it and
+        the file was written after that too, ("unknown", why) when the commits after
+        `until` are too much to read, or ("none", "").
         """
         def hit(path: str) -> bool:
             if any(_same(rel, path) for rel in rels):
@@ -1029,9 +1058,12 @@ class GitRepo:
             return name is not None and _same(path.rsplit("/", 1)[-1], name) \
                 and self._in_project(path)
 
+        rewritten = False
         for commit in commits:
-            if any(hit(p) and (commit.time <= since or self._written_by(p, since)) for p in self.files_in(commit)):
+            held = [p for p in self.files_in(commit) if hit(p)]
+            if any(commit.time <= since or self._written_by(p, since) for p in held):
                 return "commit", commit.short
+            rewritten = rewritten or bool(held)
         changed, ignored = self.status()
         if any(hit(p) for p in changed):
             return "working", ""
@@ -1040,14 +1072,18 @@ class GitRepo:
                 if _same(rel, path) or (path.endswith("/") and os.path.normcase(rel)
                                         .startswith(os.path.normcase(path))):
                     return "ignored", ""
-        if until is not None and any(hit(p) for p in self.changed_since(until)):
+        later = self.changed_since(until) if until is not None else ()
+        if isinstance(later, GitError):
+            return "unknown", str(later)
+        if any(hit(p) for p in later):
             return "later", ""
-        return "none", ""
+        return "rewritten" if rewritten else "none", ""
 
     def _written_by(self, rel: str, when: float) -> bool:
-        """The file is there and was last written by that time."""
+        """The file is there and was last written by that time. The path is the repository's own text: looked up only inside it."""
+        place = confined(rel, self.toplevel)
         try:
-            return os.lstat(os.path.join(self.toplevel, rel)).st_mtime <= when
+            return place is not None and os.lstat(place).st_mtime <= when
         except OSError:
             return False
 
