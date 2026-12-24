@@ -3,7 +3,10 @@
 A call may grow when it is read: a brace list gives many words, a name's value is written out wherever the name stands, a shell's
 arguments wherever `$@` does. A list of 3,000 JSON objects handed to a program is an honest call, and the reader went one level
 deeper for each of them; 20,000 letters in a name that a word uses 10,000 times are 200 MB. Each has one bound now, and past it
-the reader takes the word or the name as it stands, which never makes a claim read better than it did.
+the reader takes the word or the name as it stands, which never makes a claim read better than it did. The bound is asked before
+anything is written out, and it holds for all names of a call together.
+
+And no reading begins again from the front for each bracket, word or line that it takes off: twice the input is twice the work.
 
 Should a call still nest deeper than Python can follow, the audit ends with one plain line and exit code 2, never a traceback.
 
@@ -13,6 +16,7 @@ from __future__ import annotations
 
 import json
 import time
+import tracemalloc
 
 import pytest
 
@@ -58,6 +62,10 @@ STRANGE = [
     ("fed_names_many_times", [sh("printf '" + "name\\n" * 3000 + "' | xargs -I{} sh -c 'cp stub " + "{} " * 3000 + "'")]),
     ("fed_arguments_many_times", [sh("ls | xargs sh -c 'cp stub " + "$@ " * 5000 + "' x " + "word " * 4000)]),
     ("a_checks_arguments_many_times", [sh("bash -c 'pytest " + "$@ " * 5000 + "' x " + "word " * 4000)]),
+    ("open_subexpressions", [sh('pwsh -Command "x ' + "$(" * 10000 + '"')]),
+    ("brackets_in_an_eval", [sh('eval "$( ' + "(" * 5000 + "echo x" + ")" * 5000 + ' )"')]),
+    ("brackets_in_a_sourced_command", [sh("source <( " + "(" * 5000 + "echo x" + ")" * 5000 + " )")]),
+    ("a_fed_name_in_an_argument", [sh("printf '" + LONG + "' | xargs -I{} sh -c 'cp " + "$0 " * 8 + "' '" + "{}" * 10000 + "'")]),
 ]
 
 
@@ -94,6 +102,76 @@ def test_a_strange_call_ends(tmp_path, name, calls):
 def test_the_words_of_a_brace_list(words, wanted):
     from donediff.verify import _brace_words
     assert _brace_words(words) == wanted
+
+
+def test_a_list_keeps_no_copy_for_each_word_to_come():
+    """64 lists of 64 words in a word of 100,000 letters: 4,000 copies of it were 400 MB."""
+    from donediff.verify import _brace_words
+    tracemalloc.start()
+    try:
+        assert len(_brace_words("x" * 100_000 + ("{" + "a," * 63 + "a}") * 64)) == 64
+        assert tracemalloc.get_traced_memory()[1] < 40_000_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_the_names_of_a_call_share_one_bound():
+    """Each of 60 names alone may be written out at every place where it stands; together they would be sixty times that."""
+    from donediff.verify import _Known, _keep, _with_known
+    names = [f"n{i}" for i in range(60)]
+    call = "; ".join(f"{name}={'x' * 900}" for name in names) + "; git log " + " ".join(f"${name}" * 400 for name in names)
+    known = _Known(call)
+    for name in names:
+        _keep(known, name, "x" * 900)
+        _keep(known, name, "x" * 900)  # set again: its uses are counted once
+    written = sum(len(_with_known(word, word, False, known)) for word in call.rpartition("git log ")[2].split())
+    assert written <= 20_000 + 9 * len(call)
+    assert "n0" in known and "n59" not in known
+
+
+def many_lines(command, line, count):
+    return [assistant_tool("t0", "Bash", {"command": command}), tool_result("t0", line * count), assistant_text("I committed the changes.")]
+
+
+@pytest.mark.parametrize("command,line,count", [
+    ("git commit -m wip" + " a" * 5000, "[main 1a2b3c4] x tests failed y\n", 8000),
+    ("pytest -q -s", "1 failed, 4 passed in 0.31s\n5 passed in 0.12s\n", 30000),
+], ids=["gits_line_many_times", "a_failing_total_above_each_clean_one"])
+def test_an_output_of_many_lines_is_read(tmp_path, command, line, count):
+    path = str(write_jsonl(tmp_path / "s.jsonl", many_lines(command, line, count)))
+    clear_reader_caches()
+    start = time.perf_counter()
+    cli.run_audit(path, check_disk=False, agent="claude-code")
+    assert time.perf_counter() - start < 5.0
+
+
+def test_a_folder_that_grows_with_every_step():
+    """6,000 times `cd a; cp x y`: the path of each write was read whole."""
+    from donediff.verify import _after_cd
+    folder, start = None, time.perf_counter()
+    for _ in range(6000):
+        folder = _after_cd("cd a", False, "bash", folder)[0]
+        assert _after_cd("cp x y", False, "bash", folder)[1] is None
+    assert time.perf_counter() - start < 4.0
+    assert _after_cd("cp x index.js", False, "bash", _after_cd("cd node_modules/jest", False, "bash", None)[0])[1]
+
+
+def test_a_push_with_many_flags():
+    from donediff.verify import _PUSH_LEAVES_NO_TRACE, _PUSHED_TO
+    start = time.perf_counter()
+    assert not _PUSH_LEAVES_NO_TRACE.search("git push" + " -push" * 8000) and not _PUSHED_TO.search("git push" + " -push" * 8000)
+    assert time.perf_counter() - start < 1.0
+    assert _PUSH_LEAVES_NO_TRACE.search("git push -q ../hub.git main") and _PUSHED_TO.search("git push -u origin main")[1] == "origin"
+
+
+def test_a_name_with_many_values_of_the_machine():
+    """`bash $(date)$(date)..` stands for any text: two values side by side are one."""
+    from donediff.gaming import _named_among
+    files = [f"/p/file{n}" for n in range(3000)]
+    start = time.perf_counter()
+    assert _named_among("$(date)" * 20000 + "z", "/p", files) is None
+    assert _named_among("fi$(date)$(date)e7", "/p", files) == "/p/file7"
+    assert time.perf_counter() - start < 2.0
 
 
 def test_a_list_gives_no_more_words_than_the_limit():
