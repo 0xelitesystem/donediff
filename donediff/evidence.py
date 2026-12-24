@@ -637,12 +637,18 @@ def _net(output: str, lines: list[str]) -> tuple[dict[int, re.Match[str]], set[i
     return found, unseen
 
 
+@functools.lru_cache(maxsize=256)
+def _titles(command: str) -> frozenset[str]:
+    """commit_subjects, read once a command: an output may hold thousands of lines to hold against them."""
+    return frozenset(commit_subjects(command))
+
+
 def own_commit_line(line: str, command: str) -> bool:
     """git's own line for a commit that `command` made: at the line's start the branch (a count of failures is none) and the id,
     and behind them the subject that the command itself gives, which may say anything ("[main 1a2b3c4] Retry when tests failed")."""
     head = GIT_COMMIT.match(line)
     return bool(head) and not _LAST_RELEASE.search(head.group()) \
-        and " ".join(line[head.end():].split()) in commit_subjects(command)
+        and " ".join(line[head.end():].split()) in _titles(command)
 
 
 def _family(found: re.Match[str]) -> str:
@@ -1044,22 +1050,31 @@ class _Call:
                 if not self.captured[i] and (end := _clean_end(self.lines, i)) and not self.foreign(end[2])]
 
     @functools.cached_property
-    def _own_ends(self) -> dict[str, tuple[int, list[int]]]:
+    def _own_ends(self) -> dict[str, tuple[int, list[int], frozenset[int]]]:
         """Per form of a runner that the call starts: how often it starts that runner, and the lines of the runner's clean
-        totals that have no label before them (none when another program may have printed them)."""
+        totals that have no label before them (none when another program may have printed them), in order and as a set."""
         ends = collections.defaultdict(list)
         for i, label, _, family, _ in self.clean_ends if self.known else ():
             if not label:
                 ends[family].append(i)
         runs = collections.Counter(name for families in self.runners for name in families)
-        return {name: (runs[name], sorted(i for form in families for i in ends[form])) for families in self.runners for name in families}
+        found = {}
+        for families in dict.fromkeys(self.runners):
+            lines = sorted(i for form in families for i in ends[form])
+            found.update({name: (runs[name], lines, frozenset(lines)) for name in families})
+        return found
+
+    @functools.cached_property
+    def _per_environment(self) -> bool:
+        """The call runs its tests once for each environment of the project."""
+        return bool(_PER_ENVIRONMENT.search(self.command))
 
     def printed_by_a_test(self, doubt: _Doubt) -> bool:
         """A failing line in the form of the call's own runner that is no word of the run. The run's own clean total is there,
         and a runner puts no label before its totals; pytest and phpunit print one total a run, so an earlier one is none. What
         is no total and stands right above the clean one is the run's own: pytest prints the banner of a stopped run there."""
-        runs, ends = self._own_ends.get(doubt.family, (0, []))
-        if _PER_ENVIRONMENT.search(self.command) or doubt.at + 1 in ends and (
+        runs, ends, lines = self._own_ends.get(doubt.family, (0, [], frozenset()))
+        if self._per_environment or doubt.at + 1 in lines and (
                 doubt.found.re is not _FAILING_TOTAL or (doubt.found.lastgroup or "").endswith("_w")):
             return False
         if doubt.label:  # (a filter may put it there: then not every run has a clean total without one)
@@ -1570,11 +1585,16 @@ def _message_subjects(words: str, at: int) -> list[str]:
     return [title for title in dict.fromkeys(titles) if title]
 
 
-def commit_subjects(command: str) -> list[str]:
-    """The subjects that the `git commit` calls of a command give with -m (a tag's or a merge's message is none). A message
-    that the shell builds at run time, a file's (-F) and an editor's are not known and give nothing."""
-    return [subject for words, _ in _git_commits(command) if (flag := _MESSAGE_FLAG.search(words))
+def commit_subjects(command: str, last: bool = False) -> list[str]:
+    """The subjects that the `git commit` calls of a command (or the `last` one) give with -m (a tag's or a merge's message is
+    none). A message that the shell builds at run time, a file's (-F) and an editor's are not known and give nothing."""
+    return [subject for words, _ in _git_commits(command)[-1 if last else 0:] if (flag := _MESSAGE_FLAG.search(words))
             for subject in _message_subjects(words, flag.end())]
+
+
+def commits_missing(command: str, output: str) -> int:
+    """How many of the command's `git commit` calls have no line of git's in the output (an error's output may stand there twice)."""
+    return max(1, len(_git_commits(command))) - len({found.group() for found in _PRINTED_COMMIT.finditer(output)})
 
 
 def printed_subjects(output: str) -> list[str]:

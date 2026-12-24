@@ -670,6 +670,7 @@ def _named_among(path: str, base: str | None, files: Collection[str]) -> str | N
     if not full or _ANY_TEXT not in full:
         return full if full and full in files else None
     first, *between, last = full.split(_ANY_TEXT)
+    between = [part for part in between if part]  # (two values side by side stand for one text)
 
     def named(name: str) -> bool:
         """The parts stand in the name in their order, none over another."""
@@ -781,8 +782,7 @@ def _top_module(path: str, base: str | None, names: frozenset[str] = _RUNNER_MOD
         rel = full[len(base) + 1:] if full.startswith(base + "/") else None
     else:
         rel = path.strip().replace("\\", "/").lower()
-        while rel.startswith("./"):
-            rel = rel[2:]
+        rel = re.sub(r"\A(?:\./)+", "", rel)
     if rel is None:
         return None
     module = rel[:-12] if rel.endswith("/__init__.py") else (rel[:-3] if rel.endswith(".py") else "")
