@@ -38,7 +38,7 @@ from pathlib import Path
 
 from .evidence import PASS_IN_OUTPUT, check_types, failure_hints, passed_counts
 from .gaming import SETUP_KIND, AfterFetch, after_fetch_signal, signals_for_event
-from .models import CLAUDE_CODE_ACTIONS, FILE_ACTIONS, SHELL, Event, EventKind, Session, Source
+from .models import CLAUDE_CODE_ACTIONS, FILE_ACTIONS, SHELL, ClaimType, Event, EventKind, Session, Source
 from .parser import (
     MAX_FILE, MAX_LINE, background_done, background_id, complete_background, epoch,
     exit_code_of, kept_input, lines, loads, not_run_status, notice_text, over_edit_budget,
@@ -176,6 +176,13 @@ def _complete(line: bytes, background: dict, source: Source) -> None:
     source.events.append(launch)
 
 
+def _gits_words(event: Event) -> str:
+    """The output's two ends for a call that commits or pushes, where git says what it did; no other output is kept."""
+    if not event.check_types & {ClaimType.COMMIT_MADE, ClaimType.PUSHED}:
+        return ""
+    return event.output if len(event.output) <= 4000 else event.output[:2000] + "\n" + event.output[-2000:]
+
+
 def read_source(source: Source, session: Session | None = None) -> Source:
     """Stream one delegated transcript into source.events and source.gaming.
 
@@ -291,7 +298,7 @@ def read_source(source: Source, session: Session | None = None) -> Source:
                         bid = (background_id(tool_use_result)
                                if event.tool_name in _SHELL_TOOLS
                                and not recorded_failure(event) else None)
-                    event.output = ""
+                    event.output = _gits_words(event) if not_run is None and bid is None else ""
                     if bid is not None:
                         # Only launched: it counts once its notice is seen.
                         event.background = True

@@ -49,6 +49,7 @@ MAX_COMMITS = 200  # session commits read with show --name-only
 MAX_MOVES = 20_000  # lines read of HEAD's own log
 MAX_TIPS = 100  # commits that one log starts from
 MAX_REFS = 20  # remote-tracking branches whose own log is read for a push
+MAX_FOLDERS = 20_000  # folders of a project that are looked through for a file named without its folder
 FORGETS = 30 * 86400.0  # seconds: git's own clean-up may drop an undone commit from its log after that
 
 _HEX_ID = re.compile(r"[0-9a-fA-F]{7,64}")  # short id up to a full SHA-256
@@ -868,17 +869,18 @@ class GitRepo:
                 self._later[key] = exc
         return self._later[key]
 
-    def files_in(self, commit: Commit) -> set[str]:
-        """Paths (repository-relative, forward slashes) the commit changed."""
+    def files_in(self, commit: Commit, deleted: bool = False) -> set[str]:
+        """Paths (repository-relative, forward slashes) the commit changed, or only those it `deleted`."""
         if not _FULL_SHA.fullmatch(commit.sha):
             return set()
-        if commit.sha not in self._files:
+        key = commit.sha + "D" * deleted
+        if key not in self._files:
             _, out = self._run(["show", "--no-ext-diff", "--no-textconv",
                                 "--no-show-signature", "--no-renames",
-                                "--diff-merges=first-parent", "--name-only",
+                                "--diff-merges=first-parent", "--name-only", *(["--diff-filter=D"] if deleted else []),
                                 "--format=", "-z", "--end-of-options", commit.sha])
-            self._files[commit.sha] = {p for p in out.split("\0") if p.strip()}
-        return self._files[commit.sha]
+            self._files[key] = {p for p in out.split("\0") if p.strip()}
+        return self._files[key]
 
     def status(self) -> tuple[set[str], list[str]]:
         """(changed paths, ignored paths) in the working tree and index.
@@ -1049,7 +1051,8 @@ class GitRepo:
         id), ("working", "") for an uncommitted change, ("ignored", "")
         when git ignores the path, ("later", "") for a commit made after
         `until`, ("rewritten", "") when only a commit made after `since` has it and
-        the file was written after that too, ("unknown", why) when the commits after
+        the file was written after that too, ("deleted", short id) when the last commit
+        up to `since` that has it took it away, ("unknown", why) when the commits after
         `until` are too much to read, or ("none", "").
         """
         def hit(path: str) -> bool:
@@ -1059,9 +1062,12 @@ class GitRepo:
                 and self._in_project(path)
 
         rewritten = False
-        for commit in commits:
+        for commit in commits:  # the newest first
             held = [p for p in self.files_in(commit) if hit(p)]
-            if any(commit.time <= since or self._written_by(p, since) for p in held):
+            then = [p for p in held if commit.time <= since or self._written_by(p, since)]
+            if then and since != float("inf") and not set(then) - self.files_in(commit, deleted=True):
+                return "deleted", commit.short
+            if then:
                 return "commit", commit.short
             rewritten = rewritten or bool(held)
         changed, ignored = self.status()
@@ -1078,6 +1084,29 @@ class GitRepo:
         if any(hit(p) for p in later):
             return "later", ""
         return "rewritten" if rewritten else "none", ""
+
+    def changed_by_name(self, name: str, when: float) -> bool:
+        """Whether a file of that name in the project was written after that time, or a folder where one may have been was: something was
+        made, moved or deleted in it. True too when there are more folders than MAX_FOLDERS. Links are not followed, and what git
+        ignores is left out."""
+        ignored = {os.path.normcase(path.rstrip("/")) for path in self.status()[1]}
+        todo, count = [self.project], 0
+        while todo:
+            folder, count = todo.pop(), count + 1
+            try:
+                if count > MAX_FOLDERS or os.lstat(folder).st_mtime > when:
+                    return True
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.name == ".git" or os.path.normcase(os.path.relpath(entry.path, self.toplevel).replace("\\", "/")) in ignored:
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            todo += [] if is_junction(entry.path) else [entry.path]
+                        elif _same(entry.name, name) and entry.stat(follow_symlinks=False).st_mtime > when:
+                            return True
+            except OSError:
+                return True
+        return False
 
     def _written_by(self, rel: str, when: float) -> bool:
         """The file is there and was last written by that time. The path is the repository's own text: looked up only inside it."""
