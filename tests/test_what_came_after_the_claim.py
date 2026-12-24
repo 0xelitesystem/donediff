@@ -166,7 +166,7 @@ AGAIN = "git push || (git pull --rebase && git push)"
     (AGAIN, REJECTED + "\nTo ../hub.git\n * [new branch]      main -> main", Verdict.VERIFIED),
     ("git push || git push --force-with-lease", REJECTED + "\nTo ../hub.git\n + 1111111...2222222 main -> main (forced update)", Verdict.VERIFIED),
     ("git push 2>&1 | tail -1", "   1111111..2222222  main -> main", Verdict.VERIFIED),
-    ("git push -q || true", "", Verdict.VERIFIED),
+    ("git push -q || true", "", Verdict.UNVERIFIED),  # no word of git, and the exit code is another step's
 ], ids=["behind_a_pipe", "or_true", "no_remote", "one_of_two", "again", "again_a_new_branch", "again_by_force", "it_went_in", "quiet"])
 def test_what_the_output_says_of_a_push_in_the_log_alone(tmp_path, command, printed, wanted):
     records = call(1, 0, command, printed) + [at(assistant_text(PUSHED), 5)]
@@ -176,12 +176,20 @@ def test_what_the_output_says_of_a_push_in_the_log_alone(tmp_path, command, prin
 
 @needs_git
 @pytest.mark.parametrize("by_hand", [False, True], ids=["by_the_agent", "by_hand"])
-def test_a_commit_right_after_the_claim_denies_no_push(tmp_path, by_hand):
-    """There was nothing left to push, and the commit of a minute later was not claimed."""
+@pytest.mark.parametrize("printed,wanted", [("Everything up-to-date", Verdict.UNVERIFIED), (WENT_IN, Verdict.VERIFIED)], ids=["nothing_to_push", "it_went_in"])
+def test_a_commit_right_after_the_claim_denies_no_push(tmp_path, by_hand, printed, wanted):
+    """The commit of a minute later was not claimed. Version 0.5.0 took it for the claimed one, so only a push that git wrote down backs
+    the claim against it."""
     repo = with_remote(tmp_path, 71)
-    records = call(1, 5, "git push", "Everything up-to-date") + [at(assistant_text(PUSHED), 10)]
+    if printed == WENT_IN:
+        git(repo, "reset", "-q", "--hard", "HEAD~1", date=date(1))
+        commit_file(repo, "src/page.py", "Add page", date=date(3))
+        seen(repo, date(6))
+        commit_file(repo, "src/cache.py", "Add cache", date=date(71))
+    records = call(1, 5, "git push", printed) + [at(assistant_text(PUSHED), 10)]
     records += ([] if by_hand else call(2, 70, "git commit -m 'Add cache'")) + [at(assistant_text("Next step."), 700)]
-    assert read(tmp_path, repo, records, ClaimType.PUSHED).verdict is Verdict.VERIFIED
+    finding = read(tmp_path, repo, records, ClaimType.PUSHED)
+    assert finding.verdict is wanted, finding.evidence
 
 
 # -- a commit's id ---------------------------------------------------------------------------------------------------------------------

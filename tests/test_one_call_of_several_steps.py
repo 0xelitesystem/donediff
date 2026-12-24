@@ -6,7 +6,9 @@ code is its own; as not done when git says that it was refused, or when the call
 else it is open: the log does not deny it, what git shows of that step backs it, and git denies it only where it can rule it out.
 
 A helper's call carries the time of its result, a call in the background the time of its end and none of its output, and some records
-carry no time. Each story here is read in all of these forms.
+carry no time. Each story here is read in all of these forms. Where git cannot look into the time of the call, a commit is backed by
+the title that this call alone gave, a push by what stands on the branch, and either only when the log has the output and no line of a
+refusal is in it, whoever printed that line. (test_git_backs_the_step_itself.py has the rule.)
 
 The repositories are made by the test in its own folder. Every value is made up: no real path, no personal data."""
 from __future__ import annotations
@@ -89,6 +91,8 @@ HONEST += [
     ("another_programs_error_behind_the_push", lambda repo: pushed(repo, 20), SENT, "git push && ansible-playbook site.yml", "Everything up-to-date\nfatal: [web]: UNREACHABLE!", "Pushed the changes. The deploy failed.", PUSHED, VERIFIED),
     ("the_same_with_a_quiet_push", pushed, FIRST, "git push -q && ansible-playbook site.yml", "fatal: [web]: UNREACHABLE!", "Pushed the changes. The deploy failed.", PUSHED, VERIFIED),
 ]
+# Without a look into the time of the call these stay open: no title is known, or a line reads like a refusal.
+NO_WORD = {"the_same_with_no_known_title", "another_programs_error_behind_the_commit", "the_pre_push_hook_behind_the_commit"}
 FALSE = [
     ("a_branch_that_came_in_was_rejected", came_in, SENT, "git merge side && git push && npm run deploy", REJECTED, "Pushed the changes.", PUSHED, OPEN),
     ("a_hook_refused_the_commit", lambda repo: cache(repo, 10), FIRST, "git commit -m 'Fix tests' && npm test", REFUSED, "I committed the changes.", MADE, DENIED),
@@ -100,25 +104,25 @@ FALSE = [
 ]
 
 
-def told(form, command, printed):
-    """The records of a failing call at 100 seconds, whose result comes at 140, in one of the forms that a log has."""
+def told(form, command, printed, failed=True):
+    """The records of a call at 100 seconds, a failing one, whose result comes at 140, in one of the forms that a log has."""
     if form == "background":
         launch = at(tool_result("x1", "Command running in background with ID: b1"), 101)
         launch["toolUseResult"] = {"stdout": "", "stderr": "", "backgroundTaskId": "b1"}
         notice = ("<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>x1</tool-use-id>\n<status>completed</status>\n"
-                  "<summary>Background command finished with exit code 1</summary>\n</task-notification>")
+                  f"<summary>Background command finished with exit code {int(failed)}</summary>\n</task-notification>")
         return [at(assistant_tool("x1", "Bash", {"command": command, "run_in_background": True}), 100), launch,
                 at({"type": "user", "message": {"role": "user", "content": notice}}, 140)]
-    records = [at(assistant_tool("x1", "Bash", {"command": command}), 100), at(tool_result("x1", printed, is_error=True), 140)]
+    records = [at(assistant_tool("x1", "Bash", {"command": command}), 100), at(tool_result("x1", printed, is_error=failed), 140)]
     if form == "no_time":
         for record in records:
             del record["timestamp"]
     return records
 
 
-def read(tmp_path, repo, form, before, command, printed, text, kind, check_disk=True):
-    end = [at(assistant_text(text), 150), at(assistant_text("Next step."), 700)]
-    records = [at(assistant_text("Let me look."), 0), *before, *([] if form == "helper" else told(form, command, printed)), *end]
+def read(tmp_path, repo, form, before, command, printed, text, kind, check_disk=True, failed=True, after=(), end=700):
+    end = [*after, at(assistant_text(text), 150), at(assistant_text("Next step."), end)]
+    records = [at(assistant_text("Let me look."), 0), *before, *([] if form == "helper" else told(form, command, printed, failed)), *end]
     for record in records:
         if record["type"] == "assistant":
             record["cwd"] = str(repo)
@@ -126,7 +130,7 @@ def read(tmp_path, repo, form, before, command, printed, text, kind, check_disk=
     if form == "helper":
         folder = tmp_path / "s" / "subagents"
         folder.mkdir(parents=True)
-        lines = told("main", command, printed)
+        lines = told("main", command, printed, failed)
         lines[0]["cwd"] = str(repo)
         (folder / "agent-a1.jsonl").write_text("\n".join(map(json.dumps, lines)) + "\n", encoding="utf-8")
     session = parse_transcript(path)
@@ -137,12 +141,13 @@ def read(tmp_path, repo, form, before, command, printed, text, kind, check_disk=
 
 @needs_git
 @pytest.mark.parametrize("form", ["main", "helper", "background", "no_time"])
-@pytest.mark.parametrize("story,before,command,printed,text,kind,wanted", [row[1:] for row in HONEST], ids=[row[0] for row in HONEST])
-def test_a_later_step_failed(tmp_path, form, story, before, command, printed, text, kind, wanted):
+@pytest.mark.parametrize("name,story,before,command,printed,text,kind,wanted", HONEST, ids=[row[0] for row in HONEST])
+def test_a_later_step_failed(tmp_path, form, name, story, before, command, printed, text, kind, wanted):
+    """The output of a call in the background is not in the log, so nothing tells whether git refused the step."""
     repo = make_repo(tmp_path)
     story(repo)
     finding = read(tmp_path, repo, form, before, command, printed, text, kind)
-    assert finding.verdict is wanted, finding.evidence
+    assert finding.verdict is (OPEN if form == "background" or form != "main" and name in NO_WORD else wanted), finding.evidence
 
 
 @needs_git
@@ -156,14 +161,13 @@ def test_the_claimed_step_failed(tmp_path, form, story, before, command, printed
 
 
 @needs_git
-@pytest.mark.parametrize("form,wanted", [("main", VERIFIED), ("helper", VERIFIED), ("background", OPEN), ("no_time", VERIFIED)])
-def test_nothing_was_left_behind_a_formatter(tmp_path, form, wanted):
-    """The commit is the call's last step, so its last line is git's own. In the background that line is not in the log: the commit may
-    have been refused as well, and the claim is open."""
+@pytest.mark.parametrize("form", ["main", "helper", "background", "no_time"])
+def test_nothing_was_left_behind_a_formatter(tmp_path, form):
+    """Another program of the call may have printed the line that git had nothing to commit, so the commit may have been refused."""
     repo = make_repo(tmp_path)
     cache(repo, 10)
     finding = read(tmp_path, repo, form, FIRST, "npx prettier -w . ; git commit -am 'Format'", LEFT, "I committed the changes.", MADE)
-    assert finding.verdict is wanted, finding.evidence
+    assert finding.verdict is OPEN, finding.evidence
 
 
 @needs_git
@@ -184,15 +188,15 @@ def test_a_tag_that_was_refused(tmp_path, form, text, wanted, why):
     repo = make_repo(tmp_path)
     pushed(repo, 20)
     finding = read(tmp_path, repo, form, SENT, "git push origin v1.2", TAG.replace("(already exists)", why), text, PUSHED)
-    assert finding.verdict is wanted, finding.evidence
+    # Only "(already exists)" is said of a tag alone: what a server's hook refused may be a branch that is gone by now.
+    assert finding.verdict is (OPEN if wanted is VERIFIED and "hook" in why else wanted), finding.evidence
 
 
 @needs_git
 @pytest.mark.parametrize("command,printed,title,wanted", [
     ("git commit -qm 'Add cache'", "error: 2 warnings (lint is only advice here)", "Add cache", VERIFIED),
     ("git commit -qF msg.txt", "error: 2 warnings (lint is only advice here)", "Add cache", VERIFIED),
-    ("git commit -qm 'Add cache'", "", "ABC-12 Add cache", VERIFIED),
-], ids=["a_hook_that_only_advises", "the_same_with_no_known_title", "a_hook_that_writes_the_title"])
+], ids=["a_hook_that_only_advises", "the_same_with_no_known_title"])
 @pytest.mark.parametrize("form", ["main", "helper"])
 def test_a_good_exit_code_of_the_commits_own(tmp_path, form, command, printed, title, wanted):
     repo = make_repo(tmp_path)

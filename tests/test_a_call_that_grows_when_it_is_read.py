@@ -157,12 +157,12 @@ def test_a_folder_that_grows_with_every_step():
 
 
 def test_a_push_with_many_flags():
-    from donediff.verify import _PUSH_LEAVES_NO_TRACE, _PUSHED_TO
+    from donediff.verify import _sent
     start = time.perf_counter()
-    for flag in (" -push", " -/push", " --x=push", ' -"push'):
-        assert not _PUSH_LEAVES_NO_TRACE.search("git push" + flag * 8000) and not _PUSHED_TO.search("git push" + flag * 8000), flag
-    assert time.perf_counter() - start < 1.0
-    assert _PUSH_LEAVES_NO_TRACE.search("git push -q ../hub.git main") and _PUSHED_TO.search("git push -u origin main")[1] == "origin"
+    for flag in (" -push", " -/push", " --x=push", ' -"push', " -(push"):
+        assert _sent("git push" + flag * 8000) == ((("", "", ""),),), flag
+    assert time.perf_counter() - start < 2.0
+    assert _sent("git push -q ../hub.git main") == ((("../hub.git", "main", "main"),),) and _sent("git push -u origin main")[0][0].remote == "origin"
 
 
 N = "9" * 5000

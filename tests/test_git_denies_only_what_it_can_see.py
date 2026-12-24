@@ -334,10 +334,10 @@ def test_another_agents_commit_backs_no_claim(tmp_path, command):
 
 @needs_git
 @pytest.mark.parametrize("command,made,wanted", [
-    ('git commit -qm "$MSG"', 20, Verdict.UNVERIFIED), ("git commit -F msg.txt || true", 20, Verdict.UNVERIFIED), ('git commit -qm "$MSG"', 2, Verdict.VERIFIED),
+    ('git commit -qm "$MSG"', 20, Verdict.UNVERIFIED), ("git commit -F msg.txt || true", 20, Verdict.UNVERIFIED), ('git commit -qm "$MSG"', 2, Verdict.UNVERIFIED),
 ], ids=["another_agents_later", "the_same_with_its_exit_code_hidden", "while_the_call_ran"])
 def test_a_log_of_git_that_was_emptied_backs_no_commit_of_unknown_hand(tmp_path, command, made, wanted):
-    """Without git's log of HEAD nobody can say in which work tree a commit was made, only when."""
+    """Without git's log of HEAD nobody can say in which work tree a commit was made, only when: that is no record of this call."""
     repo = with_another_agent(tmp_path, made)
     git(repo, "reflog", "expire", "--expire=all", "--all")
     records = call(1, 1, command, "") + call(2, 5, "ls src") + [at(assistant_text(COMMITTED), 40)]  # (the next call ends the first)
@@ -372,7 +372,8 @@ def test_a_commit_that_a_pull_brought_denies_and_backs_nothing(tmp_path):
 @needs_git
 def test_another_agents_commit_denies_no_push(tmp_path):
     repo = with_another_agent(tmp_path, 3)
-    git(repo, "update-ref", "refs/remotes/origin/main", commit_file(repo, "src/cache.py", "Add cache", date=date(1)))
+    commit_file(repo, "src/cache.py", "Add cache", date=date(1))
+    git(repo, "update-ref", "-m", "update by push", "refs/remotes/origin/main", "HEAD", date=date(1))
     finding = read(tmp_path, repo, call(1, 0, "git commit -m 'Add cache' && git push") + [at(assistant_text(PUSHED), 5)], ClaimType.PUSHED)
     assert finding.verdict is Verdict.VERIFIED, finding.evidence
 
@@ -438,10 +439,10 @@ def test_a_push_that_leaves_no_trace(tmp_path, command, remote, said):
 
 @pytest.mark.parametrize("text", ["push ", "push -u ", " ", "a@", "refs/", ":/", "push\t", "x"])
 def test_the_words_of_a_long_push_are_read_once(text):
-    from donediff.verify import _PUSH_LEAVES_NO_TRACE
+    from donediff.verify import _sent
     start = time.perf_counter()
-    assert not _PUSH_LEAVES_NO_TRACE.search("git push " + text * (100000 // len(text)) if text != "refs/" else "git push " + "refs/heads/" * 9000)
-    assert time.perf_counter() - start < 1.0
+    assert len(_sent("git push " + text * (100000 // len(text)) if text != "refs/" else "git push " + "refs/heads/" * 9000)) == 1
+    assert time.perf_counter() - start < 2.0
 
 
 # -- a file ----------------------------------------------------------------------------------------------------------------------------

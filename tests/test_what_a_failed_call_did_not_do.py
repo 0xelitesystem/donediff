@@ -214,6 +214,16 @@ def test_nothing_was_left_to_commit(tmp_path, command):
 
 
 @needs_git
+def test_a_status_may_have_said_that_nothing_is_left(tmp_path):
+    """It prints the same line for any folder, so nobody knows whether git had nothing to commit or refused the commit."""
+    repo = make_repo(tmp_path)
+    commit_file(repo, "src/cache.py", "Add cache", date=date(1))
+    records = call(1, 0, "git commit -m 'Add cache'") + call(2, 60, "git add -A; git commit -qm 'Fix tests'; git status", LEFT)
+    finding = read(tmp_path, repo, records + [at(assistant_text(COMMITTED), 70)] + NEXT, ClaimType.COMMIT_MADE)
+    assert finding.verdict is Verdict.UNVERIFIED, finding.evidence
+
+
+@needs_git
 @pytest.mark.parametrize("between", [False, True], ids=["alone", "with_a_refused_one_between"])
 def test_the_title_of_a_call_that_had_nothing_to_commit(tmp_path, between):
     """The first call's title is not known, and the last one's is on no commit: it made none."""

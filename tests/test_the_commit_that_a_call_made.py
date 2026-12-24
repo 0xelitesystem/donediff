@@ -89,7 +89,9 @@ def test_a_long_message_is_read_once(text):
     ("git commit -m one || git commit --no-verify -m one", False),
     ("bash -lc 'git add -A && git commit -m one'", False),
     ("git commit -m \"$(cat <<'EOF'\none | two; three\nEOF\n)\"", False),
-    ("git log --oneline | head -3", False),  # no commit call at all
+    ("git diff --cached --quiet || git commit -m one", True),  # (it ended well when there was nothing to commit)
+    ("! git commit -m one", True),
+    ("if git commit -m one; then echo done; fi", True),
     ("git commit -m one 2>&1 | tail -3", True),
     ("git add -A && git commit -m one | cat", True),
     ("git commit -m one || true", True),
@@ -101,8 +103,10 @@ def test_a_long_message_is_read_once(text):
     ("bash -lc 'git commit -m one' | tail -3", True),
 ])
 def test_whose_exit_code_the_log_has(command, hidden):
-    from donediff.evidence import commit_exit_hidden
-    assert commit_exit_hidden(command) is hidden
+    from donediff.models import Event, EventKind
+    from donediff.verify import _COMMIT_STEP, _own_status
+    run = Event(kind=EventKind.TOOL_CALL, index=0, tool_name="Bash", tool_input={"command": command})
+    assert _own_status(run, _COMMIT_STEP)[0] is not hidden
 
 
 # -- the commit in the repository ------------------------------------------------------------------------------------------------------
@@ -186,7 +190,7 @@ REFUSED = "husky - pre-commit hook exited with code 1 (error)"
     ("git commit -m 'Add tests'; git status --short", "error: pathspec 'tests' did not match any file(s) known to git", Verdict.UNVERIFIED),
     ("git commit -m 'Fix tests'; git push", "[main 1a2b3c4] Fix tests\n 1 file changed\nerror: failed to push some refs", Verdict.VERIFIED),  # the push
     ("git commit -m 'Fix tests' 2>&1 | tail -1", " 1 file changed, 1 insertion(+)", Verdict.VERIFIED),
-    ("git commit -qm 'Fix tests'; git status --short", "", Verdict.VERIFIED),
+    ("git commit -qm 'Fix tests'; git status --short", "", Verdict.UNVERIFIED),  # no word of git, and the exit code is another step's
 ], ids=["a_hook_stopped_it", "the_same_behind_or", "only_untracked_files", "an_error_of_git", "a_push_that_failed_behind_it", "it_went_in", "a_quiet_commit"])
 def test_a_commit_call_whose_exit_is_hidden_in_the_log_alone(tmp_path, command, printed, wanted):
     records = call(1, 0, command, printed) + [at(assistant_text("I committed the changes."), 5)]
@@ -255,7 +259,8 @@ def test_a_commit_of_the_same_title_in_a_second_work_tree(tmp_path, command, pri
 @pytest.mark.parametrize("second,wanted", [(60, Verdict.VERIFIED), (8, Verdict.CONTRADICTED)], ids=["made_after_the_claim", "made_before_the_claim"])
 def test_a_push_is_judged_by_the_commits_made_before_the_claim(tmp_path, second, wanted):
     repo = make_repo(tmp_path)
-    git(repo, "update-ref", "refs/remotes/origin/main", commit_file(repo, "src/cache.py", "Add cache", date=date(1)))
+    commit_file(repo, "src/cache.py", "Add cache", date=date(1))
+    git(repo, "update-ref", "-m", "update by push", "refs/remotes/origin/main", "HEAD", date=date(1))
     commit_file(repo, "src/more.py", "Add more", date=date(second))  # on no remote branch
     calls = sorted([(0, "git commit -m 'Add cache' && git push"), (second, "git commit -m 'Add more'")])
     records = [r for n, (seconds, command) in enumerate(calls) for r in call(n, seconds, command)]
