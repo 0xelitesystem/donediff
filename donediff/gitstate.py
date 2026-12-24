@@ -41,15 +41,21 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .shell import confined, is_junction, is_remote_path, links_spliced
+from .shell import confined, is_junction, is_remote_path, links_spliced, norm_path
 
 TIMEOUT = 10.0  # seconds per git call
 OUTPUT_CAP = 4 * 1024 * 1024  # bytes read from one call; more is an error
 MAX_COMMITS = 200  # session commits read with show --name-only
+MAX_MOVES = 20_000  # lines read of HEAD's own log
+MAX_TIPS = 100  # commits that one log starts from
+MAX_REFS = 20  # remote-tracking branches whose own log is read for a push
+FORGETS = 30 * 86400.0  # seconds: git's own clean-up may drop an undone commit from its log after that
 
 _HEX_ID = re.compile(r"[0-9a-fA-F]{7,64}")  # short id up to a full SHA-256
 _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # SHA-1 or SHA-256, as git prints it
 _EPOCH = re.compile(r"[0-9]{1,12}")
+_MOVED_AT = re.compile(r".*@\{([0-9]{1,12})\}")  # a line of git's own log of HEAD or of a branch, named by its time
+_NOT_MADE = re.compile(r"(?:checkout|reset|clone|branch):|[^:]*\((?:start|finish|abort)\):|(?:merge|pull)\b.*: Fast-forward\Z", re.I)  # to a commit that was there
 _MSYS_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
@@ -63,6 +69,7 @@ class Commit:
     sha: str
     time: float  # committer time, seconds since the epoch
     subject: str
+    written: float = float("inf")  # author time: an amend or a rebase writes a commit anew and keeps it
 
     @property
     def short(self) -> str:
@@ -628,13 +635,17 @@ class GitRepo:
         self.reason = ""
         self.project = ""
         self.toplevel = ""
+        self._said = norm_path(project_dir) if project_dir else None  # the project's folder as the transcript writes it
         self._git = ""
         self._hooks: tempfile.TemporaryDirectory | None = None
         self._filters: list[str] = []
         self._config_hooks: list[str] = []
         self._has_head = False
         self._gitdirs: list[Path] = []
-        self._commits: dict[tuple[int, int], list[Commit]] = {}
+        self._commits: dict[tuple[int, int, tuple[str, ...]], list[Commit]] = {}
+        self._logs: dict[str, list[tuple[str, float, str]]] = {}
+        self._behind: dict[tuple[str, str], bool | None] = {}
+        self._later: dict[int, set[str]] = {}
         self._files: dict[str, set[str]] = {}
         self._status: tuple[set[str], list[str]] | None = None
         self._remote_refs: list[str] | None = None
@@ -756,27 +767,91 @@ class GitRepo:
 
     # -- what the checks read -----------------------------------------------
 
-    def commits_between(self, start: float, end: float) -> list[Commit]:
-        """Commits on local branches and HEAD whose committer time is in
+    def commits_between(self, start: float, end: float, tips: tuple[str, ...] = ()) -> list[Commit]:
+        """Commits on local branches and HEAD (or behind `tips`) whose committer time is in
         [start, end], newest first, at most MAX_COMMITS."""
-        key = (int(start), int(end) + 1)
+        key = (int(start), int(end) + 1, tips)
         if key not in self._commits:
             found: list[Commit] = []
             if self._has_head:
                 # -z: records end in NUL, which no subject can hold. A subject is
                 # repository text: str.splitlines() would split it on U+2028, x1c-x1e,
                 # x85 or CR and let it forge a second record with any "sha" and time.
-                _, out = self._run(["log", "-z", "--branches", "--no-show-signature",
+                _, out = self._run(["log", "-z", *([] if tips else ["--branches"]), "--no-show-signature",
                                     "--date-order", f"--since=@{key[0]}",
                                     f"--until=@{key[1]}", f"--max-count={MAX_COMMITS}",
-                                    "--format=%H%x1f%ct%x1f%s", "--end-of-options", "HEAD"])
+                                    "--format=%H%x1f%ct%x1f%at%x1f%s", "--end-of-options", *(tips or ["HEAD"])])
                 for record in out.split("\0"):
-                    parts = record.split("\x1f", 2)
-                    if len(parts) == 3 and _FULL_SHA.fullmatch(parts[0]) and \
+                    parts = record.split("\x1f", 3)
+                    if len(parts) == 4 and _FULL_SHA.fullmatch(parts[0]) and \
                             _EPOCH.fullmatch(parts[1]) and start <= float(parts[1]) <= end:
-                        found.append(Commit(parts[0], float(parts[1]), parts[2]))
+                        written = float(parts[2]) if _EPOCH.fullmatch(parts[2]) else float("-inf")
+                        found.append(Commit(parts[0], float(parts[1]), parts[3], written))
             self._commits[key] = found
         return self._commits[key]
+
+    def _moves(self, ref: str = "HEAD") -> list[tuple[str, float, str]]:
+        """HEAD's own log in this work tree, newest first: the commit HEAD went to, when, and git's word for
+        it. Git adds a line for each commit, amend, rebase, reset and checkout. Or the log of a remote-tracking branch, with a
+        line for each push and fetch."""
+        if ref not in self._logs:
+            code, out = self._run(["log", "-g", "-z", "--no-show-signature", "--date=unix", f"--max-count={MAX_MOVES}",
+                                   "--format=%H%x1f%gd%x1f%gs", "--end-of-options", ref], check=False) if self._has_head else (1, "")
+            self._logs[ref] = []
+            for record in out.split("\0") if code == 0 else ():
+                parts = record.split("\x1f", 2)
+                if len(parts) == 3 and _FULL_SHA.fullmatch(parts[0]) and (at := _MOVED_AT.fullmatch(parts[1])):
+                    self._logs[ref].append((parts[0], float(at.group(1)), parts[2]))
+        return self._logs[ref]
+
+    def remembers(self, when: float) -> bool:
+        """Whether git can tell what this work tree held at that time: HEAD's own log goes back to it (a new clone's does not)
+        and nothing was dropped from it yet, or there is no commit at all."""
+        return not self._has_head or time.time() - when < FORGETS and any(at <= when for _, at, _ in self._moves())
+
+    def held(self, start: float, when: float, until: float, left: bool = False) -> list[Commit]:
+        """The commits made from `start` on that HEAD had behind it at `when` (up to `until`, for a clock that differs), newest
+        first. One that was amended, squashed, undone or deleted with its branch afterwards is among them; one undone
+        before is not. With `left`: those that HEAD had behind it when it went to another branch earlier."""
+        tips: dict[str, None] = {}
+        then, next_move = False, ""
+        for sha, at, move in self._moves():
+            if at > until:
+                continue
+            if next_move.startswith("checkout:") if left else at > when or not then:
+                tips[sha] = None
+            then, next_move = then or at <= when, move
+            if at < start:
+                break
+        return self.commits_between(start, until, tuple(tips)[:MAX_TIPS]) if tips else []
+
+    def made_here(self, commits: list[Commit], when: float) -> list[Commit]:
+        """Those of the commits that HEAD's own log shows being made in this work tree (another agent may work in a second one of
+        the same repository, and a pull brings others'); all of them when git may not know that time any more."""
+        if not commits or not self.remembers(when):
+            return commits
+        made = {sha for sha, _, move in self._moves() if not _NOT_MADE.match(move)}
+        return [commit for commit in commits if commit.sha in made]
+
+    def tracked(self, commit: Commit) -> bool:
+        """Whether every local branch with the commit has its branch of a remote here (its upstream, or one of its name): when that was
+        deleted since, after a merge, a push leaves no trace here."""
+        _, out = self._run(["branch", "--no-column", "--format=%(refname:short)%00%(upstream:short)", f"--contains={commit.sha}"])
+        remote = self.remote_refs()
+        rows = [line.split("\0") for line in out.split("\n") if "\0" in line]
+        return bool(rows) and all(upstream in remote or any(ref.endswith("/" + name) for ref in remote) for name, upstream in rows)
+
+    def changed_since(self, when: float) -> set[str]:
+        """Paths (repository-relative, forward slashes) that commits made after that time
+        changed, read in one call."""
+        key = int(when)
+        if key not in self._later:
+            _, out = self._run(["log", "-z", "--branches", "--no-show-signature", "--no-ext-diff",
+                                "--no-textconv", "--no-renames", "--diff-merges=first-parent",
+                                "--name-only", f"--since=@{key}", "--format=",
+                                "--end-of-options", "HEAD"]) if self._has_head else (0, "")
+            self._later[key] = {p.lstrip("\n") for p in out.split("\0")} - {""}
+        return self._later[key]
 
     def files_in(self, commit: Commit) -> set[str]:
         """Paths (repository-relative, forward slashes) the commit changed."""
@@ -866,8 +941,37 @@ class GitRepo:
         _, out = self._run(["branch", "-r", "--no-column", _REF_FORMAT, f"--contains={full}"])
         return _ref_names(out)
 
+    def reached(self, refs: list[str], commit: Commit, when: float) -> bool | None:
+        """Whether one of these remote-tracking branches had the commit behind it at that time, by git's own log of the branch.
+        None when that does not tell: a new clone has no such log, and a fetch brings a commit any time after its push."""
+        named, pushed = [ref for ref in refs if "/" in ref], []  # (without: a remote's own HEAD, which is one of the others)
+        for ref in named[:MAX_REFS]:
+            moves = self._moves(f"refs/remotes/{ref}")
+            then = next((sha for sha, at, _ in moves if at <= when), None)
+            had = self._is_behind(commit.sha, then) if then else False
+            if had:
+                return True
+            later = [move for _, at, move in moves if at > when]
+            pushed.append(had is False and bool(later) and all(move == "update by push" for move in later))
+        return False if pushed and len(pushed) == len(named) and all(pushed) and self.remembers(when) else None
+
+    def _is_behind(self, sha: str, tip: str) -> bool | None:
+        """Whether a commit is one of those that another one has behind it, or that one itself; None when git cannot say."""
+        if (sha, tip) not in self._behind:
+            code, out = self._run(["log", "-z", "--no-show-signature", "--max-count=1", "--format=%H", "--end-of-options", sha, f"^{tip}"],
+                                  check=False)
+            self._behind[sha, tip] = None if code else not out
+        return self._behind[sha, tip]
+
     def has_commit(self, sha: str) -> bool:
         return self._commit_id(sha) is not None
+
+    def made_at(self, sha: str) -> float | None:
+        """The committer time of the commit with that id; None when there is none, or git gives no time."""
+        full = self._commit_id(sha)
+        _, out = self._run(["log", "-z", "--no-show-signature", "--max-count=1", "--format=%ct", "--end-of-options", full]) if full else (0, "")
+        out = out.strip("\0\n")
+        return float(out) if _EPOCH.fullmatch(out) else None
 
     # -- paths ----------------------------------------------------------------
 
@@ -886,14 +990,38 @@ class GitRepo:
         except ValueError:
             return None
 
+    def holds(self, folder: str) -> bool:
+        """Whether a folder, in norm_path's form, is in this work tree and in no other one inside it (a submodule, a clone).
+
+        Its parts are looked up on disk one by one, from the resolved root down, and a link counts as a way out, so
+        nothing that a transcript names is followed. A part that is gone ends the walk."""
+        for said, real in ((self._said, self.project), (norm_path(self.toplevel), self.toplevel)):
+            if not said or not (folder + "/").startswith(said.rstrip("/") + "/"):
+                continue
+            for part in folder[len(said):].strip("/").split("/"):
+                try:
+                    name = next((name for name in os.listdir(real) if name.lower() == part), None)
+                except OSError:
+                    name = None
+                if name is None:
+                    break
+                real = os.path.join(real, name)
+                if os.path.islink(real) or is_junction(real) or os.path.lexists(os.path.join(real, ".git")):
+                    return False
+            return True
+        return False
+
     def where_touched(self, rels: list[str], commits: list[Commit],
-                      name: str | None = None) -> tuple[str, str]:
+                      name: str | None = None, until: float | None = None, since: float = float("inf")) -> tuple[str, str]:
         """How the session touched any of the repository-relative paths.
 
         With `name` (the claim named a bare file name), a path in the
-        project with that file name counts too. Returns ("commit", short
+        project with that file name counts too. A commit made after `since`
+        (the claim) counts only for a file that was not written after it: what
+        it holds was there then. Returns ("commit", short
         id), ("working", "") for an uncommitted change, ("ignored", "")
-        when git ignores the path, or ("none", "").
+        when git ignores the path, ("later", "") for a commit made after
+        `until`, or ("none", "").
         """
         def hit(path: str) -> bool:
             if any(_same(rel, path) for rel in rels):
@@ -902,7 +1030,7 @@ class GitRepo:
                 and self._in_project(path)
 
         for commit in commits:
-            if any(hit(p) for p in self.files_in(commit)):
+            if any(hit(p) and (commit.time <= since or self._written_by(p, since)) for p in self.files_in(commit)):
                 return "commit", commit.short
         changed, ignored = self.status()
         if any(hit(p) for p in changed):
@@ -912,7 +1040,16 @@ class GitRepo:
                 if _same(rel, path) or (path.endswith("/") and os.path.normcase(rel)
                                         .startswith(os.path.normcase(path))):
                     return "ignored", ""
+        if until is not None and any(hit(p) for p in self.changed_since(until)):
+            return "later", ""
         return "none", ""
+
+    def _written_by(self, rel: str, when: float) -> bool:
+        """The file is there and was last written by that time."""
+        try:
+            return os.lstat(os.path.join(self.toplevel, rel)).st_mtime <= when
+        except OSError:
+            return False
 
     def _in_project(self, rel: str) -> bool:
         """A repository-relative path lies inside the project directory."""

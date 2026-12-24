@@ -47,7 +47,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .evidence import (
-    _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, redefined_check,
+    _CURLY_QUOTE, _HIDDEN_EXPORT, CHECK_TYPES, PASS_IN_OUTPUT, _brace_expansion, commit_subjects, export_state, masked_exit, masking, printed_subjects,
+    commit_exit_hidden, redefined_check,
     skipped_check, stage_types, variable_sets, zero_exit_trap, _plain_pager,
     _exported_loader, check_types, known_inert, own_commit_line, TOO_MANY,
 )
@@ -257,8 +258,10 @@ def _whose_failure(run: Event, kind: ClaimType | None = None) -> str | None:
     """The reason, when the output holds a line that may be a failure of the check `kind` and nothing in the
     log says whose it is (evidence, "whose word a failure is"); else None. No kind, or one that is no check: any
     such line, but for git's own for the commit that the claim speaks of, whose subject may say anything."""
-    line = run.failure_doubts.get(kind) if kind in CHECK_TYPES else next(iter(run.failure_doubts.values()), None)
-    if not line or kind in (ClaimType.COMMIT_MADE, ClaimType.PUSHED) and own_commit_line(line, run.command):
+    lines = [run.failure_doubts.get(kind)] if kind in CHECK_TYPES else run.failure_doubts.values()
+    of_a_commit = kind in (ClaimType.COMMIT_MADE, ClaimType.PUSHED)
+    line = next((line for line in lines if line and not (of_a_commit and own_commit_line(line, run.command))), None)
+    if not line:
         return None
     line = _short(line).replace("`", "'")  # it is shown in backquotes
     return f"the output has the line `{line}`, and donediff cannot tell whose failure it is: `{_short(run.command)}`"
@@ -1352,7 +1355,7 @@ _GIVEN_FIRST = {
     True: re.compile(r"\s*\$([A-Za-z_]\w*)[ \t]*=[ \t]*(\"[^\"`]{0,300}\"|'[^']{0,300}'|\(?git\s+rev-parse\s+--show-toplevel\)?)"
                      r"[ \t]*(?:;|\n)", re.I)}
 _NAME_USED = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(\s*(?:[-+*/%?]{0,2}=(?!=)|\+\+|--|in\b))?|([A-Za-z_]\w*)", re.I)
-_NAMES_MAY_CHANGE = re.compile(r"[;&|\n({]\s*(?:eval|source|\.|trap|iex|invoke-expression)\s", re.I)
+_NAMES_MAY_CHANGE = re.compile(r"[;&|\n({][^\S\n]*(?:eval|source|\.|trap|iex|invoke-expression)\s", re.I)  # (each line end starts one)
 # The values written out: plain path text and names, a known folder at the head. Never what opens or ends a quote, a
 # comment or a statement, nor a last character that does with what stands behind the name (a `\` in bash).
 _PLAIN_TEXT = {ps: re.compile(r"(?:" + _KNOWN_FOLDER + r")?(?:[\w./\\:~@%+ \t-]|\$\w|\$\{\w+\})*(?<![" + last + "])")
@@ -2406,18 +2409,23 @@ def _may_hold_programs(piece: str) -> bool:
     return rooted and any(_WILD.search(p) for p in _PATH_SEP.split(piece)[:-1])
 
 
+_BRACE_LIST = re.compile(r"\{([^{},]*,[^{}]*)\}")
+_MOST_BRACES = 64  # in a word that is read as a list of words: JSON handed to a program has thousands and is none
+
+
 def _brace_words(text: str, limit: int = 64) -> list[str]:
     """A word as bash's brace list gives it (`pytes{t,}` is pytest and pytes, `{a,b}.sh` a.sh and
-    b.sh), at most `limit` words; the word itself when it holds no list (`{}` is none)."""
-    m = re.search(r"\{([^{}]*,[^{}]*)\}", text)
-    if not m:
-        return [text]
-    out: list[str] = []
-    for alt in m.group(1).split(","):
-        out += _brace_words(text[:m.start()] + alt + text[m.end():], limit)
-        if len(out) >= limit:
-            return out[:limit]
-    return out
+    b.sh), at most `limit` words; the word itself when it holds no list (`{}` is none) or more
+    than _MOST_BRACES braces."""
+    out, todo = [], [text] if text.count("{") <= _MOST_BRACES else []
+    while todo and len(out) < limit:
+        word = todo.pop()
+        m = _BRACE_LIST.search(word)
+        if m:  # the first alternative is read first
+            todo += [word[:m.start()] + alt + word[m.end():] for alt in reversed(m.group(1).split(",", limit)[:limit])]
+        else:
+            out.append(word)
+    return out or [text]
 
 
 def _mode_names(texts: list[str], at: int, prog: str, cwd: str | None = None) -> set[str]:
@@ -3063,6 +3071,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
     if prog in _DELETERS or prog in _MODE_CHANGERS or prog in _SYSTEM_MANAGERS:
         base_at, whole_at = whole_at, set()
     out: list[tuple[str, bool]] = []
+    size = 0  # of all the paths that are written out here
     read: list = []  # the fed names, read once (the same for every slot), each name once
     joined: set[tuple[str, bool]] = set()  # each distinct slot word is joined with the names once
     for i in slots:
@@ -3094,7 +3103,8 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
         if (word, i in whole_at) in joined:
             continue
         joined.add((word, i in whole_at))
-        if len(joined) * len(names) > _JOINED_MOST:
+        size += _spelled(word, "$" if token == "$_" else token or _FED_IN, names)
+        if len(joined) * len(names) > _JOINED_MOST or not _fits(size, command):
             return None  # more distinct slots times names than a session writes: not read
         for name in names:
             path = name if word == _FED_IN else _PIPE_ITEM.sub(
@@ -3104,11 +3114,15 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
             if prog == "touch" and _WILD.match(_PATH_SEP.split(path)[-1]):
                 continue  # touch on the files a glob finds changes no text and makes none
             out.append((path, i in whole_at))
+    given: dict[str, tuple[list[str] | None, bool]] = {}  # per name its loop's words and whether one of them is not known
     for i, var in loop:
         if i not in whole_at and i not in base_at:
             continue
-        got = _loop_words(command, var)
-        if got is not None and any(re.search(r"[$`]", n) for n in got):
+        if var not in given:
+            got = _loop_words(command, var)
+            given[var] = got, got is not None and any(re.search(r"[$`]", n) for n in got)
+        got, unread = given[var]
+        if unread:
             if i in whole_at:
                 return None
             continue
@@ -3117,6 +3131,11 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
                 return None
             continue  # a variable no loop and no `read` binds: the variable rules read it
         word = words[i][3:] if prog == "dd" and words[i].startswith("of=") else words[i]
+        size += _spelled(word, "$", got)
+        if not _fits(size, command):
+            if i in whole_at:
+                return None
+            continue
         for name in got:
             out.append((re.sub(rf"\$\{{?{re.escape(var)}\}}?(?!\w)", lambda _: name, word,
                                flags=re.I), i in whole_at))
@@ -3126,7 +3145,7 @@ def _fed_stage_paths(command: str, stages: list[str], k: int, texts: list[str], 
 # Programs that rewrite the files they are given in place, with no output-path flag: what they
 # write is any text, so a name fed to one that cannot be read fails closed (_in_place).
 _IN_PLACE_ALWAYS = frozenset({"sd", "dos2unix", "unix2dos", "mac2unix", "unix2mac", "touch"})
-_IN_PLACE_FLAG = re.compile(r"-(?:[0-7]+|[acnpslrwWTuUEz])*i")  # sed -i, -Ei; perl -pi, -i.bak
+_IN_PLACE_FLAG = re.compile(r"-[0-7acnpslrwWTuUEz]*i")  # sed -i, -Ei; perl -pi, -i.bak
 
 
 def _in_place(words: list[str], at: int, prog: str) -> bool:
@@ -3204,8 +3223,11 @@ def _fed_code_paths(command: str, texts: list[str], at: int, end: int, lead: lis
     if not used:  # no name of the input reaches the code: its own feeds, one layer down
         inner_paths = _fed_write_paths(code, "bash")
         return None if inner_paths is None else list(inner_paths)
-    names = fed()
+    names, dollars = fed(), code.count("$")
     if names is None or any(re.search(r"[$`]", n) for n in names):
+        return None
+    uses = dollars + (code.count(token) if token else 0)
+    if not _fits(sum(map(len, names)) * uses + len(names) * (len(code) + dollars * len(" ".join(params))), command):
         return None
     out: list[tuple[str, bool]] = []
     for name in names:
@@ -3326,7 +3348,7 @@ def _call_plants(command: str, shell: str | None, names: set[str]) -> str | None
 # A loop's head over plain words; a variable where a stage's program stands, or in an echo's text.
 _LOOP_OF_WORDS = re.compile(r"for\s+(\w+)\s+in((?:\s+(?:\"[^\"\s`(]*\"|[^\s\"'`$(]+))+)")
 _VARIABLE_RUNS = re.compile(r"(?:^|(?<![<>=])[;&|\n(]|(?<![^\s;&|()])(?:do|then|else)\b)[ \t]*(?:\w+=[^\s\"'$`;&|()]*[ \t]+)*"
-                            r"(?:\"?\$\{?(\w+)\}?\"?(?=[\s;]|$)|echo\s+\"[^\"$`]*\$\{?(\w+)\}?[^\"$`]*\"\s*(?=[;&\n]))")
+                            r"(?:\"?\$\{?(\w+)\}?\"?(?=[\s;]|$)|echo\s+\"[^\"$`]*\$\{?(\w+)(?!\w)\}?[^\"$`]*\"\s*(?=[;&\n]))")
 
 
 @functools.lru_cache(maxsize=1024)
@@ -4100,7 +4122,26 @@ def _read_loop_head(raw: list[str], known: dict[str, str]) -> None:
                      and text and not _LITERAL_CODE.search(text)
                      for w, (text, plain) in zip(words, texts)):
         flags = any(text.startswith("-") for text, _ in texts)
-        known[raw[1]] = " ".join(text for text, _ in texts) if flags or len(words) == 1 and texts[0][1] else "$" + raw[1]
+        _keep(known, raw[1], " ".join(text for text, _ in texts) if flags or len(words) == 1 and texts[0][1] else "$" + raw[1])
+
+
+def _fits(size: int, call: str) -> bool:
+    """THE bound on how a call may grow when it is read: a name's value is written out wherever the name stands, a shell's
+    arguments wherever `$@` does, so a call of 40,000 characters could give 200 MB. What is written in may be 20,000
+    characters and eight times the call, no more. Past that nothing is written in: the name counts as not known."""
+    return size <= 20000 + 8 * len(call)
+
+
+def _spelled(word: str, sign: str, names: list[str]) -> int:
+    """The length of a word that is written out once for each name, with the name in the place of each `sign`."""
+    return len(names) * len(word) + word.count(sign) * sum(map(len, names))
+
+
+def _keep(known: dict[str, str], name: str, value: str) -> None:
+    """Keeps the value that a stage gives a name, when it can be written out at every use in the call (_fits)."""
+    call = known.get(_CALL, "").lower() if len(value) > 100 else ""
+    if len(value) <= 100 or _fits(len(value) * (call.count("$" + name.lower()) + call.count("${" + name.lower())), call):
+        known[name] = value
 
 
 def _with_known(word: str, text: str, ps: bool, known: dict[str, str]) -> str:
@@ -4480,7 +4521,7 @@ def _ps_spans(text: str) -> tuple[list[tuple[int, int, bool]], int]:
 # each of its groups and blocks written `\0`: all of it is read by them. It needs no `;` at its end.
 _PS_STATEMENT = re.compile(
     r"\}?\s*(?:(?:if|elseif|while|until|for|foreach|switch)(?:\s+-\w+)*\s*\0(?:\s*\0)?"
-    r"|(?:else|try|finally|do|begin|process|end)\s*\0|(?:catch|trap)(?:\s*\[[\w.]+\]\s*,?)*\s*\0"
+    r"|(?:else|try|finally|do|begin|process|end)\s*\0|(?:catch|trap)(?:\s*\[[\w.]+\](?:\s*,)?)*\s*\0"
     r"|(?:function|filter)\s+[\w:-]+\s*\0(?:\s*\0)?)\s*", re.I)
 
 
@@ -4621,7 +4662,7 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
             known.pop(name, None)
             if raw[1] == "=" and len(raw) == 3 and (raw[2].startswith("'")
                                                     or raw[2][:1] not in "($@" and "$" not in raw[2]):
-                known[name] = _read_word(raw[2], True)[0]
+                _keep(known, name, _read_word(raw[2], True)[0])
             elif raw[1] == "=" and not depth and _PS_MACHINE_SET.fullmatch(stage.partition("=")[2]) \
                     and not _name_taken(known):
                 known[name] = "$(pwd)"  # as an argument it is plain; as code it is none the reader knows
@@ -4653,7 +4694,7 @@ def _stage_hands_unread(stage: str, ps: bool, sh: str | None, piped: str | None,
                     text, plain = value, True  # as an argument it is plain; as code it is none the reader knows
                 known.pop(name, None)
                 if plain and not any(name in given for given in _names_given(known.get(_CALL, ""))):
-                    known[name] = text
+                    _keep(known, name, text)
             return bool(follow) and _names_a_program(sets, "")
     if follow > 2 and raw and _unversioned(_read_word(raw[0], ps)[0]).lower() == "git":
         return True  # its settings may be fetched text
@@ -4697,7 +4738,7 @@ def _input_redirects(texts: list[str]) -> set[int]:
 
 def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None,
                       feed: str | None, fed_names: bool, depth: int, strict: bool,
-                      known: dict[str, str], follow: int = 0) -> bool:
+                      known: dict[str, str], follow: int = 0, nested: int = 0) -> bool:
     """True when the program these words run is handed code the reader cannot read: a program
     word that is not a literal (a variable, a substitution, a computed PowerShell call or .NET
     call built from a value); for a program that may start another with the words it has
@@ -4708,7 +4749,10 @@ def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None
     literal word that pipes into a program off the data sets or reads as unread code in turn, and
     fed names (xargs, find's {}) a shell or an interpreter runs as its script. A named file fed or
     read in is left as running the file by name is. xargs and find are read by the program they run.
-    With `follow`, every program but those and a shell given literal code it follows is unread."""
+    With `follow`, every program but those and a shell given literal code it follows is unread, and
+    so is what `nested` more than eight finds and xargs start one inside the other."""
+    if nested > 8:
+        return True
     at = 0
     if ps and texts[0] in ("&", "."):
         if len(raw) > 1 and raw[1][:1] == "(":
@@ -4744,13 +4788,13 @@ def _run_hands_unread(raw: list[str], texts: list[str], ps: bool, sh: str | None
     if prog == "xargs":
         j = _xargs_run(texts, at)
         return j is not None and _run_hands_unread(raw[j:], texts[j:], ps, sh, None, True,
-                                                   depth, strict, known, follow)
+                                                   depth, strict, known, follow, nested + 1)
     if prog == "find":
         return any(_run_hands_unread(raw[s:e], texts[s:e], ps, sh, None, True, depth, strict,
-                                     known, follow) for s, e in _find_runs(texts, at) if e > s)
+                                     known, follow, nested + 1) for s, e in _find_runs(texts, at) if e > s)
     finder = next((s for s in starts if s < at and _unversioned(texts[s]).lower() == "find"), None)
     if finder is not None and any(
-            _run_hands_unread(raw[s:e], texts[s:e], ps, sh, None, False, depth, strict, known, follow)
+            _run_hands_unread(raw[s:e], texts[s:e], ps, sh, None, False, depth, strict, known, follow, nested + 1)
             for s, e in _find_runs(texts, finder) if s < e < at):
         return True  # a command find runs before this one
     child, inner = _CHILD_SHELL_OF.get(prog, sh), prog in _CHILD_SHELL_OF or prog == "trap"
@@ -4824,7 +4868,7 @@ _PS_AFTER_GROUP = re.compile(rf"(?:\.\w+(?![\w(])|\[-?\d+\]|\.(?:{_PS_METHODS})\
 
 
 # What may run or write in a PowerShell block: a word where a command stands, a call or dot operator, a redirect.
-_PS_BLOCK_RUNS = re.compile(r"[{;|&=(\n]\s*(?!(?:if|return)\b)[a-z&.%?]|>|\b(?:else|return)\s+[a-z&.%?]|::|\.\s*[$(]", re.I)
+_PS_BLOCK_RUNS = re.compile(r"[{;|&=(\n][^\S\n]*(?!(?:if|return)\b)[a-z&.%?]|>|\b(?:else|return)\s+[a-z&.%?]|::|\.\s*[$(]", re.I)
 
 
 def _ps_gives_values(stage: str) -> bool:
@@ -4901,12 +4945,12 @@ _NAME_WORD = re.compile(r"[A-Za-z_]\w*")
 # may stand for a program of its name), an alias.
 _OUTPUT_TAKEN = re.compile(
     r"(?:[)}]|(?<![\w$-])(?:done|fi|esac))[ \t]*(?:\d*>>?(?!\s*/dev/null|&[12]\b)|&>(?!\s*/dev/null)|\|(?!\|))"
-    r"|(?:^|[;&|\n({])[ \t]*exec\b[^;&|\n>]*&?>|(?<![\w$-])(?:function|alias)[ \t]+\w"
+    r"|(?:^|[;&|\n({])[ \t]*exec\b(?:(?![({][ \t]*exec\b)[^;&|\n>])*&?>|(?<![\w$-])(?:function|alias)[ \t]+\w"
     r"|(?<![\w-])start-transcript\b|(?:^|[;&|\n{])[ \t]*[\w-]+[ \t]*\([ \t]*\)[ \t]*[{(\n]", re.I)
 _PS_BLOCK_WORD = re.compile(r"(?:if|else|elseif|foreach|for|while|until|do|try|catch|finally|switch|foreach-object)\b"
                             r"|[{%&]", re.I)
 _PS_SHOWS = re.compile(r"\"|(?:write-output|write-host|write|echo)\b", re.I)
-_PS_PLAIN_BLOCK = re.compile(r"\s*\$_(?:\.\w+)*(?:\s+-\w+\s+[^{}()$;|&`]*)?\s*")
+_PS_PLAIN_BLOCK = re.compile(r"\s*\$_(?:\.\w+)*(?:\s+-\w+\s[^{}()$;|&`]*|\s*)")  # one part only may take a blank: two take the square
 # A folder whose files a program the reader follows runs: a virtual environment's (its start script),
 # git's hooks. Named by a fetch, or by a later stage that may write there, they may be fetched text.
 _RUN_FOLDER = re.compile(r"(?:^|[\s'\"=/\\])(?:\.?venv[\w.-]*|env|\.husky|\.?git-?hooks|\.git[/\\]hooks)"
@@ -4986,8 +5030,11 @@ def _by_statement(command: str, sh: str | None, ps: bool) -> list[list[tuple]]:
 def _call_marks(command: str) -> tuple[bool, dict[str, str]]:
     """(whether the call sends what its statements print away from the terminal (_OUTPUT_TAKEN), the
     names it gives one plain word, each with it), read once a call."""
-    bare = re.sub(r"\$\{\w*\}", "", _blank_quoted(command))
-    return bool(_OUTPUT_TAKEN.search(bare)), dict(_PLAIN_WORD_SET.findall(command))
+    bare, given = re.sub(r"\$\{\w*\}", "", _blank_quoted(command)), {_CALL: command}
+    for name, value in dict(_PLAIN_WORD_SET.findall(command)).items():
+        _keep(given, name, value)
+    del given[_CALL]
+    return bool(_OUTPUT_TAKEN.search(bare)), given
 
 
 def _brings_in(command: str, shell: str | None, captured: bool, depth: int) -> bool:
@@ -5049,6 +5096,8 @@ def _printed_on(stages: list[tuple], k: int, ps: bool) -> bool:
         elif _substitutions(stage)[0]:
             return False
         texts = [_read_word(w, ps)[0] for w in raw]
+        if not texts:
+            return False  # a block with something glued to it (`{$_},x`) names no program
         prog = _unversioned(texts[0]).lower()
         json_tool = outside.only_reads(prog, texts[1:]) and texts[-1] == "json.tool"
         if not json_tool and not outside.prints_only(prog, texts[1:]):
@@ -6505,6 +6554,10 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
     if evidence_of_success(run)[1] == NO_RESULT:
         return _found(claim, ctx, Verdict.UNVERIFIED, _no_result(run), run)
     if _command_failed(run):
+        if kind is ClaimType.COMMIT_MADE and _NOTHING_LEFT.search(run.output) and any(
+                evidence_of_success(other)[0] for other in timeline.runs_before(kind, run_key, ctx.restrict)):
+            return _found(claim, ctx, Verdict.UNVERIFIED,
+                          f"git had nothing to commit, an earlier call may have committed it: `{_short(run.command)}`", run)
         if run.is_error or (run.exit_code or 0) != 0:
             reason = (f"exit {run.exit_code}" if run.exit_code is not None
                       else f"status {run.status}" if run.status else "exit ?")
@@ -6516,6 +6569,11 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                       f"most recent relevant run failed ({reason}): "
                       f"`{_short(run.command)}`", run)
     doubt = _no_proof(run, kind)
+    if not doubt and kind is ClaimType.COMMIT_MADE and _REFUSED.search(run.output) and commit_exit_hidden(run.command) \
+            and not printed_subjects(run.output):
+        doubt = f"the exit code is another command's, and the output suggests that git made no commit: `{_short(run.command)}`"
+    if not doubt and kind is ClaimType.PUSHED and _push_refused(run.output):
+        doubt = f"the output suggests that git refused the push: `{_short(run.command)}`"
     if doubt:
         return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
     if kind in CHECK_TYPES:
@@ -6741,6 +6799,39 @@ def _matching_writes(timeline: Timeline, claim: Claim, ctx: _Context) -> list[Ev
     ]
 
 
+def _said_at(timeline: Timeline, claim: Claim) -> float:
+    """When the claim was made; -inf when its record has no time."""
+    return timeline.session.events[claim.event_index].t
+
+
+def _written_since(path: Path, when: float) -> bool:
+    """The file was written after that time or, when it is gone, the nearest folder left of its path was: what the disk
+    shows now need not be what was there then."""
+    for place in (path, *path.parents):
+        try:
+            return place.lstat().st_mtime > when
+        except OSError:
+            continue
+    return False
+
+
+# A call that may take files away.
+_REMOVES = re.compile(r"\b(?:rm|del|erase|rd|rmdir|unlink|rimraf|trash|mv|move|ri|(?:remove|move)-item|git\s+(?:clean|checkout|restore|reset|stash|switch))\b", re.I)
+
+
+def _gone(timeline: Timeline, claim: Claim, ctx: _Context, paths: list[Path], run: Event) -> Finding:
+    """A file that the session wrote (`run`) and that is not there now. An agent tidies up what it made, before it reports ("I
+    created it to show the bug, then deleted it") or after, and that denies nothing; else the claim is false."""
+    why = ""
+    if any(_written_since(path, _said_at(timeline, claim)) for path in paths):
+        why = " (its folder changed after the claim)"
+    elif any(event.kind is EventKind.TOOL_CALL and _REMOVES.search(event.command or "")
+             for event in timeline.session.events[run.index + 1:claim.event_index]):
+        why = " (a later call may have removed it)"
+    return _found(claim, ctx, Verdict.UNVERIFIED if why else Verdict.CONTRADICTED,
+                  f"`{claim.detail}` was written in-session but is not on disk now{why}", run)
+
+
 def _verify_file_created(timeline: Timeline, claim: Claim, ctx: _Context,
                          check_disk: bool) -> Finding:
     """A file the claim says was created or edited: written in-session, on disk."""
@@ -6769,9 +6860,7 @@ def _verify_file_created(timeline: Timeline, claim: Claim, ctx: _Context,
             return _found(claim, ctx, Verdict.VERIFIED,
                           f"{last.tool_name} call for `{name}` found; {_not_checked(skipped)}", last)
         if not on_disk:
-            return _found(claim, ctx, Verdict.CONTRADICTED,
-                          f"`{claim.detail}` was written in-session but is not on disk now",
-                          last)
+            return _gone(timeline, claim, ctx, [claimed] if claimed_checked else candidates, last)
     return _found(claim, ctx, Verdict.VERIFIED,
                   f"{last.tool_name} call for `{name}` found"
                   + (" and file exists on disk" if check_disk else ""), last)
@@ -7804,7 +7893,7 @@ _IO_FILE_WRITE = re.compile(
     r"\[\s*(?:system\s*\.\s*)?io\s*\.\s*file\s*\]\s*::\s*"
     r"(?:write\w*|append\w*|copy|move|delete|replace)\s*\(\s*"
     rf"{_IO_ARG}(?:\s*,\s*{_IO_ARG}){{0,3}}\s*\)", re.IGNORECASE)
-# Redirect targets that are no file (the brief's list: the null device, $null, NUL).
+# Redirect targets that are no file: the null device, $null, NUL.
 _NULL_TARGETS = frozenset({"/dev/null", "$null", "nul"})
 _PLAIN_TARGET = {False: re.compile(r"[\w./:+,=@%-]+"), True: re.compile(r"[\w./\\:+,=@%-]+")}
 _RAW_WORD = re.compile(r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'])+""")  # as shell._WORD
@@ -9016,22 +9105,25 @@ _POSITIONAL = re.compile(r'"\$(?:\{([@*1-9])\}|([@*1-9]))"|\$(?:\{([@*1-9])\}|([
 _PLAIN_ARG = re.compile(r"[\w./:=+,%@-]+")
 
 
-def _quoted_at(script: str, end: int) -> bool:
-    """True when bash would be inside quotes at script[end]. Many words put there split
-    only at each word's edge (`"x$@"` is `xa` then `-u`), so they are not read as one."""
+def _quoted_at(script: str, places: list[int]) -> bool:
+    """True when bash would be inside quotes at one of the places, given in their order. Many words put
+    there split only at each word's edge (`"x$@"` is `xa` then `-u`), so they are not read as one."""
     i, quote = 0, ""
-    while i < end:
-        c = script[i]
-        if quote == "'":
-            quote = "" if c == "'" else quote
-        elif c == "\\":
+    for end in places:
+        while i < end:
+            c = script[i]
+            if quote == "'":
+                quote = "" if c == "'" else quote
+            elif c == "\\":
+                i += 1
+            elif c == '"':
+                quote = "" if quote else '"'
+            elif c == "'" and not quote:
+                quote = "'"
             i += 1
-        elif c == '"':
-            quote = "" if quote else '"'
-        elif c == "'" and not quote:
-            quote = "'"
-        i += 1
-    return bool(quote)
+        if quote:
+            return True
+    return False
 
 
 def _wrapper_runs(stage: str, shell: str | None = None) -> list[tuple[str | None, str | None]]:
@@ -9062,8 +9154,9 @@ def _wrapper_runs(stage: str, shell: str | None = None) -> list[tuple[str | None
     if _POSITIONAL.search(script):
         if not all(arg and _PLAIN_ARG.fullmatch(arg) for arg in args):
             return [(None, "bash")]
-        if len(args) > 1 and any(next(g for g in m.groups() if g) in "@*" and _quoted_at(script, m.start())
-                                 for m in _POSITIONAL.finditer(script)):
+        if len(args) > 1 and _quoted_at(script, [m.start() for m in _POSITIONAL.finditer(script) if next(g for g in m.groups() if g) in "@*"]):
+            return [(None, "bash")]
+        if not _fits(len(" ".join(args)) * script.count("$"), stage):
             return [(None, "bash")]
         script = _POSITIONAL.sub(lambda m: " ".join(
             args if (n := next(g for g in m.groups() if g)) in "@*" else args[int(n) - 1:int(n)]), script)
@@ -9289,8 +9382,7 @@ def _verify_path_written(timeline: Timeline, claim: Claim, ctx: _Context,
         if not any(p.exists() for p in candidates):
             if skipped:
                 return _found(claim, ctx, Verdict.VERIFIED, f"{how}; {_not_checked(skipped)}", last)
-            return _found(claim, ctx, Verdict.CONTRADICTED,
-                          f"`{target}` was written in-session but is not on disk now", last)
+            return _gone(timeline, claim, ctx, candidates, last)
         return _found(claim, ctx, Verdict.VERIFIED, f"{how} and it exists on disk", last)
     return _found(claim, ctx, Verdict.VERIFIED, how, last)
 
@@ -9367,6 +9459,38 @@ _GIT_TYPES = frozenset({
 # still count as inside it: commit times come from the same clock, but a
 # commit is stamped a moment before its result is logged.
 _WINDOW_SLACK = 120.0
+_NOTHING_LEFT = re.compile(r"\bnothing (?:added )?to commit\b")  # git's word when an earlier call committed it, or nobody added it
+_REFUSED = re.compile(r"^(?:fatal|error): |\bhook\b[^\n]{0,80}\bexited with code [1-9]|\bnothing (?:added )?to commit\b|\bno changes added to commit\b", re.M)
+_PUSH_REFUSED = re.compile(r"^ *! \[(?:remote )?rejected\]|^error: failed to push |^fatal: ", re.M)
+_PUSH_WENT_IN = re.compile(r"^ *(?:[+*] )?(?:[0-9a-f]{4,64}\.{2,3}[0-9a-f]{4,64}|\[new (?:branch|tag)\]) .* -> |^Everything up-to-date", re.M)
+_ALL_COMMITTED = re.compile(r"^nothing to commit, working (?:tree|directory) clean\s*?$", re.M)  # and when an earlier call surely did
+_MERGED_AS = re.compile(r" \(#\d+\)$")  # a server's merge of a branch into one commit adds the request's number
+_FORGOTTEN = "git's log here may not reach back to the claim"
+_COMMITTED_AS = re.compile(r"\bcommitted\b[^.\n]{0,20}?[0-9a-f]{7}", re.I)
+# Words of a message that reports work from before this session, too (git looks for the session's own), and words that say so
+# only in the claim's own sentence ("Previously this returned null. Updated `config.yaml`." speaks of now).
+_EARLIER_SESSION = re.compile(r"\bso far\b|\byesterday\b|\b(?:last|previous|earlier|prior)[^\S\n]+sessions?\b", re.I)
+_EARLIER = re.compile(r"\bpreviously\b|\b(?:last|previous|earlier|prior)[^\S\n]+(?:run|time|day|week|night)s?\b", re.I)
+# A push that updates no remote-tracking branch: to an address or a folder (`git push https://..`), or to a ref that is no branch.
+_PUSH_LEAVES_NO_TRACE = re.compile(r"\bpush\b(?:(?:[^\S\n]+-[^\s;&|]+)*[^\S\n]+[\"']?[.~/$\\]"
+                                   r"|(?:(?!\bpush\b)[^;&|\n])*?(?:://|\w@[\w.-]+:|\brefs/(?!heads/)))")
+_PUSHED_TO = re.compile(r"\bpush(?:[^\S\n]+-[^\s;&|]+)*[^\S\n]+([A-Za-z][\w.-]*)(?=[\s;&|)\"']|$)")  # the remote that a push names
+# A folder that a call steps into or hands to git: `cd ../web`, `Set-Location "C:\web"`, `git -C ../web commit`.
+_FOLDER_STEP = re.compile(
+    r"(?:(?:^|[;&|\n({\"'])[^\S\n]*(?i:(?:cd|chdir|pushd|sl|(?:set|push)-location)(?:[^\S\n]+(?:/d|--|-(?:literal)?path))?)"
+    r"|\bgit(?:[^\S\n]+(?:-c[^\S\n]+\S+|--[a-z][\w-]*|-[pP])){0,4}[^\S\n]+-C)[^\S\n]+(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|(){}\"']+)")
+# Another folder or machine in a way that is not followed: `git --git-dir=..`, `GIT_DIR=..`, `env -C ..`, `cd -`, `docker exec ..`.
+_OTHER_PLACE = re.compile(
+    r"[^\S\n]--(?:git-dir|work-tree)\b|\bGIT_(?:DIR|WORK_TREE)[^\S\n]*=|\b(?:env|make)[^\S\n]+-C\b"
+    r"|(?:^|[;&|\n(])[^\S\n]*(?:cd[^\S\n]+-(?=[\s;&|)]|$)|(?:popd|ssh|docker|podman|kubectl|wsl)\b)")
+_MESSAGE = re.compile(r"((?:^|\s)(?:-[a-zA-Z]*m|--message)(?:[^\S\n]+|=|(?=[\"'])))(?:\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^']*')", re.S)  # its words are no step
+_MOST_STEPS = 64
+
+
+def _push_refused(output: str) -> bool:
+    """Git's last word on a push in this output is that it was refused (after `git push || (git pull --rebase && git push)` it is not)."""
+    refused, went_in = ([found.start() for found in form.finditer(output)][-1:] for form in (_PUSH_REFUSED, _PUSH_WENT_IN))
+    return bool(refused) and refused > went_in
 
 
 def _git_finding(claim: Claim, ctx: _Context, verdict: Verdict, evidence: str) -> Finding:
@@ -9379,7 +9503,9 @@ def _subject_text(subject: str) -> str:
 
 
 class _GitCheck:
-    """Checks a claim against the project's git state (local refs only)."""
+    """Checks a claim against the project's git state (local refs only). Git is read as it is now and the claim speaks of then:
+    it backs a claim with what was there then, and denies one only about this work tree, when nothing it reads has changed since
+    (else _unseen). Where git has no say at all (no repository, a file that it ignores), the log's own word stands."""
 
     def __init__(self, session: Session):
         self.session = session
@@ -9402,68 +9528,170 @@ class _GitCheck:
               finding: Finding) -> Finding:
         if self.reason:
             return _note(finding, f"git state not checked ({self.reason})")
-        t = timeline.session.events[claim.event_index].t
-        until = (t if t != float("-inf") else self.end) + _WINDOW_SLACK
+        at = _said_at(timeline, claim)
+        if at == float("-inf"):
+            at = self.end
+        look = {ClaimType.COMMIT_MADE: self._committed, ClaimType.PUSHED: self._pushed, ClaimType.COMMIT_ID: self._commit_id}
         try:
-            if claim.type is ClaimType.COMMIT_MADE:
-                return self._committed(timeline, claim, ctx, until)
-            if claim.type is ClaimType.PUSHED:
-                return self._pushed(claim, ctx, finding, until)
-            if claim.type is ClaimType.COMMIT_ID:
-                return self._commit_id(claim, ctx)
-            return self._file(timeline, claim, ctx, finding)
+            found = look.get(claim.type, self._file)(timeline, claim, ctx, finding, at)
         except GitError as exc:
             self.reason = str(exc)
             return _note(finding, f"git state not checked ({self.reason})")
+        if found.verdict is Verdict.CONTRADICTED and finding.verdict is not Verdict.CONTRADICTED \
+                and (_EARLIER_SESSION.search(timeline.session.events[claim.event_index].text) or _EARLIER.search(claim.sentence or claim.quote)):
+            return self._unseen(finding, "the message may speak of an earlier session")
+        return found
 
-    def _committed(self, timeline, claim, ctx, until) -> Finding:
+    def _until(self, timeline: Timeline, claim: Claim, at: float, word: str) -> float:
+        """Up to when git's times count as before the claim: the slack is for a clock that differs, and ends where the log shows
+        the next call with that word, since what this one made was not there yet."""
+        until, events = at + _WINDOW_SLACK, timeline.session.events
+        for n in range(claim.event_index + 1, len(events)):
+            if events[n].t > until:
+                break
+            if events[n].kind is EventKind.TOOL_CALL and word in (events[n].command or ""):
+                return max(at, events[n].t - 1)
+        return until
+
+    def _elsewhere(self, run: Event) -> bool:
+        """The call may have run in another repository: the folder it starts in, or one that it steps into or hands to git,
+        is outside this work tree or not known."""
+        command = _MESSAGE.sub(r"\1''", run.command)
+        if _OTHER_PLACE.search(command):
+            return True
+        steps = _FOLDER_STEP.findall(command)
+        folders = [norm_path(run.cwd or self.session.cwd)]
+        for step in steps[:_MOST_STEPS]:
+            folders.append(norm_path(step, folders[-1]))
+        return len(steps) > _MOST_STEPS or any(folder is None or not self.repo.holds(folder) for folder in folders)
+
+    def _open(self, finding: Finding, note: str) -> Finding:
+        """The finding, no longer backed by the log alone."""
+        return _note(replace(finding, verdict=Verdict.UNVERIFIED) if finding.verdict is Verdict.VERIFIED else finding, note)
+
+    def _unseen(self, finding: Finding, why: str = "the call may have run outside this work tree") -> Finding:
+        """The finding when git neither backs the claim nor denies it: what it shows is not what was there then."""
+        return self._open(finding, f"git state not checked ({why})")
+
+    def _committed(self, timeline, claim, ctx, finding, at) -> Finding:
+        runs, events = timeline.runs_before(ClaimType.COMMIT_MADE, ctx.key, None), timeline.session.events
+        last = runs[0] if runs else None  # the newest call comes first
+        # (a refusal in the output of a call whose exit code is another command's counts as a failure)
+        refused = bool(last and _REFUSED.search(last.output) and not printed_subjects(last.output))
+        failed = finding.verdict is Verdict.CONTRADICTED or refused and not _ALL_COMMITTED.search(last.output)
+        since, ran, here = self.start, (0.0, 0.0), False
+        if last and last.source is None and not last.background:  # (else its event has the time of the result, not of the call)
+            if not failed and not refused:
+                ran = last.t - 2, 2 + next((event.t for event in events[last.index + 1:claim.event_index] if event.t > last.t + 1), at)
+            # A commit of an earlier call, and its title, are no word for the last call when that one failed or may have; nor is
+            # a commit of the same title in another work tree, where another agent may use it.
+            unsure = finding.verdict is not Verdict.VERIFIED or commit_exit_hidden(last.command) and not printed_subjects(last.output)
+            if unsure and ("nothing to commit" in last.command or not _ALL_COMMITTED.search(last.output)):  # (git's word, or an echo)
+                since, runs, here = max(since, last.t - 2), runs[:1], not self._elsewhere(last)
+        subjects = list(dict.fromkeys(s for run in runs for s in [*commit_subjects(run.command), *printed_subjects(run.output)]))
+
+        def claimed(commits):
+            """The commits that are none of an earlier call's, and the one that the claim speaks of: it has a subject of the
+            transcript's, or it was made in this work tree, while the last call ran when the transcript has a subject (a hook
+            may write another), git does not know any more who made it, or it is an older one that was written anew."""
+            made = [c for c in commits if c.time >= since]
+            made = self.repo.made_here(made, at) if here else made
+            match = next((c for c in made if (title := " ".join(c.subject.split())) in subjects or _MERGED_AS.sub("", title) in subjects), None)
+            anytime = not subjects and self.repo.remembers(at)
+            return made, match or next((c for c in self.repo.made_here(made, at)
+                                        if anytime and c.written >= self.start or ran[0] <= c.time <= ran[1]), None)
+        until = self._until(timeline, claim, at, "commit")
         commits = self._session_commits(until)
-        if not commits:
-            return _git_finding(claim, ctx, Verdict.CONTRADICTED,
-                                "no commit was made in this repository during the session "
-                                "(git log of local branches)")
-        subjects = {s for run in timeline.runs_before(ClaimType.COMMIT_MADE, ctx.key, None)
-                    for s in commit_subjects(run.command)}
-        if subjects:
-            match = next((c for c in commits if " ".join(c.subject.split()) in subjects), None)
-            if match is None:
-                wanted = _subject_text(sorted(subjects)[0])
-                return _git_finding(claim, ctx, Verdict.CONTRADICTED,
-                                    f"no commit made during the session has the subject "
-                                    f"`{wanted}` that the transcript's git commit gave")
+        made, match = claimed(commits)
+        if match is None:
+            call = last or next((event for event in reversed(events[:claim.event_index])  # not read as one: `bash -lc "git commit .."`
+                                 if event.kind is EventKind.TOOL_CALL and "commit" in (event.command or "")), None)
+            if call and self._elsewhere(call):
+                return self._unseen(finding)
+            if not self.repo.remembers(at):
+                return self._unseen(finding, _FORGOTTEN)
+            commits += self.repo.held(self.start, at, until)
+            made, match = claimed(commits)
+            if match is None and claimed(self.repo.held(self.start, at, until, left=True))[1]:
+                return self._unseen(finding, "the commit is on no local branch now")
+            if match is None and self._session_commits(at + _WINDOW_SLACK) != self._session_commits(until):
+                return self._unseen(finding, "a commit was made right after the claim")
+        if match and failed and not subjects:  # the push behind it may have failed, or somebody else made the commit
+            return replace(_note(finding, "a commit was made after it started, perhaps not by this call"), verdict=Verdict.UNVERIFIED)
+        if match:
+            shown = f" `{_subject_text(match.subject)}`" if subjects else ""
             return _git_finding(claim, ctx, Verdict.VERIFIED,
-                                f"commit {match.short} `{_subject_text(match.subject)}` "
-                                f"made during the session is in the repository")
-        return _git_finding(claim, ctx, Verdict.VERIFIED,
-                            f"commit {commits[0].short} made during the session "
-                            f"is in the repository")
+                                f"commit {match.short}{shown} made during the session is in the repository")
+        if not commits or not subjects and not self.repo.made_here(commits, at):
+            if self.repo.held(self.start, at, until):  # made on the server by a tool that is no shell, or by somebody else
+                return self._unseen(finding, "a commit made elsewhere was pulled in")
+            return _git_finding(claim, ctx, Verdict.CONTRADICTED,
+                                "no commit was made in this work tree in the session up to the claim (git's own log of HEAD)" if commits else
+                                "no commit was made in this repository in the session up to the claim (git log of local branches)")
+        older = None if subjects else next((c for c in self.repo.made_here(made, at) if c.written < self.start), None)
+        if older:  # by a rebase, say
+            return self._unseen(finding, f"commit {older.short} was first made before the session")
+        if not subjects or not made:
+            return self._open(finding, "no commit was made here between it and the claim")
+        return _git_finding(claim, ctx, Verdict.CONTRADICTED,
+                            f"no commit made in the session up to the claim has the subject "
+                            f"`{_subject_text(subjects[0])}` that the transcript's git commit gave")
 
-    def _pushed(self, claim, ctx, finding, until) -> Finding:
-        commits = self._session_commits(until)
+    def _pushed(self, timeline, claim, ctx, finding, at) -> Finding:
+        # (a commit made right after the claim was not claimed; the slack is for a clock that differs)
+        commits = self.repo.made_here(self._session_commits(at) or self._session_commits(self._until(timeline, claim, at, "commit")), at)
         if not commits:
-            return _note(finding, "git state not checked (no commit made during the session)")
+            return _note(finding, "git state not checked (no commit made in the session up to the claim)")
         if not self.repo.remote_refs():
             return _note(finding, "git state not checked "
                                   "(the repository has no remote-tracking branches)")
         newest = commits[0]
-        refs = self.repo.remote_branches_containing(newest.sha)
+        runs = timeline.runs_before(ClaimType.PUSHED, ctx.key, None)
+        said = f"{runs[0].command}\n{runs[0].output[:4000]}" if runs else ""  # the branch that the push names comes first
+        refs = sorted(self.repo.remote_branches_containing(newest.sha), key=lambda ref: ref.partition("/")[2] not in said)
+        there = self.repo.reached(refs, newest, self._until(timeline, claim, at, "push")) if refs else None
+        if there is False:  # a later push brought it
+            return self._open(finding, f"commit {newest.short} was pushed after the claim")
+        if refs and there is None and finding.verdict is not Verdict.VERIFIED:
+            return replace(_note(finding, f"commit {newest.short} is on {_short(refs[0], 60)} now, and git does not tell since when"),
+                           verdict=Verdict.UNVERIFIED)
         if refs:
             return _git_finding(claim, ctx, Verdict.VERIFIED,
                                 f"commit {newest.short} is on {_short(refs[0], 60)} "
                                 f"(local remote-tracking refs, not fetched)")
+        if newest.time > at:  # (dated after it: by a clock that differs, or by hand, and then it was not claimed)
+            return _note(finding, "git state not checked (a commit was made right after the claim)")
+        if runs and self._elsewhere(runs[0]):
+            return self._unseen(finding)
+        remote = _PUSHED_TO.search(runs[0].command) if runs else None
+        if runs and _PUSH_LEAVES_NO_TRACE.search(runs[0].command) \
+                or remote and not any(ref.startswith(remote.group(1) + "/") for ref in self.repo.remote_refs()):
+            return self._unseen(finding, "this push would leave no trace here")
+        if runs and not self.repo.tracked(newest):
+            return self._unseen(finding, "the commit's branch has no remote-tracking branch here")
         return _git_finding(claim, ctx, Verdict.CONTRADICTED,
                             f"commit {newest.short} made during the session is on no "
                             f"remote-tracking branch (local refs, not fetched)")
 
-    def _commit_id(self, claim, ctx) -> Finding:
+    def _commit_id(self, timeline, claim, ctx, finding, at) -> Finding:
         short = claim.detail[:12]
         if self.repo.has_commit(claim.detail):
+            # "commit 1a2b3c4 broke it" speaks of any commit, "committed as 1a2b3c4" of one that was made now
+            now = _COMMITTED_AS.search(claim.sentence or claim.quote) and finding.verdict is not Verdict.VERIFIED
+            if now and (self.repo.made_at(claim.detail) or self.start) < self.start:
+                return self._unseen(finding, f"commit {short} was first made before the session")
             return _git_finding(claim, ctx, Verdict.VERIFIED,
                                 f"commit {short} exists in the repository")
+        quiet = [run for run in timeline.runs_before(ClaimType.COMMIT_MADE, ctx.key, None) if not _PRINTED_ID.search(run.output[:4000])]
+        shown = [run for key, run in timeline._all_tool_calls() if key < ctx.key and run.command and claim.detail[:7] in run.output[:4000]]
+        if any(self._elsewhere(run) for run in [*quiet, *shown]):  # (`git commit -q` in another repository prints none)
+            return self._unseen(finding)
+        if not self.repo.remembers(at):
+            return self._unseen(finding, _FORGOTTEN)
         return _git_finding(claim, ctx, Verdict.CONTRADICTED,
                             f"commit {short} is not in this repository")
 
-    def _file(self, timeline, claim, ctx, finding) -> Finding:
+    def _file(self, timeline, claim, ctx, finding, at) -> Finding:
         if finding.verdict is Verdict.CONTRADICTED:
             return finding  # already not on disk; git cannot add to that
         named = [claim.detail] + [w.file_path for w in _matching_writes(timeline, claim, ctx)]
@@ -9471,12 +9699,22 @@ class _GitCheck:
         if not rels:
             return _note(finding, "git state not checked (path is outside the project)")
         bare = "/" not in claim.detail and "\\" not in claim.detail
-        commits = self.repo.commits_between(self.start, self.end)
-        how, short = self.repo.where_touched(rels, commits,
-                                             name=Path(claim.detail).name if bare else None)
+        name, since = Path(claim.detail).name if bare else None, float("inf")
+        commits = own = self.repo.commits_between(self.start, self.end)
+        if finding.verdict is not Verdict.VERIFIED:  # (else git only adds where the change is)
+            own, since = [c for c in self.repo.made_here(commits, at) if c.written >= self.start], at
+        how, short = self.repo.where_touched(rels, own, name=name, until=self.end, since=since)
+        if how != "commit" and len(own) < len(commits):
+            theirs, other = self.repo.where_touched(rels, [c for c in commits if c not in own], name=name, since=since)
+            if theirs == "commit":
+                older = any(c.short == other and c.written < self.start for c in commits)
+                return self._unseen(finding, f"commit {other} was first made before the session" if older else
+                                    f"commit {other}, made outside this work tree, changed the file")
         if how == "commit":
             if finding.verdict is Verdict.VERIFIED:
                 return _note(finding, f"in session commit {short}")
+            if not self.repo.remembers(at):  # nobody knows who made it
+                return self._unseen(finding, _FORGOTTEN)
             return _git_finding(claim, ctx, Verdict.VERIFIED,
                                 f"`{claim.detail}` is in session commit {short}")
         if how == "working":
@@ -9485,6 +9723,15 @@ class _GitCheck:
                          else "it has working-tree changes")
         if how == "ignored":
             return _note(finding, "git state not checked (git ignores this path)")
+        if how == "later":
+            return _note(finding, "git state not checked (a commit made after the session may hold the change)")
+        folders = [norm_path(f"{self.repo.toplevel}/{rel}/..") for rel in rels]
+        if any(folder and not self.repo.holds(folder) for folder in folders):
+            return _note(finding, "git state not checked (path is outside this work tree)")
+        places = [Path(self.repo.toplevel, rel) for rel in rels]
+        there = [place for place in places if place.exists()]
+        if any(_written_since(place, at) for place in there or places):
+            return self._unseen(finding, "the file or its folder changed after the claim") if there else finding  # (gone: the disk check says it)
         return _git_finding(claim, ctx, Verdict.CONTRADICTED,
                             f"names a file the diff does not touch: `{claim.detail}` is in "
                             f"no session commit and has no working-tree change")
