@@ -68,7 +68,9 @@ A claim can only be backed by something that had already happened.
 
 A passing run is STALE when donediff saw a file change after it and before the claim,
 in any folder or repository. Running a command or tool that is not on
-donediff's read-only list counts as a change. The folder the check ran in
+donediff's read-only list counts as a change in the main session; in the transcript of a
+sub-agent or workflow agent only its Write/Edit calls, checks, commits, pushes and
+deploys count. The folder the check ran in
 is only named in the reason.
 
 An edit is judged by its own time only. An edit made before the claim by
