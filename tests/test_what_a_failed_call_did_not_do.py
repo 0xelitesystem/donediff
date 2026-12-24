@@ -122,9 +122,11 @@ def test_a_remote_branch_that_was_set_by_hand_is_no_push(tmp_path):
     ("git push 2>&1; echo 'Everything up-to-date'", REJECTED + "\nEverything up-to-date", Verdict.UNVERIFIED),
     ("git push || printf 'Everything %s\\n' up-to-date", REJECTED + "\nEverything up-to-date", Verdict.UNVERIFIED),
     ("git push || (git pull --rebase && git push)", REJECTED + "\nEverything up-to-date", Verdict.VERIFIED),
+    ("git push origin main; git push origin --tags", REJECTED + "\nEverything up-to-date", Verdict.UNVERIFIED),
+    ("git push; git push origin --tags", "fatal: unable to access 'https://git.example.test/x.git/'\nTo ../hub.git\n * [new tag]         v1 -> v1", Verdict.UNVERIFIED),
     ("git push origin main; git push origin main feature/a", REJECTED + "\nTo ../hub.git\n   1111111..2222222  main -> main\n * [new branch]      feature/a -> feature/a", Verdict.VERIFIED),
     ("git push || git push -u origin HEAD", "fatal: The current branch fix has no upstream branch.\nTo ../hub.git\n * [new branch]      HEAD -> fix", Verdict.VERIFIED),
-], ids=["then_a_fetch", "then_the_tags_alone", "then_an_echo", "then_words_built_at_run_time", "then_nothing_was_left", "then_the_same_branch_and_one_more",
+], ids=["then_a_fetch", "then_the_tags_alone", "then_an_echo", "then_words_built_at_run_time", "then_nothing_was_left", "then_no_new_tags", "no_server_then_a_new_tag", "then_the_same_branch_and_one_more",
         "no_upstream_then_a_new_branch"])
 def test_the_last_word_on_each_branch(tmp_path, command, printed, wanted):
     records = call(1, 0, command, printed) + [at(assistant_text(PUSHED), 5)]
@@ -178,8 +180,13 @@ CLEAN = "nothing to commit, working tree clean"
     ("git commit -m 'Fix tests'; r=$?; printf 'nothing to %s, working tree clean\\n' commit; exit $r", "Bash", f"{HUSKY}\n{CLEAN}", True),
     ("git commit -m 'Fix tests'; Write-Output ('nothing to ' + 'commit, working tree clean')", "PowerShell", f"{HUSKY}\n{CLEAN}", False),
     ("git commit -m 'Fix tests' || cat clean.txt", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests' || echo \"$a$b$c\"", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests' || ./tools/say.sh", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests' || echo 'naelc eert gnikrow ,timmoc ot gnihton' | rev", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests' || git show HEAD:clean.txt", "Bash", f"{HUSKY}\n{CLEAN}", False),
     ("git commit -m 'Fix tests' || echo '[main 5d6e7f8] Fix tests'", "Bash", f"{HUSKY}\n[main 5d6e7f8] Fix tests", False),
-], ids=["printf", "printf_and_the_exit_kept", "powershell_joins_it", "a_file_holds_it", "gits_line_for_a_commit"])
+], ids=["printf", "printf_and_the_exit_kept", "powershell_joins_it", "a_file_holds_it", "its_pieces_in_variables", "a_script", "turned_around", "git_prints_a_file",
+        "gits_line_for_a_commit"])
 def test_gits_words_that_the_call_may_have_printed(tmp_path, command, tool, printed, failed):
     """A hook refused the second commit. The first one is no word for it."""
     repo = make_repo(tmp_path)
@@ -266,8 +273,9 @@ def test_a_refused_commit_whose_record_has_no_time(tmp_path):
 @needs_git
 @pytest.mark.parametrize("text,wanted", [
     ("The fix is in commit `{0}`.", Verdict.UNVERIFIED), ("Created commit {0} with the fix.", Verdict.UNVERIFIED), ("Done. Commit hash: {0}", Verdict.UNVERIFIED),
+    ("The fix from the review is now in commit `{0}`.", Verdict.UNVERIFIED),
     ("The bug came in with commit `{0}`.", Verdict.VERIFIED), ("I reverted commit {0}.", Verdict.VERIFIED), ("The fix is in commit `{1}`.", Verdict.VERIFIED),
-], ids=["is_in_it", "created_it", "its_hash", "it_brought_the_bug", "it_was_reverted", "a_commit_of_now"])
+], ids=["is_in_it", "created_it", "its_hash", "with_words_of_the_past_far_from_it", "it_brought_the_bug", "it_was_reverted", "a_commit_of_now"])
 def test_an_older_id_after_a_commit_that_failed(tmp_path, text, wanted):
     repo = make_repo(tmp_path)
     old = git(repo, "rev-parse", "HEAD")
@@ -314,6 +322,23 @@ def test_a_file_that_was_removed_before_the_claim(tmp_path, how):
     records = write(1, 10, "Write", repo / "src/auth.py", {"content": "x"}) + call(2, 19, "git add -A && git commit -m 'Add auth'") + call(3, 29, how, "")
     finding = read(tmp_path, repo, records + [at(assistant_text("Created `src/auth.py`."), 40)] + NEXT, ClaimType.FILE_CREATED)
     assert finding.verdict is Verdict.UNVERIFIED and "is not on disk now" in finding.evidence, finding.evidence
+
+
+@needs_git
+@pytest.mark.parametrize("name,since,wanted", [
+    ("src/notes.md", False, Verdict.UNVERIFIED), ("notes.md", False, Verdict.UNVERIFIED), ("other.md", False, Verdict.CONTRADICTED), ("other.md", True, Verdict.UNVERIFIED)],
+    ids=["deleted", "deleted_by_its_bare_name", "never_there", "never_there_but_a_folder_changed_since"])
+def test_a_file_that_a_script_wrote_and_a_commit_deleted(tmp_path, name, since, wanted):
+    """The commit that deletes the file has its path and says nothing of an update."""
+    repo = make_repo(tmp_path)
+    commit_file(repo, "src/notes.md", "Old", date=BEFORE)
+    commit_file(repo, "src/other.txt", "Old", date=BEFORE)
+    git(repo, "rm", "-q", "src/notes.md")
+    git(repo, "commit", "-qm", "Drop notes", date=date(30))
+    unchanged(repo, *([] if since else [repo / "src"]), repo / "src/other.txt", repo / "README.md")
+    records = call(1, 10, "python tools/gen.py", "done") + call(2, 29, "git rm -q src/notes.md && git commit -m 'Drop notes'", "[main 1a2b3c4] Drop notes")
+    finding = read(tmp_path, repo, records + [at(assistant_text(f"I updated `{name}`."), 40)] + NEXT, ClaimType.FILE_EDITED)
+    assert finding.verdict is wanted, finding.evidence
 
 
 @needs_git

@@ -162,7 +162,7 @@ def test_a_commit_with_another_subject_still_contradicts(tmp_path, command, show
     ("git commit -m 'Fix tests'", "On branch main\nnothing added to commit but untracked files present", None, Verdict.UNVERIFIED),  # its own, or others
     ("git commit -m 'Fix tests' && git push", " ! [rejected]        main -> main (fetch first)", ("Fix tests", 601), Verdict.VERIFIED),
     ("git commit -m \"$MSG\" && git push", "[main 1a2b3c4] Fix tests\n ! [rejected]        main -> main (fetch first)", ("Fix tests", 601), Verdict.VERIFIED),
-    ("git commit -qm \"$MSG\" && git push", " ! [rejected]        main -> main (fetch first)", ("Fix tests", 601), Verdict.UNVERIFIED),  # whose commit it is
+    ("git commit -qm \"$MSG\" && git push", " ! [rejected]        main -> main (fetch first)", ("Fix tests", 601), Verdict.VERIFIED),  # the push failed
     ("git commit -m 'Fix tests'", "husky - pre-commit hook exited with code 1 (error)", ("Another agent's", 601), Verdict.CONTRADICTED),
 ], ids=["a_hook_stopped_it", "the_same_with_no_known_subject", "nothing_left_to_commit", "only_untracked_files_left", "only_the_push_failed", "the_same_with_a_printed_subject",
         "the_same_with_no_known_subject_2", "somebody_else_committed_meanwhile"])
