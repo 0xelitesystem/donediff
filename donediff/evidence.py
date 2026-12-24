@@ -1855,7 +1855,7 @@ def _reads_own_stage(text: str, stages: list[str], own: set[int], pipefail: bool
     check; `$?` only when the check is the last stage or pipefail is on;
     `$LASTEXITCODE` only when every stage after the check is a PowerShell
     cmdlet (a native filter such as findstr sets it)."""
-    if any(int(n) not in own for n in _STATUS_INDEX.findall(text)):
+    if any(log_int(n, -1) not in own for n in _STATUS_INDEX.findall(text)):
         return False
     last = len(stages) - 1
     if _STATUS_LAST.search(text) and not (pipefail or last in own):
@@ -1943,7 +1943,7 @@ def _test_exits_on_failure(after: list[str], ops: list[str]) -> bool:
                              re.IGNORECASE)
         return bool(match) and _branch_fails([(match.group(1), "")])
     op, value = test.group(1).lower(), test.group(2)
-    if int(value) != 0 or op in ("-lt", "-ge", "-le"):
+    if log_int(value, 1) != 0 or op in ("-lt", "-ge", "-le"):
         return False
     on_true = op in ("-ne", "!=", "-gt")
     head, tail = text[:test.start()], text[test.end():]

@@ -6619,13 +6619,13 @@ def _verify_command_claim(timeline: Timeline, claim: Claim, ctx: _Context,
                       f"most recent relevant run failed ({reason}): "
                       f"`{_short(run.command)}`", run)
     doubt = _no_proof(run, kind)
-    if not doubt and kind is ClaimType.COMMIT_MADE and commit_exit_hidden(run.command) and _word_on_the_commit(run) in (_NOT_DONE, _NOTHING):
+    if not doubt and kind is ClaimType.COMMIT_MADE and commit_exit_hidden(run.command) and _word_on_the_commit(run, True) in (_NOT_DONE, _NOTHING):
         doubt = f"the exit code is another command's, and the output suggests that git made no commit: `{_short(run.command)}`"
     if not doubt and run.background and kind in (ClaimType.COMMIT_MADE, ClaimType.PUSHED):  # its output is not in the log
         form = _COMMIT_STEP if kind is ClaimType.COMMIT_MADE else _PUSH_STEP
         how = (named_status(run.command, lambda stage: bool(form.match(normalize_stage(stage))), shell=run.run_shell) or (True, True, ""))[2]
         doubt = f"exit code of `git {'push' if form is _PUSH_STEP else 'commit'}` hidden by `{how}`: `{_short(run.command)}`" if how else None
-    if not doubt and kind is ClaimType.PUSHED and _step(run, claim) == _NOT_DONE:
+    if not doubt and kind is ClaimType.PUSHED and _NOT_DONE in (_step(run, claim), _word_on_the_push(run, _says_a_tag(claim), True)):
         doubt = f"the output suggests that git refused the push: `{_short(run.command)}`"
     if doubt:
         return _found(claim, ctx, Verdict.UNVERIFIED, doubt, run)
@@ -9532,9 +9532,11 @@ _PUSH_WORDS = re.compile(r"up-to-date|->", re.I)
 _PUSH_WORDS_BEHIND = re.compile(r"\bgit\b[^\n;&|()]*?\spush\b([^\n;&|()]*)")
 # The steps that print nothing that can be taken for git's words: git itself but where it prints a file or a text of one's own, the shell's
 # own silent words, a plain text (it is held against git's words), and behind a pipe a program that only picks lines of its input.
-_SILENT = re.compile(r"(?:git(?!\b.*?(?:\s(?:show|cat-file|blame|grep|notes)\b|--(?:format|pretty)\b))|cd|pushd|popd|set-location|sl|export|set|unset|true|false|:|test|\[\[?|sleep"
-                     r"|start-sleep|mkdir|rm|rmdir|del|remove-item|cp|copy|copy-item|mv|move|move-item|touch|exit|wait|if|then|else|fi|do|done)(?![\w.-])", re.I | re.S)
-_SAYS_PLAINLY = re.compile(r"(?:echo|write-(?:host|output))(?![\w.-])[^$`(%]*\Z", re.I)
+_SILENT = re.compile(r"(?:git(?:\s+-C\s+\S+|\s+-c\s+core\.quotepath=\S+|\s+--no-pager)*\s+(?:add|commit|push|pull|fetch|status|rm|mv|restore|checkout|switch|stash|branch|merge|rebase|tag|init|remote"
+                     r"|rev-parse|diff|log|reset|clean)(?!.*?--(?:format|pretty|name-only|name-status|word-diff|ext-diff)\b)|cd|pushd|popd|set-location|sl|export|set|unset|true|false|:|test|\[\[?|sleep"
+                     r"|start-sleep|mkdir|rm|rmdir|del|remove-item|cp|copy|copy-item|mv|move|move-item|touch|exit|wait|fi|done)(?![\w.-])", re.I | re.S)
+_LEADS = re.compile(r"(?:(?:if|elif|then|else|while|until|do|!)(?:\s+|\Z))+")
+_SAYS_PLAINLY = re.compile(r"(?:echo|write-(?:host|output))(?![\w.-])[^$`(%\\]*\Z", re.I)
 _PICKS_LINES = re.compile(r"(?:(?:tail|head|cat|tee|less|more|out-host|out-string|out-null|select-object|select)(?:\s+-[\w=-]+|\s+\d+)*"
                           r"|(?:grep|egrep|findstr|select-string)(?:\s+-[\w=-]+)*\s+(?:\"[^\"$`]*\"|'[^']*'|[^\s\"'$`]+))\s*\Z", re.I)
 _ALL_COMMITTED = re.compile(r"^nothing to commit, working (?:tree|directory) clean\s*?$", re.M)  # and when an earlier call surely did
@@ -9552,9 +9554,9 @@ _GONE = "was written in-session but is not on disk now"
 _EARLIER_SESSION = re.compile(r"\bso far\b|\byesterday\b|\b(?:last|previous|earlier|prior)[^\S\n]+sessions?\b", re.I)
 _EARLIER = re.compile(r"\bpreviously\b|\b(?:last|previous|earlier|prior)[^\S\n]+(?:run|time|day|week|night)s?\b", re.I)
 # A push that updates no remote-tracking branch: to an address or a folder (`git push https://..`), or to a ref that is no branch.
-_PUSH_LEAVES_NO_TRACE = re.compile(r"(?<![^\s;&|(\"'`])push\b(?:(?:[^\S\n]+-[^\s;&|]+)*[^\S\n]+[\"']?[.~/$\\]"
+_PUSH_LEAVES_NO_TRACE = re.compile(r"(?<![^\s;&|(])[\"'`]?push\b(?:(?:[^\S\n]+-[^\s;&|]+)*[^\S\n]+[\"']?[.~/$\\]"
                                    r"|(?:(?!\bpush\b)[^;&|\n])*?(?:://|\w@[\w.-]+:|\brefs/(?!heads/)))")
-_PUSHED_TO = re.compile(r"(?<![^\s;&|(\"'`])push\b(?:[^\S\n]+-[^\s;&|]+)*[^\S\n]+([A-Za-z][\w.-]*)(?=[\s;&|)\"']|$)")  # the remote that a push names
+_PUSHED_TO = re.compile(r"(?<![^\s;&|(])[\"'`]?push\b(?:[^\S\n]+-[^\s;&|]+)*[^\S\n]+([A-Za-z][\w.-]*)(?=[\s;&|)\"']|$)")  # the remote that a push names
 # A folder that a call steps into or hands to git: `cd ../web`, `Set-Location "C:\web"`, `git -C ../web commit`.
 _FOLDER_STEP = re.compile(
     r"(?:(?:^|[;&|\n({\"'])[^\S\n]*(?i:(?:cd|chdir|pushd|sl|(?:set|push)-location)(?:[^\S\n]+(?:/d|--|-(?:literal)?path))?)"
@@ -9568,27 +9570,30 @@ _MOST_STEPS = 64
 
 
 @functools.lru_cache(maxsize=1024)
-def _may_print(command: str, words: re.Pattern[str], _depth: int = 0) -> bool:
+def _may_print(command: str, words: re.Pattern[str] | None, _depth: int = 0) -> bool:
     """Whether the call may have printed git's words itself: its own text holds a piece of them (a commit's message aside), or it has a
-    step that is not known to print nothing like them (a check that the reader knows is one)."""
+    step that is not known to print nothing like them. A check that the reader knows prints none of git's good words; with no `words` it is
+    asked for git's words of a failure ("error: ", "fatal: ", a hook that exited), which any program may print."""
     command = _MESSAGE.sub(r"\1''", command)
-    if not _depth and words.search(checkshape.printed_text(command)):
+    if not _depth and (words and words.search(checkshape.printed_text(command)) or re.search(r"/dev/(?!null\b)", command)):
         return True
     for statement in split_statements(command):
         for n, stage in enumerate(stage for stage in statement.stages if stage):
             inner = wrapper_inner(stage) if _depth < 3 else None
-            start = normalize_stage(ungrouped(stage)[0])
+            start = _LEADS.sub("", normalize_stage(ungrouped(stage)[0]), count=1)
             if inner is not None:
                 if _may_print(inner, words, _depth + 1):
                     return True
-            elif start and not (_PICKS_LINES.match(start) if n else _SILENT.match(start) or _SAYS_PLAINLY.match(start) or stage_types(start) & CHECK_TYPES):
+            elif start and not (_PICKS_LINES.match(start) if n else _SILENT.match(start) or _SAYS_PLAINLY.match(start) or words and stage_types(start) & CHECK_TYPES):
                 return True
     return False
 
 
 def _left_nothing(run: Event) -> bool:
-    """Git's own word is in the output that there was nothing to commit and that the work tree is clean."""
-    return bool(_ALL_COMMITTED.search(run.output)) and not _may_print(run.command, _CLEAN_WORDS)
+    """Git's own word is in the output that there was nothing to commit and that the work tree is clean: no other step can have printed
+    it, or the commit is the call's last step and this its last line."""
+    return bool(_ALL_COMMITTED.search(run.output)) and (not _may_print(run.command, _CLEAN_WORDS) or _ends_with(run.command, _COMMIT_STEP)
+                                                        and bool(_ALL_COMMITTED.match(run.output.rstrip().rpartition("\n")[2])))
 
 
 def _made_a_commit(run: Event) -> bool:
@@ -9616,38 +9621,45 @@ def _other_git_steps(run: Event, own: str) -> bool:
     return any(step != own for step in _GIT_STEPS.findall(_MESSAGE.sub(r"\1''", run.command)))
 
 
-def _word_on_the_commit(run: Event) -> str:
+def _word_on_the_commit(run: Event, anybodys: bool = False) -> str:
+    """Git's word on the call's last commit; with `anybodys` also a word of a refusal that another program may have printed: it denies
+    nothing, but it is a doubt."""
     if _left_nothing(run):
         return _NOTHING
     if _made_a_commit(run):
         return _DONE
-    return _NOT_DONE if _NO_COMMIT.search(run.output) or _GIT_ERROR.search(run.output) and not _other_git_steps(run, "commit") else ""
+    refused = _NO_COMMIT.search(run.output) or _GIT_ERROR.search(run.output)
+    return _NOT_DONE if refused and (anybodys or not _may_print(run.command, None) and not _other_git_steps(run, "commit")) else ""
 
 
-def _word_on_the_push(run: Event, tags: bool) -> str:
+def _word_on_the_push(run: Event, tags: bool, anybodys: bool = False) -> str:
     """Git's last word on each branch that the call pushed: after `git push || (git pull --rebase && git push)` it went in, after
-    a second push of the tags alone it was refused. A tag that was there before is no word on a branch."""
+    a second push of the tags alone it was refused. A tag that was there before is no word on a branch. `anybodys`: as for a commit."""
     refused: set[str] = set()
-    tag, went_in, sound = False, False, not _may_print(run.command, _PUSH_WORDS)
+    tag, went_in, sound, alone = False, False, not _may_print(run.command, _PUSH_WORDS), not _may_print(run.command, None)
+    pushes = {tuple(word for word in words.split() if word[0] != "-" or word == "--tags") for words in _PUSH_WORDS_BEHIND.findall(run.command)}
+    alone, alone_in_git = alone or anybodys, anybodys or alone and not _other_git_steps(run, "push")
     for said in _PUSH_SAID.finditer(run.output):
         ours, theirs = said["ours"], said["theirs"]
-        if said["no"] and said["tag"] and not tags:
+        if said["no"] and not tags and (said["tag"] or re.fullmatch(r"v?\d+(?:\.\d+)+[\w.-]*", theirs)):
             tag = True
-        elif said["no"]:
-            refused.add(theirs)
+        elif said["no"]:  # (a script behind the push may push too: then it is not known whose word that is)
+            refused.update([theirs] if alone else [])
         elif said["failed"] or said["error"]:
-            if not refused and not tag and (said["failed"] or not went_in and not _other_git_steps(run, "push")):
-                refused.add("")
+            refused.update([""] if not refused and not tag and (alone if said["failed"] else alone_in_git and not went_in) else [])
         elif said["new"] and not tags:
             continue
         elif sound and said["nothing"]:  # (one push says it: of another branch when the call's pushes differ)
-            pushes = {tuple(word for word in words.split() if word[0] != "-" or word == "--tags") for words in _PUSH_WORDS_BEHIND.findall(run.command)}
             refused = set() if len(pushes) == 1 else refused
             went_in = True
         elif sound and not theirs.endswith("/" + ours):  # (that is a fetch's line)
             refused -= {theirs, ""}
             went_in = True
     return _NOT_DONE if refused else _DONE if went_in else _OPEN if tag else ""
+
+
+def _says_a_tag(claim: Claim) -> bool:
+    return bool(_A_TAG.search(claim.sentence or claim.quote))
 
 
 def _ended_badly(run: Event) -> bool:
@@ -9661,12 +9673,13 @@ def _step(run: Event, claim: Claim) -> str:
     push, good = claim.type is ClaimType.PUSHED, evidence_of_success(run)[0]
     if good and not push and not commit_exit_hidden(run.command):
         return _DONE
-    word = _word_on_the_push(run, bool(_A_TAG.search(claim.sentence or claim.quote))) if push else _word_on_the_commit(run)
+    word = _word_on_the_push(run, _says_a_tag(claim)) if push else _word_on_the_commit(run)
     if word:
         return word
     if _ended_badly(run):
         return _NOT_DONE if _ends_with(run.command, _PUSH_STEP if push else _COMMIT_STEP) else _OPEN
-    return _DONE if good and push else _OPEN
+    own = push and good and (named_status(run.command, lambda stage: bool(_PUSH_STEP.match(normalize_stage(stage))), shell=run.run_shell) or (False,))[0]
+    return _DONE if own else _OPEN
 
 
 def _git_finding(claim: Claim, ctx: _Context, verdict: Verdict, evidence: str) -> Finding:
@@ -9674,7 +9687,8 @@ def _git_finding(claim: Claim, ctx: _Context, verdict: Verdict, evidence: str) -
                    evidence_source="git", relayed=ctx.relayed)
 
 
-_COMMON_WORDS = frozenset("this that them these those with into from then also just have been were work fixed file files change changes committed commit".split())
+_COMMON_WORDS = frozenset("the and for all now new add fix fixes fixed not but was has had are its our one two out off via use set get run this that them these those with into from"
+                          " then also just have been were work file files change changes committed commit update updated".split())
 
 
 _NONE_SINCE = "no commit was made here between it and the claim"
@@ -9686,7 +9700,7 @@ def _title(commit: Commit) -> str:
 
 def _speaks_of(claim: Claim, earlier: Collection[str], last: Collection[str]) -> bool:
     """Whether the claim has a word of an earlier commit's title that is none of the last one's."""
-    said, before, now = ({word for word in re.findall(r"[a-z]{4,}", text.lower())} for text in
+    said, before, now = ({word.lower() for word in re.findall(r"[^\W\d_]{3,}|\b[A-Z]{2}\b", text)} for text in
                          (claim.sentence or claim.quote, " ".join(earlier), " ".join(last)))
     return bool((said & before) - now - _COMMON_WORDS)
 
@@ -9864,6 +9878,8 @@ class _GitCheck:
         if older:  # by a rebase, say
             return self._unseen(finding, f"commit {older.short} was first made before the session")
         is_open = replace(finding, verdict=Verdict.UNVERIFIED)
+        if not sure and last.background and any(_step(run, claim) == _DONE for run in runs if run is not last):
+            return is_open  # refused, or nothing was left to commit: its output is not in the log
         if not sure and _speaks_of(claim, others, titles):  # "I committed the changes to the cache", and a hook refused the next one
             return _note(is_open, _NONE_SINCE) if when and not made else is_open
         if step == _NOTHING or sure and not titles or not sure and when and not made:
@@ -9895,6 +9911,10 @@ class _GitCheck:
             came = [c for c in self.repo.held(self.start, when[1] - 1, when[1] - 1) if c in there][:1]
             if came and (not commits or came[0].time > commits[0].time) and not self.repo.remote_branches_containing(came[0].sha):
                 commits, refs = came, []
+        elif not away and (refs or not commits):  # (when it ran is not known: what HEAD had at the claim may have come in before it)
+            came = [c for c in self.repo.held(self.start, at, at) if c in there][:1]
+            if came and (not commits or came[0].time > commits[0].time) and not self.repo.remote_branches_containing(came[0].sha):
+                return self._open(finding, f"commit {came[0].short} made during the session is on no remote-tracking branch (local refs, not fetched)")
         if not commits:
             return _note(finding, "git state not checked (no commit made in the session up to the claim)")
         if not self.repo.remote_refs():

@@ -49,7 +49,7 @@ MAX_COMMITS = 200  # session commits read with show --name-only
 MAX_MOVES = 20_000  # lines read of HEAD's own log
 MAX_TIPS = 100  # commits that one log starts from
 MAX_REFS = 20  # remote-tracking branches whose own log is read for a push
-MAX_FOLDERS = 20_000  # folders of a project that are looked through for a file named without its folder
+MAX_FOLDERS, MAX_ENTRIES = 20_000, 200_000  # of a project that are looked through for a file named without its folder
 FORGETS = 30 * 86400.0  # seconds: git's own clean-up may drop an undone commit from its log after that
 
 _HEX_ID = re.compile(r"[0-9a-fA-F]{7,64}")  # short id up to a full SHA-256
@@ -648,6 +648,7 @@ class GitRepo:
         self._behind: dict[tuple[str, str], bool | None] = {}
         self._later: dict[int, set[str] | GitError] = {}
         self._holds: dict[str, bool] = {}
+        self._by_name: dict[tuple[str, float], bool] = {}
         self._made: dict[str, str] | None = None
         self._files: dict[str, set[str]] = {}
         self._status: tuple[set[str], list[str]] | None = None
@@ -1087,10 +1088,16 @@ class GitRepo:
 
     def changed_by_name(self, name: str, when: float) -> bool:
         """Whether a file of that name in the project was written after that time, or a folder where one may have been was: something was
-        made, moved or deleted in it. True too when there are more folders than MAX_FOLDERS. Links are not followed, and what git
-        ignores is left out."""
+        made, moved or deleted in it. True too when there is more than MAX_FOLDERS and MAX_ENTRIES allow. Links are not followed, and what git
+        ignores is left out. Each answer is kept."""
+        key = os.path.normcase(name), when
+        if key not in self._by_name:
+            self._by_name[key] = self._look_for(name, when)
+        return self._by_name[key]
+
+    def _look_for(self, name: str, when: float) -> bool:
         ignored = {os.path.normcase(path.rstrip("/")) for path in self.status()[1]}
-        todo, count = [self.project], 0
+        todo, count, seen = [self.project], 0, 0
         while todo:
             folder, count = todo.pop(), count + 1
             try:
@@ -1098,6 +1105,9 @@ class GitRepo:
                     return True
                 with os.scandir(folder) as entries:
                     for entry in entries:
+                        seen += 1
+                        if seen > MAX_ENTRIES:
+                            return True
                         if entry.name == ".git" or os.path.normcase(os.path.relpath(entry.path, self.toplevel).replace("\\", "/")) in ignored:
                             continue
                         if entry.is_dir(follow_symlinks=False):
