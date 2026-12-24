@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, tool_result, unchanged, write_jsonl
 from donediff import gitstate
 from donediff.claims import extract_claims
 from donediff.cli import main
@@ -37,13 +37,18 @@ def git(repo: Path, *args: str, date: str = IN_SESSION) -> str:
 
 
 def make_repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "proj"
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "config", "commit.gpgsign", "false")
-    (repo / "README.md").write_text("start\n", encoding="utf-8")
-    git(repo, "add", "README.md")
-    git(repo, "commit", "-q", "-m", "Initial", date=BEFORE)
+    """A repository of one commit from before the session (a copy of the first one that this run made)."""
+    first, repo = tmp_path.parent / "first-repository", tmp_path / "proj"
+    if not first.exists():
+        making = tmp_path.parent / "making-the-first-repository"
+        making.mkdir()
+        git(making, "init", "-q", "-b", "main")
+        git(making, "config", "commit.gpgsign", "false")
+        (making / "README.md").write_text("start\n", encoding="utf-8")
+        git(making, "add", "README.md")
+        git(making, "commit", "-q", "-m", "Initial", date=BEFORE)
+        making.rename(first)
+    shutil.copytree(first, repo)
     return repo
 
 
@@ -95,13 +100,13 @@ def test_no_commit_in_the_session_contradicts_a_printed_commit(tmp_path):
                         + [assistant_text("I committed the changes.")]),
                   ClaimType.COMMIT_MADE)
     assert finding.verdict is Verdict.CONTRADICTED
-    assert "no commit was made in this repository during the session" in finding.evidence
+    assert "no commit was made in this repository in the session up to the claim" in finding.evidence
 
 
 @needs_git
 def test_commit_with_another_subject_contradicts(tmp_path):
     repo = make_repo(tmp_path)
-    commit_file(repo, "src/other.py", "Something else")
+    commit_file(repo, "src/other.py", "Something else", date="2026-06-10T11:59:00Z")  # not while the call ran
     finding = one(audit(tmp_path, repo, commit_records("Add cache")
                         + [assistant_text("I committed the changes.")]),
                   ClaimType.COMMIT_MADE)
@@ -196,6 +201,7 @@ def test_edited_file_with_working_tree_change_verifies(tmp_path):
 @needs_git
 def test_file_the_diff_does_not_touch_contradicts(tmp_path):
     repo = make_repo(tmp_path)  # README.md committed before the session, unchanged
+    unchanged(repo / "README.md")
     finding = one(audit(tmp_path, repo, write_records(repo, "README.md")
                         + [assistant_text("Updated `README.md` with the new flags.")]),
                   ClaimType.FILE_EDITED)

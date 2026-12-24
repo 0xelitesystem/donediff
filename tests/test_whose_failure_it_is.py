@@ -350,9 +350,10 @@ NAMES = [
                     + END.format("skipped"), U25),
     ("a_name_with_brackets_and_blanks", "tests/a_test.py::test_state[FAILED [2] times] SKIPPED (no server)  [100%]" + END.format("skipped"), U25),
     ("a_quiet_list_of_slow_tests", DOTS + "0.52s call     tests/a_test.py::test_state[FAILED]\n5 passed in 0.62s", U25),
-    # the run itself says it
-    ("the_test_failed", "tests/a_test.py::test_state[FAILED] FAILED                [100%]\n\n===== 5 passed in 0.12s =====", C0),
+    # pytest prints one total a run, and this one is clean: a test may have printed the line
+    ("the_test_failed", "tests/a_test.py::test_state[FAILED] FAILED                [100%]\n\n===== 5 passed in 0.12s =====", U25),
     ("the_test_failed_among_two_workers", "[gw0] [100%] FAILED tests/a_test.py::test_state[SKIPPED] ", U25),
+    # the run itself says it
     ("the_short_summary", "FAILED tests/a_test.py::test_state[PASSED] - assert 1 == 2\n===== 5 passed in 0.12s =====", C0),
     ("the_total", "tests/a_test.py::test_state[FAILED] SKIPPED (no server)  [100%]\n\n===== 1 failed, 4 passed in 0.52s =====", C0),
 ]
@@ -489,8 +490,8 @@ FOREIGN = [
     ("pytest_total_in_jest", "npx jest", "1 failed, 4 passed in 0.31s\n" + JEST, U25),
     ("ruff_line_in_pytest", "pytest -q -s", "Found 3 errors.\n" + PASS, V100),
     ("jest_total_in_pytest_and_no_clean_total", "pytest -q -s 2>&1 | head -n 3", "Tests:       1 failed, 4 passed, 5 total", U17M),
-    # the runner's own form, and calls that start more than runners
-    ("the_runners_own_form", "pytest -q -s", "1 failed, 4 passed in 0.31s\n" + PASS, C0),
+    # the runner's own form (pytest prints one total a run, and the last one is clean), and calls that start more than runners
+    ("the_runners_own_form", "pytest -q -s", "1 failed, 4 passed in 0.31s\n" + PASS, U25),
     ("two_runners", "npx jest && npx playwright test", JEST_FAILED + "\n  5 passed (3.1s)", C0),
     ("a_script", "npm test", "Tests:       1 failed, 4 passed, 5 total\n" + PASS, C0),
     ("maven_starts_other_runners", "mvn test", "[INFO] Tests:       1 failed, 4 passed, 5 total\n[INFO] BUILD SUCCESS", C0),

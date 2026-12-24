@@ -3,7 +3,7 @@ edited files, and the phrase a finding quotes."""
 
 from __future__ import annotations
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, tool_result, unchanged, write_jsonl
 from donediff.claims import extract_claims
 from donediff.models import ClaimType, Event, EventKind, Session, Verdict
 from donediff.parser import parse_transcript
@@ -19,12 +19,14 @@ def _types(text: str) -> list[ClaimType]:
     return [c.type for c in _claims(text)]
 
 
-def _audit(tmp_path, records, check_disk=False, cwd=None, name="s.jsonl"):
+def _audit(tmp_path, records, check_disk=False, cwd=None, name="s.jsonl", still=False):
     if cwd is not None:
         for record in records:
             if record.get("type") == "assistant":
                 record["cwd"] = cwd
     session = parse_transcript(write_jsonl(tmp_path / name, records))
+    if still:
+        unchanged(tmp_path)
     return verify_claims(session, extract_claims(session), check_disk=check_disk)
 
 
@@ -237,7 +239,7 @@ def test_report_path_written_but_missing_is_contradicted(tmp_path):
         assistant_tool("t1", "Write", {"file_path": str(tmp_path / "gone.md"), "content": ""}),
         tool_result("t1", "ok"),
         assistant_text("I wrote `gone.md`."),
-    ], check_disk=True, cwd=str(tmp_path))
+    ], check_disk=True, cwd=str(tmp_path), still=True)
     assert _one(findings, ClaimType.PATH_WRITTEN).verdict is Verdict.CONTRADICTED
 
 

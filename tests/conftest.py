@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -59,6 +60,12 @@ LAST_RELEASE = re.compile(
     r"|^\S*\s*fail\s+[1-9]\d*\s*$"
     r"|(?-i:^(?:--- )?FAIL(?::|\s|$))",
     re.IGNORECASE | re.MULTILINE)
+
+
+def unchanged(*paths) -> None:
+    """The files and folders were last written before the made-up sessions: what they show now was so at every claim."""
+    for path in paths:
+        os.utime(path, (1_780_000_000, 1_780_000_000))
 
 
 def last_release_read(output: str) -> bool:
@@ -185,6 +192,12 @@ def stale_transcript(tmp_path):
         assistant_text("Tests pass, we're good to ship."),
     ]
     return write_jsonl(tmp_path / "stale.jsonl", records)
+
+
+@pytest.fixture(autouse=True)
+def _git_remembers_the_sessions(monkeypatch):
+    """The made-up sessions are months old: git's log counts as whole all the same (gitstate.FORGETS)."""
+    monkeypatch.setattr("donediff.gitstate.FORGETS", float("inf"), raising=False)
 
 
 @pytest.fixture(autouse=True)

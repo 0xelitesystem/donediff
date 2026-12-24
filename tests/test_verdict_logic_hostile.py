@@ -11,7 +11,7 @@ import pytest
 from donediff.cli import run_audit
 from donediff.evidence import masking
 from donediff.models import Verdict
-from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl, unchanged
 
 
 def _audit(path, **kwargs):
@@ -164,6 +164,7 @@ def test_write_outside_the_project_does_not_back_an_in_project_path(tmp_path):
     (tmp_path / "elsewhere" / "src").mkdir(parents=True)
     path = _write_then_claim(tmp_path, str(tmp_path / "elsewhere" / "src" / "app.py"),
                              "I created `src/app.py`.", str(proj))
+    unchanged(proj)
     (finding,) = run_audit(path, check_disk=True).findings
     assert finding.verdict is Verdict.CONTRADICTED
 

@@ -55,6 +55,9 @@ LIMITS = [
     ("a_thrown_error_with_its_place", "npm test", "Error: expected 1 to equal 2\n    at Object.<anonymous> (/p/a.js:3:5)", T, V100),
     # a name after the word in small letters, then another runner's clean total: as much a log line's words
     ("a_named_failure_before_a_clean_total", "npm test", "failed: adds\n5 passed in 0.12s", T, V100),
+    # a script of the project with a runner's name: read as that runner, so another runner's total counts as a test's print
+    ("a_script_that_yarn_starts_by_a_runners_name", "yarn jest", "Failed!  - Failed:     1, Passed:     4, Skipped:     0, Total:     5, "
+     "Duration: 1 s\nPASS ./a.test.js\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total", T, V100),
 ]
 
 LAST_WORDS = [

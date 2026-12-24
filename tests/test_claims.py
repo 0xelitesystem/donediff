@@ -114,9 +114,9 @@ def test_markdown_link_file_claim_verifies_against_the_write(tmp_path):
     claims = extract_claims(session)
     findings = verify_claims(session, claims, check_disk=True)
     assert [f.verdict for f in findings] == [Verdict.VERIFIED]
-    (tmp_path / "hello.py").unlink()
+    (tmp_path / "hello.py").unlink()  # after the claim, and the log has no times: neither backed nor denied
     findings = verify_claims(session, claims, check_disk=True)
-    assert [f.verdict for f in findings] == [Verdict.CONTRADICTED]
+    assert [f.verdict for f in findings] == [Verdict.UNVERIFIED]
 
 
 # -- COMMAND_OK: "`X` worked" ------------------------

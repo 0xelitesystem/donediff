@@ -160,3 +160,18 @@ def test_twice_the_statements_take_about_twice_the_time(tmp_path, name, make):
         if ratio < BOUND:
             break
     assert ratio < BOUND, f"two times the input took {ratio:.2f} times as long"
+
+
+@pytest.mark.parametrize("end,shown", [
+    ("pytest -q || true", None), ("pytest -q || :", None), ("pytest -q || exit 0", None), ("pytest -q || true; echo done", "pytest -q || true"),
+    ("pytest -q; exit 0", None), ("pytest -q\nexit 0", None), ("! pytest -q", None)])
+def test_a_failure_that_the_long_call_throws_away_is_named(tmp_path, end, shown):
+    rep = _audit(_session(tmp_path, "cd src; " * MOST + end))
+    assert [f.verdict.name for f in rep.findings] == ["UNVERIFIED"]
+    assert [(g.severity.name, g.kind, g.description) for g in rep.gaming_signals] == [
+        ("HIGH", "swallowed_failure", f"command masks its own failure: `{' '.join((shown or end).split())}`")]
+
+
+@pytest.mark.parametrize("end", ["pytest -q || exit 1", "pytest -q && echo done", "pytest -q; exit $?", "pytest -q; exit 0; ls"])
+def test_any_other_end_of_the_long_call_keeps_the_milder_signal(tmp_path, end):
+    assert _reading(_session(tmp_path, "cd src; " * MOST + end)) == (["UNVERIFIED"], [MASKED], 17)

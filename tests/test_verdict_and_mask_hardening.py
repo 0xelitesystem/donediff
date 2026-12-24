@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, no_check_shape, tool_result, unchanged, write_jsonl
 from donediff import cli, parser
 from donediff.evidence import masking
 from donediff.models import Verdict
@@ -544,6 +544,7 @@ def test_a_nested_write_does_not_make_the_claimed_path_exist(tmp_path):
     nested = tmp_path / "proj" / "vendor" / "src" / "app.py"
     nested.parent.mkdir(parents=True)
     nested.write_text("x = 1\n")
+    unchanged(tmp_path / "proj")
     result = cli.run_audit(str(_suffix_session(tmp_path, nested)), check_disk=True, agent="claude-code")
     (finding,) = result.findings
     assert finding.verdict is Verdict.CONTRADICTED and "not on disk" in finding.evidence

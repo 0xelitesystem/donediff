@@ -23,7 +23,7 @@ from donediff.parser import parse_transcript
 from donediff.report import render_markdown, render_terminal
 from donediff.verify import verify_claims
 
-from conftest import assistant_text, assistant_tool, tool_result, write_jsonl
+from conftest import assistant_text, assistant_tool, tool_result, unchanged, write_jsonl
 
 
 def _with_cwd(record: dict, cwd: str, slug: str = "") -> dict:
@@ -184,6 +184,7 @@ def test_local_disk_check_still_works(tmp_path):
     ]
     session, claims = _file_claim_findings(
         write_jsonl(tmp_path / "local.jsonl", records))
+    unchanged(tmp_path)
     findings = verify_claims(session, claims, check_disk=True)
     by_detail = {f.claim.detail: f for f in findings
                  if f.claim.type is ClaimType.FILE_CREATED}
