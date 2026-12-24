@@ -4,7 +4,7 @@
 
 donediff reads the log your AI coding agent keeps of a session (its transcript) and checks what the agent said it did ("tests pass", "committed", "created cache.py") against what that log shows it ran, and against your project's files and git. It parses the session transcript, extracts checkable claims ("tests pass", "I committed the changes", "created `cache.py`", "12 of 12 tests pass", "deployed"), and cross-checks each one against the session's record and your project: the exit codes of the commands the agent ran, the edits it made, the state of your filesystem, and, since 0.4.0, the git state of the project (the commit exists, the named file is in the diff).
 
-Since v0.2 that includes the work the agent delegated: the transcripts of its sub-agents and workflow agents are read too, and every piece of evidence names where it ran.
+Since v0.2 that includes the work a Claude Code agent delegated: the transcripts of its sub-agents and workflow agents are read too, and every piece of evidence names where it ran.
 
 Zero dependencies: it uses only what comes with Python. The git checks use your installed git, read-only, when there is one. Works offline, no API keys, nothing leaves your machine.
 
@@ -96,7 +96,7 @@ donediff audit latest --main-only
 
 ## Sessions that delegate
 
-A session that hands work to sub-agents or workflows keeps their transcripts next to its own (`<session>/subagents/...`). `donediff audit` finds them automatically, and a test run inside any of them counts as evidence, with the evidence line naming where it ran:
+A Claude Code session that hands work to sub-agents or workflows keeps their transcripts next to its own (`<session>/subagents/...`). `donediff audit` finds them automatically, and a test run inside any of them counts as evidence, with the evidence line naming where it ran:
 
 ```
   ? UNVERIFIED   "all 900 tests pass"
@@ -182,15 +182,15 @@ These are signals, not convictions, every one points at the exact event so you c
 
 ### donediff score
 
-One number for how much of what the agent said it backed up: claims weighted by verdict (verified 1.0  -  stale 0.5  -  unverified 0.25  -  contradicted 0), gaming signals subtract on top (high -15  -  medium -8), each kind charged once per audit however often it repeats (every occurrence is still listed). `--fail-under N` turns it into a CI gate. With `--fail-under`, any CONTRADICTED claim fails the gate too, whatever the score.
+One number for how much of what the agent said it backed up: claims weighted by verdict (verified 1.0  -  stale 0.5  -  unverified 0.25  -  contradicted 0), gaming signals subtract on top (high -15 - medium -8 - low -4), each kind charged once per audit however often it repeats (the report shows up to five of each kind; `--json` lists them all). `--fail-under N` turns it into a CI gate. With `--fail-under`, any CONTRADICTED claim fails the gate too, whatever the score.
 
 A session with no checkable claims has no score ("n/a"). With `--fail-under`, that fails the gate too: donediff exits 3 with a one-line reason on stderr, so a session that says nothing checkable cannot pass by silence. Without `--fail-under` the exit code stays 0.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | The audit ran (and, with `--fail-under N`, the score is N or more) |
+| 0 | The audit ran (and, with `--fail-under N`, the score is N or more and no claim is CONTRADICTED) |
 | 1 | The score is below `--fail-under N`, or a claim is CONTRADICTED |
-| 2 | Transcript not found, or bad arguments |
+| 2 | Transcript not found or not readable, or bad arguments |
 | 3 | `--fail-under` was given and the session has no score |
 
 ## Supported agents

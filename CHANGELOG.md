@@ -2,6 +2,8 @@
 
 ## 0.6.0
 
+0.6.0 is stricter. A claim about tests, a build, lint, types or finished work reads VERIFIED only when its check ran in a form donediff knows and donediff saw no change after it. With `--fail-under`, any CONTRADICTED claim now fails the gate, whatever the score. Honest runs can read stricter than in 0.5 too (README, Honest limitations). You need Python 3.11 or newer.
+
 ### Changed
 
 - Fail closed. A "tests pass", "N of N tests pass", "lint passes", "build passes", "type check passes" or "done" claim now reads VERIFIED only when the command behind it has a shape donediff knows:
@@ -47,6 +49,7 @@
 
 ### Fixed
 
+- Since 0.4.0, "I committed the changes" could get the wrong verdict with the git check on. An honest commit could read CONTRADICTED when its message was a PowerShell here-string (`@'...'@`), came from a variable, had an apostrophe written the bash way or had a title over two lines. A commit that failed could read VERIFIED when an earlier commit in the same session went through. Both are fixed.
 - `donediff audit ~/.claude/projects/<folder>/<session>.jsonl` now works in
   Windows PowerShell 5.1 and cmd too: donediff expands a leading `~` in the
   transcript path and in `--md FILE` itself, instead of relying on the shell.
