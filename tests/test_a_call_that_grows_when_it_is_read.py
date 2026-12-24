@@ -159,9 +159,30 @@ def test_a_folder_that_grows_with_every_step():
 def test_a_push_with_many_flags():
     from donediff.verify import _PUSH_LEAVES_NO_TRACE, _PUSHED_TO
     start = time.perf_counter()
-    assert not _PUSH_LEAVES_NO_TRACE.search("git push" + " -push" * 8000) and not _PUSHED_TO.search("git push" + " -push" * 8000)
+    for flag in (" -push", " -/push", " --x=push", ' -"push'):
+        assert not _PUSH_LEAVES_NO_TRACE.search("git push" + flag * 8000) and not _PUSHED_TO.search("git push" + flag * 8000), flag
     assert time.perf_counter() - start < 1.0
     assert _PUSH_LEAVES_NO_TRACE.search("git push -q ../hub.git main") and _PUSHED_TO.search("git push -u origin main")[1] == "origin"
+
+
+N = "9" * 5000
+NUMBERS = [
+    f"pytest -q; exit ${{PIPESTATUS[{N}]}}", f"pytest -q; if [ $? -ne {N} ]; then exit 1; fi", f"pytest -q; exit {N}", f"pytest -q | tail -n {N}",
+    f"timeout {N} pytest -q", f"ls | xargs -n {N} sh -c 'cp $0 ${{{N}}} ${{@:{N}}}'", f"touch a{{1..{N}}}", f"head -c {N} x > y", f"for i in $(seq 1 {N}); do pytest -q; done",
+    f"git commit -m x; exit {N}", f"git log -{N}", f"sleep {N}; pytest -q", f"pytest -q -n {N} --maxfail={N}", f"x=$(({N}+1)); pytest -q", f"chmod {N} f",
+    f"Select-Object -Last {N}", f"git stash pop stash@{{{N}}}", f"dd bs={N} count={N} if=a of=b", f"kill -{N} $PID", f"echo {N}>{N}", f"cat <&{N}",
+]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_a_number_of_thousands_of_digits_ends_nothing(tmp_path, tool):
+    """Python reads no number of more than 4,300 digits."""
+    recs = []
+    for n, command in enumerate(NUMBERS):
+        recs += [assistant_tool(f"t{n}", tool, {"command": command}), tool_result(f"t{n}", f"{N} passed, {N} failed in {N}s\nTests: {N} passed, {N} total\nexit code {N}\nExit code: {N}")]
+    texts = ["All tests pass.", f"{N} of {N} tests pass.", f"{N}/{N} tests pass.", f"Committed as `{'a1' * 2500}`.", f"All {N} tests pass."]
+    path = str(write_jsonl(tmp_path / "s.jsonl", [*recs, *map(assistant_text, texts)]))
+    assert cli.run_audit(path, check_disk=False, agent="claude-code").findings
 
 
 def test_a_name_with_many_values_of_the_machine():

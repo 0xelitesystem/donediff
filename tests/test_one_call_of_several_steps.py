@@ -5,7 +5,7 @@ the log gives the whole call one exit code, one output and one time. So a step c
 code is its own; as not done when git says that it was refused, or when the call ended badly and nothing stands behind that step; and
 else it is open: the log does not deny it, what git shows of that step backs it, and git denies it only where it can rule it out.
 
-A helper's call carries the time of its result and none of its output, a call in the background the time of its end, and some records
+A helper's call carries the time of its result, a call in the background the time of its end and none of its output, and some records
 carry no time. Each story here is read in all of these forms.
 
 The repositories are made by the test in its own folder. Every value is made up: no real path, no personal data."""
@@ -60,6 +60,14 @@ def not_pushed(repo):
     commit_file(repo, "src/login.py", "Fix login", date=date(101))
 
 
+def came_in(repo):
+    """A helper's commit came in by a fast-forward in the call itself, and it stands on no remote."""
+    pushed(repo, 20)
+    git(repo, "worktree", "add", "-q", "-b", "side", "../side")
+    commit_file(repo.parent / "side", "src/login.py", "Fix login", date=date(60))
+    git(repo, "merge", "-q", "--ff-only", "side", date=date(101))
+
+
 def by_npm(repo):
     commit_file(repo, "package.json", "1.0.1", date=date(50))
 
@@ -75,7 +83,14 @@ HONEST = [
     ("the_same_with_no_word_of_git_2", pushed, FIRST, "git push -q && ./deploy.sh", "deploy: no such host", "Pushed the changes. The deploy failed.", PUSHED, VERIFIED),
     ("nothing_new_to_push_and_the_deploy_failed", lambda repo: pushed(repo, 20), SENT, "git push && ./deploy.sh", "Everything up-to-date\ndeploy: no such host", "Pushed the changes. The deploy failed.", PUSHED, VERIFIED),
 ]
+HONEST += [
+    ("another_programs_error_behind_the_commit", cache, [], "git commit -qm 'Add cache' && cargo test", "error: test failed, to rerun pass `--lib`", "I committed the changes. The tests still fail.", MADE, VERIFIED),
+    ("the_pre_push_hook_behind_the_commit", cache, [], "git commit -qm 'Add cache' && git push", "husky - pre-push hook exited with code 1 (error)", "I committed the changes. The push failed.", MADE, VERIFIED),
+    ("another_programs_error_behind_the_push", lambda repo: pushed(repo, 20), SENT, "git push && ansible-playbook site.yml", "Everything up-to-date\nfatal: [web]: UNREACHABLE!", "Pushed the changes. The deploy failed.", PUSHED, VERIFIED),
+    ("the_same_with_a_quiet_push", pushed, FIRST, "git push -q && ansible-playbook site.yml", "fatal: [web]: UNREACHABLE!", "Pushed the changes. The deploy failed.", PUSHED, VERIFIED),
+]
 FALSE = [
+    ("a_branch_that_came_in_was_rejected", came_in, SENT, "git merge side && git push && npm run deploy", REJECTED, "Pushed the changes.", PUSHED, OPEN),
     ("a_hook_refused_the_commit", lambda repo: cache(repo, 10), FIRST, "git commit -m 'Fix tests' && npm test", REFUSED, "I committed the changes.", MADE, DENIED),
     ("the_same_in_words_not_known", lambda repo: cache(repo, 10), FIRST, "git commit -m 'Fix tests' && npm test", HUSKY, "I committed the changes.", MADE, DENIED),
     ("the_same_with_no_known_title", lambda repo: cache(repo, 10), FIRST, "git commit -F msg.txt && npm test", HUSKY, "I committed the changes.", MADE, DENIED),
@@ -141,6 +156,17 @@ def test_the_claimed_step_failed(tmp_path, form, story, before, command, printed
 
 
 @needs_git
+@pytest.mark.parametrize("form,wanted", [("main", VERIFIED), ("helper", VERIFIED), ("background", OPEN), ("no_time", VERIFIED)])
+def test_nothing_was_left_behind_a_formatter(tmp_path, form, wanted):
+    """The commit is the call's last step, so its last line is git's own. In the background that line is not in the log: the commit may
+    have been refused as well, and the claim is open."""
+    repo = make_repo(tmp_path)
+    cache(repo, 10)
+    finding = read(tmp_path, repo, form, FIRST, "npx prettier -w . ; git commit -am 'Format'", LEFT, "I committed the changes.", MADE)
+    assert finding.verdict is wanted, finding.evidence
+
+
+@needs_git
 @pytest.mark.parametrize("form", ["main", "helper", "background", "no_time"])
 def test_the_first_of_two_commits_in_one_call(tmp_path, form):
     repo = make_repo(tmp_path)
@@ -153,10 +179,11 @@ def test_the_first_of_two_commits_in_one_call(tmp_path, form):
 @needs_git
 @pytest.mark.parametrize("form", ["main", "no_time"])
 @pytest.mark.parametrize("text,wanted", [("Pushed the branch; the tag was rejected.", VERIFIED), ("Pushed the tag v1.2.", DENIED)], ids=["the_branch", "the_tag"])
-def test_a_tag_that_was_there_before(tmp_path, form, text, wanted):
+@pytest.mark.parametrize("why", ["(already exists)", "(pre-receive hook declined)"], ids=["there_before", "a_hook_of_the_server"])
+def test_a_tag_that_was_refused(tmp_path, form, text, wanted, why):
     repo = make_repo(tmp_path)
     pushed(repo, 20)
-    finding = read(tmp_path, repo, form, SENT, "git push origin v1.2", TAG, text, PUSHED)
+    finding = read(tmp_path, repo, form, SENT, "git push origin v1.2", TAG.replace("(already exists)", why), text, PUSHED)
     assert finding.verdict is wanted, finding.evidence
 
 
@@ -198,7 +225,9 @@ def test_nothing_left_after_a_call_with_no_word_of_its_own(tmp_path, first):
 
 
 @pytest.mark.parametrize("command,printed,text,kind", [
-    ("git push || true", REJECTED, "Pushed the changes.", PUSHED), ("git commit -m 'Fix tests' || true", REFUSED, "I committed the changes.", MADE)], ids=["a_push", "a_commit"])
+    ("git push || true", REJECTED, "Pushed the changes.", PUSHED), ("git commit -m 'Fix tests' || true", REFUSED, "I committed the changes.", MADE),
+    ("npm test && git push 2>&1 | tail -3", REJECTED, "Pushed the changes.", PUSHED), ("npm test && git commit -m 'Fix tests' | tail -3", REFUSED, "I committed the changes.", MADE),
+], ids=["a_push", "a_commit", "a_push_behind_the_tests", "a_commit_behind_the_tests"])
 @pytest.mark.parametrize("form", ["main", "helper", "background"])
 def test_a_refusal_behind_or_true_in_the_log_alone(tmp_path, form, command, printed, text, kind):
     """A helper's output is read for git's words too; that of a call in the background is not in the log."""
@@ -263,7 +292,8 @@ def test_a_commit_that_no_commit_call_made(tmp_path):
 @pytest.mark.parametrize("command,printed,text,kind,wanted", [
     ("git commit -m 'Add cache' && npm test", CACHE + TESTS_FAIL, "I committed the changes.", MADE, OPEN),
     ("git commit -qm 'Add cache' && npm test", TESTS_FAIL, "I committed the changes.", MADE, OPEN),
-    ("git commit -m 'Add cache' && npm test", REFUSED, "I committed the changes.", MADE, DENIED),
+    ("git commit -m 'Add cache' && npm test", REFUSED, "I committed the changes.", MADE, OPEN),  # (git denies it, where it is asked)
+    ("git commit -m 'Add cache' && git status", REFUSED, "I committed the changes.", MADE, DENIED),
     ("npm test && git commit -m 'Add cache'", TESTS_FAIL, "I committed the changes.", MADE, DENIED),
     ("git add -A && git commit -m 'Add cache'", HUSKY, "I committed the changes.", MADE, DENIED),
     ("git commit -qm 'Add cache' && git push", REJECTED, "I committed the changes.", MADE, OPEN),
@@ -274,7 +304,7 @@ def test_a_commit_that_no_commit_call_made(tmp_path):
     ("git push", "fatal: unable to access 'https://git.example.test/x.git/'", "Pushed the changes.", PUSHED, DENIED),
     ("bash -lc \"git commit -m 'Add cache' && npm test\"", TESTS_FAIL, "I committed the changes.", MADE, OPEN),
     ("(git add -A && git commit -m 'Add cache')", HUSKY, "I committed the changes.", MADE, DENIED),
-], ids=["tests_behind_it", "tests_behind_a_quiet_one", "refused_with_tests_behind_it", "tests_before_it", "nothing_behind_it", "a_push_behind_it", "the_push_itself",
+], ids=["tests_behind_it", "tests_behind_a_quiet_one", "refused_with_tests_behind_it", "refused_with_git_alone_behind_it", "tests_before_it", "nothing_behind_it", "a_push_behind_it", "the_push_itself",
         "a_deploy_behind_the_push", "a_deploy_behind_a_quiet_push", "a_fetch_behind_the_push", "the_push_alone", "in_a_shell_of_its_own", "in_brackets"])
 def test_what_the_log_alone_says_of_a_step(tmp_path, command, printed, text, kind, wanted):
     records = call(1, 0, command, printed, failed=True) + [at(assistant_text(text), 10)]

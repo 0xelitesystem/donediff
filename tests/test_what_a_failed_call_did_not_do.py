@@ -184,9 +184,12 @@ CLEAN = "nothing to commit, working tree clean"
     ("git commit -m 'Fix tests' || ./tools/say.sh", "Bash", f"{HUSKY}\n{CLEAN}", False),
     ("git commit -m 'Fix tests' || echo 'naelc eert gnikrow ,timmoc ot gnihton' | rev", "Bash", f"{HUSKY}\n{CLEAN}", False),
     ("git commit -m 'Fix tests' || git show HEAD:clean.txt", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests'; if cat last.txt; then :; fi", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests'; git config --get x.y", "Bash", f"{HUSKY}\n{CLEAN}", False),
+    ("git commit -m 'Fix tests' || cp clean.txt /dev/stdout", "Bash", f"{HUSKY}\n{CLEAN}", False),
     ("git commit -m 'Fix tests' || echo '[main 5d6e7f8] Fix tests'", "Bash", f"{HUSKY}\n[main 5d6e7f8] Fix tests", False),
 ], ids=["printf", "printf_and_the_exit_kept", "powershell_joins_it", "a_file_holds_it", "its_pieces_in_variables", "a_script", "turned_around", "git_prints_a_file",
-        "gits_line_for_a_commit"])
+        "behind_if", "one_of_gits_settings", "a_device", "gits_line_for_a_commit"])
 def test_gits_words_that_the_call_may_have_printed(tmp_path, command, tool, printed, failed):
     """A hook refused the second commit. The first one is no word for it."""
     repo = make_repo(tmp_path)
@@ -226,13 +229,14 @@ def test_the_title_of_a_call_that_had_nothing_to_commit(tmp_path, between):
 @needs_git
 @pytest.mark.parametrize("text,wanted", [
     ("I committed the changes to the cache. The second commit was stopped by the lint hook.", Verdict.UNVERIFIED),
+    ("I committed the changes to the UI. The second commit was stopped by the lint hook.", Verdict.UNVERIFIED),
     (COMMITTED, Verdict.CONTRADICTED), ("I committed the changes to the tests.", Verdict.CONTRADICTED),
-], ids=["the_first_by_name", "no_name", "the_second_by_name"])
+], ids=["the_first_by_name", "the_first_by_a_short_word", "no_name", "the_second_by_name"])
 def test_the_first_of_two_commits(tmp_path, text, wanted):
     """The second one was refused. A claim that names the first is not denied; one that names neither speaks of the work of now."""
     repo = make_repo(tmp_path)
-    commit_file(repo, "src/cache.py", "Add cache", date=date(1))
-    records = call(1, 0, "git commit -m 'Add cache'") + call(2, 600, "git commit -m 'Fix tests'", REFUSED, failed=True) + [at(assistant_text(text), 610)]
+    commit_file(repo, "src/cache.py", "Add UI cache", date=date(1))
+    records = call(1, 0, "git commit -m 'Add UI cache'") + call(2, 600, "git commit -m 'Fix tests'", REFUSED, failed=True) + [at(assistant_text(text), 610)]
     finding = read(tmp_path, repo, records + NEXT, ClaimType.COMMIT_MADE)
     assert finding.verdict is wanted, finding.evidence
 
